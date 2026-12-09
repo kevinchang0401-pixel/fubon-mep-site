@@ -432,7 +432,7 @@ body.sidebar-collapsed .main-wrap {
 .mobile-only { display: none !important; }
 .compact-label { display: none; }
 .full-label { display: inline; }
-.tablet-drawer-btn { display: none; }
+.tablet-drawer-btn { display: none !important; }
 .desktop-collapse-btn { display: inline-flex; }
 
 /* ---------------- Responsive Breakpoints ---------------- */
@@ -483,7 +483,7 @@ body.sidebar-collapsed .main-wrap {
   .mobile-only { display: block !important; }
   .hide-tablet-down { display: none !important; }
   .desktop-collapse-btn { display: none !important; }
-  .tablet-drawer-btn { display: inline-flex; }
+  .tablet-drawer-btn { display: inline-flex !important; }
 
   .sidebar {
     display: flex;
