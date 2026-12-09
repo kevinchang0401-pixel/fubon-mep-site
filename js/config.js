@@ -7,9 +7,9 @@ export const PROJECT = {
   name: '台北富邦產險總部大樓危老新建工程',
   shortName: 'YKE 工程助理｜富邦 Y2225701',
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
-  sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit',
+  sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v3.3.0'
+  version: 'v3.4.0'
 };
 
 export const BOARD_COLUMNS = [

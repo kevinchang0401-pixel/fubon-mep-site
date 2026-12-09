@@ -12,6 +12,13 @@ let cachedGasCode = '';
 async function loadGasCodeText() {
   if (cachedGasCode) return cachedGasCode;
   try {
+    const mod = await import('../gas-source.js');
+    if (mod && mod.GAS_CODE_SOURCE) {
+      cachedGasCode = mod.GAS_CODE_SOURCE;
+      return cachedGasCode;
+    }
+  } catch (e) {}
+  try {
     const res = await fetch('./gas/Code.gs');
     if (res.ok) {
       cachedGasCode = await res.text();
@@ -28,6 +35,7 @@ export async function renderSettings(container, state) {
   const activeTplId = state.settings.activeTemplate || 'office_mep';
   const activeTplMeta = getTemplateMeta(activeTplId);
   const cloudStatus = getCloudApiStatus();
+  const gmailMeta = state.settings.gmailSyncMeta || {};
 
   const statusBadge = cloudStatus === 'connected'
     ? '<span class="pill pill-green">🟢 雲端雙向連線正常</span>'
@@ -94,16 +102,27 @@ export async function renderSettings(container, state) {
 
         <section class="card" style="border:1px solid var(--brand-ark);">
           <div class="card-header" style="background:var(--brand-ark-soft);">
-            <h3 class="card-title">🤖 管理者專屬｜Gmail 每日 Gemini 報告自動同步至試算表</h3>
-            <span class="pill pill-blue">確保會議・待辦・群組動態每日自動對齊</span>
+            <h3 class="card-title">🤖 管理者專屬｜試算表擁有者寄信自動更新（會議紀錄＋待辦事項＋群組重點）</h3>
+            <span class="pill pill-blue">每 10 分鐘自動偵測新報告信件</span>
           </div>
           <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
             <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
-              自動擷取每日 Gemini 寄出的 <code>【富邦待辦事項】</code>、<code>【富邦會議與送審彙整】</code> 與 <code>【台北富邦-每日彙報】</code> 同步寫入試算表；<strong>已在手機標記「已結案」或手動更新的待辦會自動保留，不會被覆蓋</strong>。
+              當試算表擁有者寄出彙整報告信件時，系統每 10 分鐘自動偵測最新信件並更新試算表（含每日 09:00 定時檢查備援），同時支援 <code>【富邦會議與送審彙整】</code>、<code>【富邦待辦事項】</code>、<code>【台北富邦-每日彙報】</code> 與綜合報告信件；<strong>已在手機標記「已結案」或手動更新的待辦會自動保留，不會被覆蓋</strong>。
             </p>
+            ${(gmailMeta.lastSyncAt || gmailMeta.triggerEnabledAt) ? `
+              <div style="padding:9px 12px;border-radius:8px;background:var(--bg-muted);border:1px solid var(--border);font-size:0.8rem;display:flex;flex-direction:column;gap:3px;">
+                <div>
+                  ${gmailMeta.triggerEnabledAt ? `<span class="pill pill-green" style="font-size:0.72rem;">⚡ 已啟用自動偵測 (${escapeHtml(gmailMeta.triggerEnabledAt)})</span>` : `<span class="pill pill-gray" style="font-size:0.72rem;">尚未啟用背景觸發器</span>`}
+                  ${gmailMeta.lastSyncAt ? `<span class="mono" style="margin-left:8px;">最近更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
+                </div>
+                ${gmailMeta.lastSyncCounts ? `<div style="color:var(--text-secondary);">同步摘要：${escapeHtml(gmailMeta.lastSyncCounts)}</div>` : ''}
+                ${gmailMeta.lastMtgSubject ? `<div style="color:var(--text-muted);">會議來源：${escapeHtml(gmailMeta.lastMtgSubject)}</div>` : ''}
+                ${gmailMeta.lastTodoSubject ? `<div style="color:var(--text-muted);">待辦來源：${escapeHtml(gmailMeta.lastTodoSubject)}</div>` : ''}
+              </div>
+            ` : ''}
             <div class="chips-row">
-              <button type="button" class="btn btn-primary" id="btn-admin-sync-gmail">📥 立即從 Gmail 同步最新 Gemini 報告</button>
-              <button type="button" class="btn btn-navy" id="btn-admin-setup-trigger">⏰ 啟用每日 09:00 自動同步排程</button>
+              <button type="button" class="btn btn-primary" id="btn-admin-sync-gmail">📥 立即偵測最新寄信並更新試算表</button>
+              <button type="button" class="btn btn-navy" id="btn-admin-setup-trigger">⚡ 啟用寄信自動更新（每 10 分鐘偵測）</button>
             </div>
           </div>
         </section>
@@ -118,13 +137,13 @@ export async function renderSettings(container, state) {
           </div>
           <div class="card-body">
             <div style="padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:0.84rem;margin-bottom:10px;color:#065f46;">
-              <strong>重要：</strong>本系統已永久綁定您原有的 <code>/exec</code> 網址，<strong>請務必使用「編輯原部署 → 建立新版本」</strong>，切勿按成新增部署，即可在不變更網址的情況下直接啟用雙向同步、樓層設備知識庫與每日 Gmail 排程！
+              <strong>重要：</strong>本系統已永久綁定您原有的 <code>/exec</code> 網址，<strong>請務必使用「編輯原部署 → 建立新版本」</strong>，切勿按成新增部署，即可在不變更網址的情況下直接啟用雙向同步、樓層設備知識庫與每 10 分鐘寄信自動更新！
             </div>
             <ol style="margin:0 0 12px;padding-left:20px;font-size:0.86rem;line-height:1.7;">
               <li>開啟 Google 試算表「台北富邦_工地現況看板」→ <strong>擴充功能 → Apps Script</strong>。</li>
               <li>點擊上方「一鍵複製新版 Code.gs」，全選覆蓋原程式並按存檔 (Ctrl+S)。</li>
               <li>點選右上角 <strong>部署 → 管理部署作業 → 點擊原部署右側「編輯（鉛筆）」→ 版本選「建立新版本」→ 部署</strong>。</li>
-              <li>若首次設定每日自動讀取 Gmail，執行一次 <code>syncDailyGeminiReportsFromGmail</code> 或點選上方「啟用每日自動同步排程」完成授權即可。</li>
+              <li>重新整理 Google 試算表後，上方工具列會出現 <strong>「🏗️ YKE 工程助理」</strong> 選單，點擊 <strong>「⚡ 啟用寄信自動更新（每 10 分鐘偵測）」</strong> 完成一次性 Gmail 授權，之後每次寄出彙整報告信件即自動更新試算表與網站！</li>
             </ol>
             <details>
               <summary style="cursor:pointer;font-weight:700;font-size:0.85rem;color:var(--brand-navy);">展開檢視完整新版 Code.gs 後端程式碼</summary>
@@ -183,7 +202,8 @@ export async function renderSettings(container, state) {
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 12px;background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;">
             <div>
               <div style="font-weight:700;font-size:0.86rem;">${statusBadge}</div>
-              <div class="mono" style="font-size:0.73rem;color:var(--text-muted);margin-top:4px;word-break:break-all;">已指定唯一定址：${escapeHtml(DEFAULT_GAS_API_URL)}</div>
+              <div class="mono" style="font-size:0.73rem;color:var(--text-secondary);margin-top:4px;word-break:break-all;">綁定試算表 ID：${escapeHtml(PROJECT.sheetId)}</div>
+              <div class="mono" style="font-size:0.73rem;color:var(--text-muted);margin-top:2px;word-break:break-all;">已指定唯一定址：${escapeHtml(DEFAULT_GAS_API_URL)}</div>
             </div>
             <button type="button" class="btn btn-sm btn-primary" id="btn-save-and-test">↻ 立即同步試算表</button>
           </div>
@@ -274,11 +294,15 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-admin-sync-gmail')?.addEventListener('click', async () => {
-    toast('正在從 Gmail 讀取最新 Gemini 報告並寫入試算表...', 'info', 2500);
+    toast('正在從 Gmail 偵測最新寄信報告並寫入試算表...', 'info', 2500);
     const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
     if (res.ok) {
       await syncFromCloud({ nocache: true });
-      toast(`已完成每日 Gemini 報告同步（更新 ${res.meetingsUpdated || 0} 場會議、${res.todosMerged || 0} 筆待辦）`, 'success', 4000);
+      toast(
+        `已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、群組 ${res.groupRowsUpdated || 0} 筆）`,
+        'success',
+        4200
+      );
       renderSettings(container, getState());
     } else {
       toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
@@ -288,7 +312,9 @@ export async function renderSettings(container, state) {
   document.getElementById('btn-admin-setup-trigger')?.addEventListener('click', async () => {
     const res = await postToGas({ action: 'adminSetupDailyTrigger' }, { queueOnFailure: false });
     if (res.ok) {
-      toast('已啟用每日 09:00 自動同步 Gmail Gemini 報告至試算表！', 'success', 4000);
+      await syncFromCloud({ nocache: true });
+      toast('已啟用寄信自動更新（每 10 分鐘偵測新報告＋每日 09:00 備援），之後寄信即自動更新試算表！', 'success', 4800);
+      renderSettings(container, getState());
     } else {
       toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
     }

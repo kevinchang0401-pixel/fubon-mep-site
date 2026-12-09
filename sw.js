@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yke-epc-v3.3.0';
+const CACHE_NAME = 'yke-epc-v3.4.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -31,7 +31,7 @@ const APP_SHELL = [
   './js/pages/calc.js',
   './js/pages/reports.js',
   './js/pages/settings.js',
-  './gas/Code.gs'
+  './js/gas-source.js'
 ];
 
 self.addEventListener('install', (event) => {

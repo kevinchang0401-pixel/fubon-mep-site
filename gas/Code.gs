@@ -1,6 +1,6 @@
 /**
  * ==========================================================================
- * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v3.1)
+ * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v3.4)
  * --------------------------------------------------------------------------
  * 100% 向下相容原「台北富邦_工地現況看板」試算表並維持完全相同 /exec 部署網址：
  *   Spreadsheet ID: 15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI
@@ -14,9 +14,10 @@
  *      僅允許：上傳現場照片、更新現況狀態/備註、填寫每日紀錄/出工數、自主檢查、WIR查驗/試壓、NCR改善進度、更新待辦現況/結案、寄送報表
  *      嚴禁：刪除紀錄、清除既有現況照片連結、修改核定時程、修改施工圖/規範/設備規格/樓層設備知識庫、切換EPC模板
  *   2. 管理者專屬（強制驗證 設定!B2 密碼）：
- *      新增/修改圖面連結、規範標準、設備規格、樓層設備知識庫、核定時程、切換EPC模板、讀取「管理者校正警示」、手動/排程同步 Gmail 日報
- *   3. 每日自動同步 Gmail Gemini 報告：
- *      執行函式 syncDailyGeminiReportsFromGmail() 或設定每日時間觸發器（自動保留手機端「已結案」與手動更新紀錄）
+ *      新增/修改圖面連結、規範標準、設備規格、樓層設備知識庫、核定時程、切換EPC模板、讀取「管理者校正警示」、手動/排程偵測寄信同步
+ *   3. 擁有者寄信自動偵測與更新試算表（每 10 分鐘偵測 + 每日 09:00 備援）：
+ *      執行 setupAutoReportEmailSync() 或點擊試算表工具列「🏗️ YKE 工程助理 → ⚡ 啟用寄信自動更新（每 10 分鐘偵測）」
+ *      自動保留手機端「已結案」與手動更新紀錄，不會覆蓋現場進度
  *   4. 防篡改歷史快照：
  *      所有寫入動作一律自動寫入唯增工作表「後台歷史備份」
  * ==========================================================================
@@ -27,6 +28,7 @@ const SITE_URL = 'https://kevinchang0401-pixel.github.io/fubon-mep-site/';
 const PHOTO_FOLDER_NAME = '台北富邦_工地現況照片';
 const CACHE_TTL_SEC = 60;
 const CACHE_CHUNK_SIZE = 85000;
+const REPORT_EXCLUDE_QUERY = '-subject:"【YKE" -subject:"施工日誌" -subject:"自主檢查" -subject:"WIR" -subject:"NCR" -subject:"紅黃燈追蹤摘要"';
 
 const FIELD_WRITABLE_SHEETS = ['每日紀錄', '自主檢查', '查驗紀錄', '缺失改善', '試水試壓'];
 
@@ -48,6 +50,51 @@ const EXT_SCHEMAS = {
   '報表寄送紀錄': ['寄送時間', '報表類型', '主旨', '收件人', '副本', '寄件人', '狀態']
 };
 
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('🏗️ YKE 工程助理')
+      .addItem('📥 立即偵測寄信更新（會議＋待辦＋群組）', 'runManualGmailReportSyncMenu')
+      .addItem('⚡ 啟用寄信自動更新（每 10 分鐘偵測）', 'runSetupAutoEmailSyncMenu')
+      .addItem('🔍 查看目前自動同步狀態', 'showGmailSyncStatusMenu')
+      .addToUi();
+  } catch (err) {}
+}
+
+function runManualGmailReportSyncMenu() {
+  const res = syncDailyGeminiReportsFromGmail('試算表手動觸發', { onlyIfNew: false });
+  SpreadsheetApp.getUi().alert(
+    '✅ 已完成寄信報告同步\n\n' +
+    '• 會議記錄更新：' + (res.meetingsUpdated || 0) + ' 場\n' +
+    '• 待辦事項合併：' + (res.todosMerged || 0) + ' 筆（已自動保留手機結案狀態）\n' +
+    '• 群組動態更新：' + (res.groupRowsUpdated || 0) + ' 筆'
+  );
+}
+
+function runSetupAutoEmailSyncMenu() {
+  const res = setupAutoReportEmailSync();
+  const init = res.initialSync || {};
+  SpreadsheetApp.getUi().alert(
+    '⚡ 已啟用擁有者寄信自動更新！\n\n' +
+    '• 自動偵測頻率：每 ' + res.intervalMinutes + ' 分鐘檢查最新寄出之報告信件\n' +
+    '• 每日定時備援：每日 ' + res.dailyBackupHour + '\n' +
+    '• 本次初次同步：會議 ' + (init.meetingsUpdated || 0) + ' 場 / 待辦 ' + (init.todosMerged || 0) + ' 筆 / 群組 ' + (init.groupRowsUpdated || 0) + ' 筆'
+  );
+}
+
+function showGmailSyncStatusMenu() {
+  const meta = getGmailSyncMeta_();
+  SpreadsheetApp.getUi().alert(
+    '🔍 YKE 寄信自動同步狀態\n\n' +
+    '• 背景排程啟用：' + (meta.triggerEnabledAt || '尚未啟用（請點擊「⚡ 啟用寄信自動更新」）') + '\n' +
+    '• 最近信件同步：' + (meta.lastSyncAt || '尚無紀錄') + '\n' +
+    '• 最近同步統計：' + (meta.lastSyncCounts || '—') + '\n' +
+    '• 會議報告主旨：' + (meta.lastMtgSubject || '—') + '\n' +
+    '• 待辦報告主旨：' + (meta.lastTodoSubject || '—') + '\n' +
+    '• 每日彙報主旨：' + (meta.lastDailySubject || '—')
+  );
+}
+
 function getSpreadsheet_() {
   try {
     if (SPREADSHEET_ID) return SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -57,6 +104,10 @@ function getSpreadsheet_() {
 
 function jsonOut_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function normalizePassword_(val) {
+  return String(val === undefined || val === null ? '' : val).trim().replace(/^(\d+)\.0+$/, '$1');
 }
 
 function formatDateTime_(val) {
@@ -73,29 +124,32 @@ function formatDateCell_(val) {
 
 function getSettingsMeta_(ss) {
   const sheet = ss.getSheetByName('設定');
-  if (!sheet) return { requirePassword: false, password: '', activeTemplate: 'office_mep' };
+  if (!sheet) return { requirePassword: false, password: '', activeTemplate: 'office_mep', reportSender: '' };
   const vals = sheet.getDataRange().getValues();
   let password = '';
   let requirePassword = true;
   let activeTemplate = 'office_mep';
+  let reportSender = '';
   for (let i = 1; i < vals.length; i++) {
     const k = String(vals[i][0] || '').trim();
     const v = String(vals[i][1] || '').trim();
     if (k.indexOf('密碼') >= 0 && k.indexOf('需要') < 0) {
-      password = v;
+      password = normalizePassword_(v);
     } else if (k.indexOf('需要密碼') >= 0) {
       requirePassword = (v === '是' || v.toUpperCase() === 'TRUE' || v === '1');
     } else if (k.indexOf('系統模板模式') >= 0 && v) {
       activeTemplate = v;
+    } else if (k.indexOf('報告寄件者') >= 0 && v) {
+      reportSender = v;
     }
   }
-  return { requirePassword: requirePassword, password: password, activeTemplate: activeTemplate };
+  return { requirePassword: requirePassword, password: password, activeTemplate: activeTemplate, reportSender: reportSender };
 }
 
 function isAdminPasswordValid_(ss, providedPassword) {
   const meta = getSettingsMeta_(ss);
   if (!meta.password) return false;
-  return String(providedPassword || '').trim() === meta.password;
+  return normalizePassword_(providedPassword) === normalizePassword_(meta.password);
 }
 
 function ensureExtSheet_(ss, name) {
@@ -234,7 +288,7 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      service: 'YKE-EPC-Y2225701-API-v3.1',
+      service: 'YKE-EPC-Y2225701-API-v3.4',
       timestamp: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss')
     });
   }
@@ -289,6 +343,7 @@ function doGet(e) {
       syncedAt: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss'),
       requirePassword: meta.requirePassword,
       activeTemplate: meta.activeTemplate,
+      gmailSyncMeta: getGmailSyncMeta_(),
       boardRows: boardRows,
       basementRows: basementRows,
       floorPlans: floorPlans,
@@ -742,13 +797,45 @@ function handleSendReport_(ss, body) {
 
 /**
  * ==========================================================================
- * 每日 Gmail Gemini 報告自動同步引擎
- * 支援直接手動執行、時間觸發器排程執行，或由前端管理者一鍵呼叫
- * - 解析【富邦會議與送審彙整】 -> 會議記錄彙整
- * - 解析【富邦待辦事項】 -> 主辦待辦事項（自動保留手機端已結案/手動更新進度）
- * - 解析【台北富邦-每日彙報】 -> 群組動態與重點
+ * 試算表擁有者寄信自動偵測與雙格式報告解析引擎 (v3.4)
+ * 支援每 10 分鐘自動偵測「擁有者寄出」之最新報告信件，或由選單/前端手動觸發：
+ * - 會議紀錄：【富邦會議與送審彙整】或綜合報告【會議紀錄／各會議】區塊 -> 會議記錄彙整
+ * - 待辦事項：【富邦待辦事項】或綜合報告【待辦事項／主辦待辦】區塊 -> 主辦待辦事項（嚴格保留手機已結案與手動更新）
+ * - 群組與重點：【台北富邦-每日彙報】或綜合報告【今日重點／群組動態】區塊 -> 群組動態與重點
  * ==========================================================================
  */
+function getGmailSyncMeta_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    return {
+      lastSyncAt: props.getProperty('YKE_LAST_GMAIL_SYNC_AT') || '',
+      lastMtgSubject: props.getProperty('YKE_LAST_MTG_SUBJECT') || '',
+      lastTodoSubject: props.getProperty('YKE_LAST_TODO_SUBJECT') || '',
+      lastDailySubject: props.getProperty('YKE_LAST_DAILY_SUBJECT') || '',
+      triggerEnabledAt: props.getProperty('YKE_TRIGGER_ENABLED_AT') || '',
+      lastSyncCounts: props.getProperty('YKE_LAST_SYNC_COUNTS') || ''
+    };
+  } catch (err) {
+    return { lastSyncAt: '', lastMtgSubject: '', lastTodoSubject: '', lastDailySubject: '', triggerEnabledAt: '', lastSyncCounts: '' };
+  }
+}
+
+function getReportSenderQuery_(ss) {
+  try {
+    const meta = getSettingsMeta_(ss);
+    if (meta && meta.reportSender) {
+      return 'from:' + meta.reportSender;
+    }
+  } catch (err) {}
+  try {
+    const ownEmail = String(Session.getEffectiveUser().getEmail() || '').trim();
+    if (ownEmail) {
+      return '(from:me OR from:' + ownEmail + ')';
+    }
+  } catch (err) {}
+  return 'from:me';
+}
+
 function scrubContactInfo_(s) {
   return String(s || '')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[已隱藏Email]')
@@ -757,8 +844,39 @@ function scrubContactInfo_(s) {
     .trim();
 }
 
+function getMessagePlainText_(msg) {
+  if (!msg) return '';
+  let plain = '';
+  try {
+    plain = String(msg.getPlainBody() || '').replace(/\r\n/g, '\n').trim();
+  } catch (err) {}
+  if (plain.length >= 40) return plain;
+  let html = '';
+  try {
+    html = String(msg.getBody() || '');
+  } catch (err) {}
+  if (!html) return plain;
+  const converted = html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<(?:br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<t[dh][^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return converted.length > plain.length ? converted : plain;
+}
+
 function getLatestGmailBySubject_(query) {
-  const threads = GmailApp.search(query, 0, 5);
+  const threads = GmailApp.search(query, 0, 8);
   if (!threads || !threads.length) return null;
   let bestMsg = null;
   let bestTime = 0;
@@ -776,234 +894,517 @@ function getLatestGmailBySubject_(query) {
   return bestMsg;
 }
 
-function syncDailyGeminiReportsFromGmail(actor) {
+function inferMeetingHost_(title) {
+  const t = String(title || '');
+  if (t.indexOf('例行') >= 0 || t.indexOf('週會') >= 0) return '達欣';
+  if (t.indexOf('精裝修') >= 0) return '匯僑';
+  if (t.indexOf('物管') >= 0) return '富邦物管';
+  if (t.indexOf('設計') >= 0 || t.indexOf('TAB') >= 0) return '設計/PCM';
+  return '專案團隊';
+}
+
+function parseMeetingsFromText_(text, mtgDateStr) {
+  const body = String(text || '').replace(/\r\n/g, '\n');
+  const out = [];
+
+  // Mode 1: Original Gemini format (壹、【各會議核心總結一覽】 ... 貳、【依主辦分類彙整)
+  const secM = body.match(/壹、【各會議核心總結一覽】([\s\S]*?)貳、【依主辦分類彙整/);
+  if (secM) {
+    const blocks = ('\n' + secM[1].trim()).split(/\n■\s*/);
+    for (let i = 1; i < blocks.length; i++) {
+      const lines = blocks[i].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!lines.length) continue;
+      const title = scrubContactInfo_(lines[0].replace(/\*\*/g, ''));
+      const topics = [];
+      const blockers = [];
+      for (let k = 1; k < lines.length; k++) {
+        const b = scrubContactInfo_(lines[k].replace(/^[・•\-\*]\s*/, ''));
+        if (!b) continue;
+        if (/^(?:急迫卡點|卡點|急迫|異常|風險|逾期|待解決)/.test(b)) blockers.push(b);
+        else topics.push(b);
+      }
+      if (!title || (!topics.length && !blockers.length)) continue;
+      const id = 'MTG-' + (out.length + 1 < 10 ? '0' + (out.length + 1) : String(out.length + 1));
+      out.push([
+        id, title, mtgDateStr, inferMeetingHost_(title),
+        JSON.stringify(topics), JSON.stringify(blockers),
+        topics.concat(blockers).join(' ').substring(0, 320)
+      ]);
+    }
+    if (out.length > 0) return out;
+  }
+
+  // Mode 2: Fallback for consolidated or Markdown report emails (e.g., ## 會議紀錄 / 【各會議彙整】)
+  let targetSlice = '';
+  const sec2 = body.match(/(?:^|\n)(?:#{1,3}\s*|【|[壹貳參肆一二三四]、)[^\n]*(?:各會議|會議紀錄|會議記錄|會議彙整)[^\n]*\n([\s\S]*?)(?=\n(?:#{1,2}\s*(?!#)|【(?:待辦|主辦待辦|群組|每日重點)|[壹貳參肆一二三四]、(?:[^\n]*(?:待辦|追蹤|群組|重點)))|$)/);
+  if (sec2) {
+    targetSlice = sec2[1];
+  } else if (/(?:會議紀錄|會議記錄|會議總結|各會議)/.test(body)) {
+    targetSlice = body;
+  }
+  if (!targetSlice) return out;
+
+  const lines2 = targetSlice.split('\n');
+  let curTitle = '';
+  let curTopics = [];
+  let curBlockers = [];
+  const flushMeeting = function () {
+    if (!curTitle || (!curTopics.length && !curBlockers.length)) return;
+    const id = 'MTG-' + (out.length + 1 < 10 ? '0' + (out.length + 1) : String(out.length + 1));
+    out.push([
+      id, curTitle, mtgDateStr, inferMeetingHost_(curTitle),
+      JSON.stringify(curTopics), JSON.stringify(curBlockers),
+      curTopics.concat(curBlockers).join(' ').substring(0, 320)
+    ]);
+  };
+
+  for (let i = 0; i < lines2.length; i++) {
+    const raw = lines2[i].trim();
+    if (!raw) continue;
+    if (/^(?:---+|===+)$/.test(raw)) continue;
+    const mHead = raw.match(/^(?:■\s*|#{2,4}\s+|【([^】]*(?:會議|會報|例會|檢討會|協調會)[^】]*)】|\d+\.\s+\*{0,2}([^\n*]*(?:會議|會報|例會|檢討會|協調會)[^\n*]*)\*{0,2})\s*(.*)$/);
+    const looksLikeHeading =
+      raw.indexOf('■') === 0 ||
+      /^#{2,4}\s+/.test(raw) ||
+      /^【[^】]*(?:會議|會報|例會|檢討會|協調會)[^】]*】/.test(raw) ||
+      (mHead && (mHead[1] || mHead[2]));
+    if (looksLikeHeading) {
+      flushMeeting();
+      curTitle = scrubContactInfo_(
+        raw.replace(/^■\s*/, '').replace(/^#{1,4}\s+/, '').replace(/^\d+\.\s+/, '').replace(/^【|】$/g, '').replace(/\*\*/g, '').trim()
+      );
+      curTopics = [];
+      curBlockers = [];
+      continue;
+    }
+    if (curTitle) {
+      const mBullet = raw.match(/^(?:[・•\-\*]|\d+[.)])\s*(.+)$/);
+      const itemText = scrubContactInfo_((mBullet ? mBullet[1] : raw).replace(/\*\*/g, '').trim());
+      if (!itemText || itemText.length < 2) continue;
+      if (/^(?:急迫卡點|卡點|急迫|異常|風險|逾期|待解決)/.test(itemText)) curBlockers.push(itemText);
+      else curTopics.push(itemText);
+    }
+  }
+  flushMeeting();
+  return out;
+}
+
+function parseTodosFromText_(text, msgDate, existingMap) {
+  const body = String(text || '').replace(/\r\n/g, '\n');
+  const dt = (msgDate instanceof Date) ? msgDate : new Date();
+  const shortDate = Utilities.formatDate(dt, 'Asia/Taipei', 'MM/dd');
+  const msgMd = Utilities.formatDate(dt, 'Asia/Taipei', 'MMdd');
+  const existing = existingMap || {};
+  const mergedRows = [];
+  const seenKeys = {};
+  let parsedCount = 0;
+
+  const pushMergedTodo = function (curDept, curOwner, curSys, vendor, raiseDate, title, overdueDays, latestUpdate, processText) {
+    if (!title || title.length < 2) return;
+    parsedCount += 1;
+    const ownerClean = curOwner || '未指定主辦';
+    const normKey = (ownerClean + '|' + title).replace(/\s+/g, '');
+    seenKeys[normKey] = true;
+    const prev = existing[normKey];
+    const prevUpdatedBy = prev ? String(prev.updatedBy || '') : '';
+    const preserveMobile = Boolean(
+      prev && (
+        prev.status === '已結案' ||
+        (prevUpdatedBy && prevUpdatedBy.indexOf('Gmail') < 0 && prevUpdatedBy !== '系統彙整')
+      )
+    );
+    mergedRows.push([
+      prev ? prev.id : ('TODO-' + msgMd + '-' + (parsedCount < 10 ? '00' : (parsedCount < 100 ? '0' : '')) + parsedCount),
+      curDept,
+      ownerClean || (prev ? prev.owner : ''),
+      curSys || '綜合',
+      vendor || '—',
+      raiseDate || shortDate,
+      title,
+      String(overdueDays || 0),
+      preserveMobile ? prev.status : (overdueDays > 0 ? '逾期追蹤' : '進行中'),
+      preserveMobile ? prev.latestUpdate : String(latestUpdate || '').substring(0, 360),
+      String(processText || '').substring(0, 450),
+      preserveMobile ? (prev.closedAt || '') : '',
+      preserveMobile ? prevUpdatedBy : ('Gmail ' + shortDate + ' 自動同步')
+    ]);
+  };
+
+  // Mode 1: Original Gemini format (■ 姓名（系統｜廠商） + * MM/DD｜...)
+  const lines = body.split('\n');
+  let curDept = '工程部（施工與品管）';
+  let curOwner = '';
+  let curSys = '綜合';
+  let curVendors = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.indexOf('壹、') === 0) curDept = '工程部（施工與品管）';
+    else if (line.indexOf('貳、') === 0) curDept = '設計部';
+    else if (line.indexOf('■') === 0) {
+      const mOwn = line.match(/^■\s*([^\s（(]+)[（(]([^）)]+)[）)]/);
+      if (mOwn) {
+        curOwner = scrubContactInfo_(mOwn[1]);
+        const inner = scrubContactInfo_(mOwn[2]);
+        const parts = inner.split('｜廠商：');
+        curSys = (parts[0] || '綜合').split('、')[0];
+        curVendors = parts[1] || '';
+      }
+    } else if (line.indexOf('*') === 0 && line.indexOf('｜') >= 0) {
+      const itemLines = [line];
+      let j = i + 1;
+      while (j < lines.length) {
+        const nxt = lines[j].trim();
+        if (nxt.indexOf('*') === 0 || nxt.indexOf('■') === 0 || nxt.indexOf('貳、') === 0 || nxt.indexOf('參、') === 0 || nxt.indexOf('肆、') === 0 || nxt.indexOf('---') === 0) break;
+        if (nxt) itemLines.push(nxt);
+        j++;
+      }
+      i = j - 1;
+      const headerLine = itemLines[0].replace(/^\*+|\*+$/g, '').trim();
+      const mHdr = headerLine.match(/^(\d{2}\/\d{2})｜(?:\[[^\]]+\]\s*)?(.+)$/);
+      const raiseDate = mHdr ? mHdr[1] : shortDate;
+      const restHdr = mHdr ? mHdr[2] : headerLine;
+      const ovM = restHdr.match(/\[逾期\s*(\d+)\s*天\]/);
+      const overdueDays = ovM ? parseInt(ovM[1], 10) : 0;
+      const vnM = restHdr.match(/（廠商：([^）]+)）/);
+      const vendor = vnM ? scrubContactInfo_(vnM[1]) : (curVendors || '—');
+      const title = scrubContactInfo_(restHdr.replace(/｜\[逾期[\s\S]*$/, '').replace(/（廠商：[^）]+）/, '').trim());
+      const fullBlk = itemLines.slice(1).join('\n');
+      const ltM = fullBlk.match(/➔最新狀態\s*:\s*([^\n]+)/);
+      const procLines = [];
+      for (let p = 1; p < itemLines.length; p++) {
+        if (itemLines[p].indexOf('➔最新狀態') !== 0) procLines.push(scrubContactInfo_(itemLines[p]));
+      }
+      const latestUpdate = ltM ? scrubContactInfo_(ltM[1]) : (procLines.length ? procLines[procLines.length - 1] : '');
+      pushMergedTodo(curDept, curOwner, curSys, vendor, raiseDate, title, overdueDays, latestUpdate, procLines.join(' '));
+    }
+  }
+
+  // Mode 2: Consolidated / Markdown Todo Section fallback if Mode 1 found 0 rows
+  if (parsedCount === 0) {
+    const todoSecMatch = body.match(/(?:^|\n)(?:#{1,3}\s*|【|[壹貳參肆一二三四]、)[^\n]*(?:待辦事項|主辦待辦|追蹤事項|待辦追蹤)[^\n]*\n([\s\S]*?)(?=\n(?:#{1,2}\s*(?!#)|【(?:會議|群組|每日重點)|[壹貳參肆一二三四]、(?:[^\n]*(?:會議|群組|重點)))|$)/);
+    if (todoSecMatch) {
+      const secLines = todoSecMatch[1].split('\n');
+      let mDept = '工程部（施工與品管）';
+      let mOwner = '專案主辦';
+      let mSys = '綜合';
+      let mVendors = '';
+
+      for (let i = 0; i < secLines.length; i++) {
+        const line = secLines[i].trim();
+        if (!line || /^(?:---+|===+)$/.test(line)) continue;
+        if (line.indexOf('設計') >= 0 && line.indexOf('部') >= 0 && line.length < 24) {
+          mDept = '設計部';
+          continue;
+        }
+        const ownMatch = line.match(/^(?:■\s*|#{2,4}\s+|【([^】]+)】|主辦[：:]\s*)([^\s（(]+)(?:\s*[（(]([^）)]+)[）)])?/);
+        if (ownMatch && !/^[*•・\-]\s/.test(line) && !/^\d+[.)]\s/.test(line)) {
+          if (ownMatch[1]) {
+            mOwner = scrubContactInfo_(ownMatch[1].replace(/\*\*/g, ''));
+          } else {
+            mOwner = scrubContactInfo_(ownMatch[2].replace(/\*\*/g, ''));
+            const inner = scrubContactInfo_(ownMatch[3] || '');
+            const parts = inner.split(/[｜|]廠商[：:]/);
+            mSys = (parts[0] || '綜合').split(/[、,]/)[0] || '綜合';
+            mVendors = parts[1] || '';
+          }
+          continue;
+        }
+        const bMatch = line.match(/^(?:[*•・\-]|\d+[.)])\s+(.+)$/);
+        if (bMatch) {
+          let rawItem = bMatch[1].replace(/\*\*/g, '').trim();
+          if (/^(?:➔?最新狀態|進度)[：:]/.test(rawItem)) continue;
+          let extraStatus = '';
+          let k = i + 1;
+          while (k < secLines.length) {
+            const nxt = secLines[k].trim();
+            const stNext = nxt.match(/^(?:[-*•・]\s*)?(?:➔?最新狀態|最新進度|進度)[：:]\s*(.+)$/);
+            if (stNext) {
+              extraStatus = scrubContactInfo_(stNext[1]);
+              k++;
+            } else {
+              break;
+            }
+          }
+          i = k - 1;
+
+          const inlineSt = rawItem.match(/[（(]?\s*(?:➔?最新狀態|進度)[：:]\s*([^）)\n]+)[）)]?/);
+          if (inlineSt && !extraStatus) {
+            extraStatus = scrubContactInfo_(inlineSt[1]);
+            rawItem = rawItem.replace(inlineSt[0], '').trim();
+          }
+          const mDate = rawItem.match(/^(\d{2}\/\d{2})[｜|\s]+(.+)$/);
+          const raiseDate = mDate ? mDate[1] : shortDate;
+          if (mDate) rawItem = mDate[2];
+          const ovM = rawItem.match(/\[逾期\s*(\d+)\s*天\]/);
+          const overdueDays = ovM ? parseInt(ovM[1], 10) : 0;
+          const vnM = rawItem.match(/[（(]廠商[：:]\s*([^）)]+)[）)]/);
+          const vendor = vnM ? scrubContactInfo_(vnM[1]) : (mVendors || '—');
+          const title = scrubContactInfo_(
+            rawItem.replace(/[｜|]?\[逾期[\s\S]*?\]/, '').replace(/[（(]廠商[：:][^）)]+[）)]/, '').replace(/[｜|]$/, '').trim()
+          );
+          pushMergedTodo(mDept, mOwner, mSys, vendor, raiseDate, title, overdueDays, extraStatus || title, extraStatus);
+        }
+      }
+    }
+  }
+
+  // Only preserve previously closed items when current email actually yielded Todos (avoid wiping Sheet on unrelated mail)
+  if (parsedCount === 0) return [];
+
+  for (let k in existing) {
+    if (!seenKeys[k] && existing[k].status === '已結案') {
+      const er = existing[k];
+      mergedRows.push([
+        er.id, er.dept, er.owner, er.systemGroup, er.vendor, er.raiseDate, er.title,
+        er.overdueDays || '0', er.status, er.latestUpdate, er.process, er.closedAt || '', er.updatedBy || ''
+      ]);
+    }
+  }
+  return mergedRows;
+}
+
+function parseDailySummaryFromText_(text, msgDateStr, existingGrp) {
+  const body = String(text || '').replace(/\r\n/g, '\n');
+  const existing = existingGrp || [];
+  const highlights = [];
+  const groups = [];
+
+  // 1. Parse today highlights (一、... or ## 今日重點)
+  const hlMatch = body.match(/(?:^|\n)(?:一、[^\n]*|(?:#{1,3}\s*|【)[^\n]*(?:今日[^\n]*重點|關鍵節點|重點快報)[^\n]*)\n([\s\S]*?)(?=\n(?:[〇二三四]、|#{1,2}\s*(?!#)|【(?:會議|待辦|群組))|$)/);
+  if (hlMatch) {
+    const hlLines = hlMatch[1].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    for (let i = 0; i < hlLines.length && highlights.length < 6; i++) {
+      const clean = scrubContactInfo_(hlLines[i].replace(/^[・•\-\*]\s*/, '').replace(/\*\*/g, ''));
+      if (clean.length >= 6) highlights.push(clean);
+    }
+  }
+
+  // 2. Parse group updates (〇、昨天全部群組發生了什麼事情 ... 一、 or ## 群組動態)
+  const secG = body.match(/〇、昨天全部群組發生了什麼事情([\s\S]*?)(?:\n[一二]、|$)/) ||
+    body.match(/(?:^|\n)(?:#{1,3}\s*|【)[^\n]*(?:群組動態|各群組)[^\n]*\n([\s\S]*?)(?=\n(?:#{1,2}\s*(?!#)|【(?:會議|待辦|今日))|$)/);
+  if (secG) {
+    const blocks = ('\n' + secG[1]).split(/\n(?:■|#{3})\s*/);
+    let gSeq = 0;
+    for (let i = 1; i < blocks.length; i++) {
+      const glines = blocks[i].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!glines.length) continue;
+      const gname = scrubContactInfo_(glines[0].replace(/\*\*/g, ''));
+      let curTopic = gname;
+      for (let k = 1; k < glines.length; k++) {
+        const gl = glines[k];
+        if (gl.indexOf('主題 :') === 0 || gl.indexOf('主題:') === 0 || gl.indexOf('主題：') === 0) {
+          curTopic = scrubContactInfo_(gl.split(/[:：]/).slice(1).join(':').trim());
+        } else if (gl.indexOf('→ 結論') === 0 || gl.indexOf('→結論') === 0 || gl.indexOf('結論') === 0) {
+          gSeq += 1;
+          const concl = scrubContactInfo_(gl.indexOf(':') >= 0 || gl.indexOf('：') >= 0 ? gl.split(/[:：]/).slice(1).join(':').trim() : gl);
+          groups.push(['GRP-SYNC-' + gSeq, 'group', gname, curTopic, concl, msgDateStr]);
+        } else if (/^[・•\-\*]\s+/.test(gl)) {
+          gSeq += 1;
+          const bConcl = scrubContactInfo_(gl.replace(/^[・•\-\*]\s+/, '').replace(/\*\*/g, ''));
+          groups.push(['GRP-SYNC-' + gSeq, 'group', gname, curTopic, bConcl, msgDateStr]);
+        }
+      }
+    }
+  }
+
+  if (highlights.length === 0 && groups.length === 0) {
+    return { rows: [], highlightsUpdated: 0, groupRowsUpdated: 0 };
+  }
+
+  const outRows = [];
+  const hlMd = msgDateStr.replace(/\D/g, '').slice(4, 8) || 'SYNC';
+  if (highlights.length > 0) {
+    for (let i = 0; i < highlights.length; i++) {
+      outRows.push(['HL-' + hlMd + '-0' + (i + 1), 'highlight', '今日關鍵節點', msgDateStr + ' 重點事項', highlights[i], msgDateStr]);
+    }
+  } else {
+    for (let i = 0; i < existing.length; i++) {
+      if (existing[i].type === 'highlight') {
+        outRows.push([existing[i].id, 'highlight', existing[i].groupName, existing[i].topic, existing[i].content, existing[i].reportDate]);
+      }
+    }
+  }
+
+  if (groups.length > 0) {
+    for (let i = 0; i < groups.length; i++) outRows.push(groups[i]);
+  } else {
+    for (let i = 0; i < existing.length; i++) {
+      if (existing[i].type !== 'highlight' && (existing[i].groupName || existing[i].content)) {
+        outRows.push([existing[i].id, existing[i].type || 'group', existing[i].groupName, existing[i].topic, existing[i].content, existing[i].reportDate]);
+      }
+    }
+  }
+
+  return { rows: outRows, highlightsUpdated: highlights.length, groupRowsUpdated: groups.length };
+}
+
+function syncDailyGeminiReportsFromGmail(actor, opts) {
   const ss = getSpreadsheet_();
+  const options = opts || {};
+  const onlyIfNew = Boolean(options.onlyIfNew);
   const who = String(actor || '每日排程自動同步').trim();
   const nowDateStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd');
-  const shortDate = Utilities.formatDate(new Date(), 'Asia/Taipei', 'MM/dd');
+  const nowFullStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const senderFilter = getReportSenderQuery_(ss);
+  const baseQuery = 'in:anywhere ' + senderFilter + ' ' + REPORT_EXCLUDE_QUERY + ' newer_than:14d ';
+
+  const mtgMsg = getLatestGmailBySubject_(baseQuery + '(subject:"富邦會議與送審彙整" OR subject:"富邦會議" OR subject:"會議紀錄" OR subject:"會議記錄")');
+  const todoMsg = getLatestGmailBySubject_(baseQuery + '(subject:"富邦待辦事項" OR subject:"富邦待辦" OR subject:"待辦事項" OR subject:"主辦待辦")');
+  const dailyMsg = getLatestGmailBySubject_(baseQuery + '(subject:"台北富邦-每日彙報" OR subject:"每日彙報")');
+  const combinedMsg = getLatestGmailBySubject_(baseQuery + '((subject:"富邦" OR subject:"Y2225701") (subject:"彙整" OR subject:"報告" OR subject:"日報" OR subject:"總結"))');
+
+  const curMtgId = mtgMsg ? mtgMsg.getId() : (combinedMsg ? combinedMsg.getId() : '');
+  const curTodoId = todoMsg ? todoMsg.getId() : (combinedMsg ? combinedMsg.getId() : '');
+  const curDailyId = dailyMsg ? dailyMsg.getId() : (combinedMsg ? combinedMsg.getId() : '');
+
+  const props = PropertiesService.getScriptProperties();
+  const prevMtgId = props.getProperty('YKE_LAST_MTG_MSG_ID') || '';
+  const prevTodoId = props.getProperty('YKE_LAST_TODO_MSG_ID') || '';
+  const prevDailyId = props.getProperty('YKE_LAST_DAILY_MSG_ID') || '';
+
+  if (onlyIfNew && curMtgId === prevMtgId && curTodoId === prevTodoId && curDailyId === prevDailyId) {
+    return { ok: true, skipped: true, reason: 'no_new_report_emails' };
+  }
+
   let meetingsUpdated = 0;
   let todosMerged = 0;
   let groupRowsUpdated = 0;
+  let highlightsUpdated = 0;
+  let usedMtgSubject = '';
+  let usedTodoSubject = '';
+  let usedDailySubject = '';
 
-  // 1. Sync Meetings from【富邦會議與送審彙整】
-  const mtgMsg = getLatestGmailBySubject_('subject:"富邦會議與送審彙整" newer_than:14d');
-  if (mtgMsg) {
-    const mBody = String(mtgMsg.getPlainBody() || '').replace(/\r\n/g, '\n');
-    const secM = mBody.match(/壹、【各會議核心總結一覽】([\s\S]*?)貳、【依主辦分類彙整/);
-    if (secM) {
-      const blocks = ('\n' + secM[1].trim()).split(/\n■\s*/);
-      const mtgDateStr = Utilities.formatDate(mtgMsg.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
-      const mtgRows = [EXT_SCHEMAS['會議記錄彙整']];
-      for (let i = 1; i < blocks.length; i++) {
-        const lines = blocks[i].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
-        if (!lines.length) continue;
-        const title = scrubContactInfo_(lines[0]);
-        const topics = [];
-        const blockers = [];
-        for (let k = 1; k < lines.length; k++) {
-          const b = scrubContactInfo_(lines[k].replace(/^[・•\-]\s*/, ''));
-          if (b.indexOf('急迫卡點') === 0) blockers.push(b);
-          else topics.push(b);
-        }
-        let host = '專案團隊';
-        if (title.indexOf('例行') >= 0 || title.indexOf('週會') >= 0) host = '達欣';
-        else if (title.indexOf('精裝修') >= 0) host = '匯僑';
-        else if (title.indexOf('物管') >= 0) host = '富邦物管';
-        else if (title.indexOf('設計') >= 0 || title.indexOf('TAB') >= 0) host = '設計/PCM';
-        const id = 'MTG-' + (i < 10 ? '0' + i : String(i));
-        mtgRows.push([
-          id, title, mtgDateStr, host,
-          JSON.stringify(topics), JSON.stringify(blockers),
-          topics.concat(blockers).join(' ').substring(0, 320)
-        ]);
-        meetingsUpdated += 1;
-      }
-      if (mtgRows.length > 1) {
-        const ms = ensureExtSheet_(ss, '會議記錄彙整');
-        ms.clearContents();
-        ms.getRange(1, 1, mtgRows.length, mtgRows[0].length).setValues(mtgRows);
-      }
+  // 1. Meetings
+  const mtgCandidates = [mtgMsg, combinedMsg].filter(Boolean);
+  for (let c = 0; c < mtgCandidates.length; c++) {
+    const candidate = mtgCandidates[c];
+    const mBody = getMessagePlainText_(candidate);
+    const mtgDateStr = Utilities.formatDate(candidate.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
+    const parsedMtgs = parseMeetingsFromText_(mBody, mtgDateStr);
+    if (parsedMtgs.length > 0) {
+      const mtgOut = [EXT_SCHEMAS['會議記錄彙整']].concat(parsedMtgs);
+      const ms = ensureExtSheet_(ss, '會議記錄彙整');
+      ms.clearContents();
+      ms.getRange(1, 1, mtgOut.length, mtgOut[0].length).setValues(mtgOut);
+      meetingsUpdated = parsedMtgs.length;
+      usedMtgSubject = candidate.getSubject();
+      break;
     }
   }
 
-  // 2. Non-destructive Merge of Todos from【富邦待辦事項】
-  const todoMsg = getLatestGmailBySubject_('subject:"富邦待辦事項" newer_than:14d');
-  if (todoMsg) {
-    const tBody = String(todoMsg.getPlainBody() || '').replace(/\r\n/g, '\n');
-    const todoSheet = ensureExtSheet_(ss, '主辦待辦事項');
-    const existingRows = readSheetObjects_(todoSheet, []);
-    const existingMap = {};
-    for (let i = 0; i < existingRows.length; i++) {
-      const er = existingRows[i];
-      const normKey = (String(er.owner || '') + '|' + String(er.title || '')).replace(/\s+/g, '');
-      existingMap[normKey] = er;
-    }
-
-    const lines = tBody.split('\n');
-    let curDept = '工程部（施工與品管）';
-    let curOwner = '';
-    let curSys = '綜合';
-    let curVendors = '';
-    const mergedRows = [];
-    const seenKeys = {};
-    let idx = 0;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line.indexOf('壹、') === 0) curDept = '工程部（施工與品管）';
-      else if (line.indexOf('貳、') === 0) curDept = '設計部';
-      else if (line.indexOf('■') === 0) {
-        const mOwn = line.match(/^■\s*([^\s（(]+)[（(]([^）)]+)[）)]/);
-        if (mOwn) {
-          curOwner = scrubContactInfo_(mOwn[1]);
-          const inner = scrubContactInfo_(mOwn[2]);
-          const parts = inner.split('｜廠商：');
-          curSys = (parts[0] || '綜合').split('、')[0];
-          curVendors = parts[1] || '';
-        }
-      } else if (line.indexOf('*') === 0 && line.indexOf('｜') >= 0) {
-        const itemLines = [line];
-        let j = i + 1;
-        while (j < lines.length) {
-          const nxt = lines[j].trim();
-          if (nxt.indexOf('*') === 0 || nxt.indexOf('■') === 0 || nxt.indexOf('貳、') === 0 || nxt.indexOf('參、') === 0 || nxt.indexOf('肆、') === 0 || nxt.indexOf('---') === 0) break;
-          if (nxt) itemLines.push(nxt);
-          j++;
-        }
-        i = j - 1;
-        const headerLine = itemLines[0].replace(/^\*+|\*+$/g, '').trim();
-        const mHdr = headerLine.match(/^(\d{2}\/\d{2})｜(?:\[[^\]]+\]\s*)?(.+)$/);
-        const raiseDate = mHdr ? mHdr[1] : shortDate;
-        let restHdr = mHdr ? mHdr[2] : headerLine;
-        const ovM = restHdr.match(/\[逾期\s*(\d+)\s*天\]/);
-        const overdueDays = ovM ? parseInt(ovM[1], 10) : 0;
-        const vnM = restHdr.match(/（廠商：([^）]+)）/);
-        const vendor = vnM ? scrubContactInfo_(vnM[1]) : (curVendors || '—');
-        const title = scrubContactInfo_(restHdr.replace(/｜\[逾期[\s\S]*$/, '').replace(/（廠商：[^）]+）/, '').trim());
-
-        const fullBlk = itemLines.slice(1).join('\n');
-        const ltM = fullBlk.match(/➔最新狀態\s*:\s*([^\n]+)/);
-        const procLines = [];
-        for (let p = 1; p < itemLines.length; p++) {
-          if (itemLines[p].indexOf('➔最新狀態') !== 0) procLines.push(scrubContactInfo_(itemLines[p]));
-        }
-        const latestUpdate = ltM ? scrubContactInfo_(ltM[1]) : (procLines.length ? procLines[procLines.length - 1] : '');
-        const processText = procLines.join(' ').substring(0, 450);
-
-        idx += 1;
-        const msgMd = Utilities.formatDate(todoMsg.getDate(), 'Asia/Taipei', 'MMdd');
-        const normKey = (curOwner + '|' + title).replace(/\s+/g, '');
-        seenKeys[normKey] = true;
-        const prev = existingMap[normKey];
-        const prevUpdatedBy = prev ? String(prev.updatedBy || '') : '';
-        const preserveMobile = Boolean(
-          prev && (
-            prev.status === '已結案' ||
-            (prevUpdatedBy && prevUpdatedBy.indexOf('Gmail') < 0 && prevUpdatedBy !== '系統彙整')
-          )
-        );
-
-        mergedRows.push([
-          prev ? prev.id : ('TODO-' + msgMd + '-' + (idx < 10 ? '00' : (idx < 100 ? '0' : '')) + idx),
-          curDept,
-          curOwner || (prev ? prev.owner : ''),
-          curSys,
-          vendor,
-          raiseDate,
-          title,
-          String(overdueDays),
-          preserveMobile ? prev.status : (overdueDays > 0 ? '逾期追蹤' : '進行中'),
-          preserveMobile ? prev.latestUpdate : latestUpdate.substring(0, 360),
-          processText,
-          preserveMobile ? (prev.closedAt || '') : '',
-          preserveMobile ? prevUpdatedBy : ('Gmail ' + shortDate + ' 自動同步')
-        ]);
-        todosMerged += 1;
-      }
-    }
-
-    // Also preserve any existing closed items not present in today's report
-    for (let k in existingMap) {
-      if (!seenKeys[k] && existingMap[k].status === '已結案') {
-        const er = existingMap[k];
-        mergedRows.push([
-          er.id, er.dept, er.owner, er.systemGroup, er.vendor, er.raiseDate, er.title,
-          er.overdueDays || '0', er.status, er.latestUpdate, er.process, er.closedAt || '', er.updatedBy || ''
-        ]);
-      }
-    }
-
-    if (mergedRows.length > 0) {
-      const outData = [EXT_SCHEMAS['主辦待辦事項']].concat(mergedRows);
+  // 2. Todos (strict non-destructive merge preserving mobile closed/manual edits)
+  const todoCandidates = [todoMsg, combinedMsg].filter(Boolean);
+  const todoSheet = ensureExtSheet_(ss, '主辦待辦事項');
+  const existingRows = readSheetObjects_(todoSheet, []);
+  const existingMap = {};
+  for (let i = 0; i < existingRows.length; i++) {
+    const er = existingRows[i];
+    const normKey = (String(er.owner || '') + '|' + String(er.title || '')).replace(/\s+/g, '');
+    existingMap[normKey] = er;
+  }
+  for (let c = 0; c < todoCandidates.length; c++) {
+    const candidate = todoCandidates[c];
+    const tBody = getMessagePlainText_(candidate);
+    const mergedTodos = parseTodosFromText_(tBody, candidate.getDate(), existingMap);
+    if (mergedTodos.length > 0) {
+      const outData = [EXT_SCHEMAS['主辦待辦事項']].concat(mergedTodos);
       todoSheet.clearContents();
       todoSheet.getRange(1, 1, outData.length, outData[0].length).setValues(outData);
+      todosMerged = mergedTodos.length;
+      usedTodoSubject = candidate.getSubject();
+      break;
     }
   }
 
-  // 3. Sync Group Updates from【台北富邦-每日彙報】
-  const dailyMsg = getLatestGmailBySubject_('subject:"台北富邦-每日彙報" newer_than:14d');
-  if (dailyMsg) {
-    const dBody = String(dailyMsg.getPlainBody() || '').replace(/\r\n/g, '\n');
-    const secG = dBody.match(/〇、昨天全部群組發生了什麼事情([\s\S]*?)一、/);
-    const grpRows = [EXT_SCHEMAS['群組動態與重點']];
-    const msgDate = Utilities.formatDate(dailyMsg.getDate(), 'Asia/Taipei', 'yyyy/MM/dd');
-    const existingGrp = readSheetObjects_(ensureExtSheet_(ss, '群組動態與重點'), []);
-    for (let i = 0; i < existingGrp.length; i++) {
-      if (existingGrp[i].type === 'highlight') {
-        grpRows.push([existingGrp[i].id, 'highlight', existingGrp[i].groupName, existingGrp[i].topic, existingGrp[i].content, existingGrp[i].reportDate]);
-      }
-    }
-    if (secG) {
-      const blocks = ('\n' + secG[1]).split(/\n■\s*/);
-      let gSeq = 0;
-      for (let i = 1; i < blocks.length; i++) {
-        const glines = blocks[i].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
-        if (!glines.length) continue;
-        const gname = scrubContactInfo_(glines[0]);
-        let curTopic = gname;
-        for (let k = 1; k < glines.length; k++) {
-          const gl = glines[k];
-          if (gl.indexOf('主題 :') === 0 || gl.indexOf('主題:') === 0) {
-            curTopic = scrubContactInfo_(gl.split(':')[1] || '');
-          } else if (gl.indexOf('→ 結論') === 0 || gl.indexOf('→結論') === 0) {
-            gSeq += 1;
-            const concl = scrubContactInfo_(gl.indexOf(':') >= 0 ? gl.split(':').slice(1).join(':') : gl);
-            grpRows.push(['GRP-SYNC-' + gSeq, 'group', gname, curTopic, concl, msgDate]);
-            groupRowsUpdated += 1;
-          }
-        }
-      }
-    }
-    if (groupRowsUpdated > 0) {
-      const gs = ensureExtSheet_(ss, '群組動態與重點');
-      gs.clearContents();
-      gs.getRange(1, 1, grpRows.length, grpRows[0].length).setValues(grpRows);
+  // 3. Daily Highlights & Group Updates
+  const dailyCandidates = [dailyMsg, combinedMsg].filter(Boolean);
+  const grpSheet = ensureExtSheet_(ss, '群組動態與重點');
+  const existingGrp = readSheetObjects_(grpSheet, []);
+  for (let c = 0; c < dailyCandidates.length; c++) {
+    const candidate = dailyCandidates[c];
+    const dBody = getMessagePlainText_(candidate);
+    const msgDateStr = Utilities.formatDate(candidate.getDate(), 'Asia/Taipei', 'yyyy/MM/dd');
+    const dailyRes = parseDailySummaryFromText_(dBody, msgDateStr, existingGrp);
+    if (dailyRes.rows.length > 0 && (dailyRes.highlightsUpdated > 0 || dailyRes.groupRowsUpdated > 0)) {
+      const gOut = [EXT_SCHEMAS['群組動態與重點']].concat(dailyRes.rows);
+      grpSheet.clearContents();
+      grpSheet.getRange(1, 1, gOut.length, gOut[0].length).setValues(gOut);
+      groupRowsUpdated = dailyRes.groupRowsUpdated;
+      highlightsUpdated = dailyRes.highlightsUpdated;
+      usedDailySubject = candidate.getSubject();
+      break;
     }
   }
 
-  appendAuditBackup_(
-    ss, 'Gmail每日同步', nowDateStr, '同步Gemini報告', '系統排程/管理者', who,
-    '-', '會議:' + meetingsUpdated + '場 / 待辦合併:' + todosMerged + '筆 / 群組動態:' + groupRowsUpdated + '筆'
-  );
+  const summaryStr = '會議:' + meetingsUpdated + '場 / 待辦:' + todosMerged + '筆 / 群組:' + groupRowsUpdated + '筆 / 重點:' + highlightsUpdated + '則';
+  props.setProperties({
+    'YKE_LAST_MTG_MSG_ID': curMtgId,
+    'YKE_LAST_TODO_MSG_ID': curTodoId,
+    'YKE_LAST_DAILY_MSG_ID': curDailyId,
+    'YKE_LAST_GMAIL_SYNC_AT': nowFullStr,
+    'YKE_LAST_MTG_SUBJECT': usedMtgSubject,
+    'YKE_LAST_TODO_SUBJECT': usedTodoSubject,
+    'YKE_LAST_DAILY_SUBJECT': usedDailySubject,
+    'YKE_LAST_SYNC_COUNTS': summaryStr
+  }, false);
+
+  appendAuditBackup_(ss, 'Gmail寄信同步', nowDateStr, '偵測寄信報告更新', '系統排程/管理者', who, '-', summaryStr);
   invalidateCache_();
-  return { ok: true, meetingsUpdated: meetingsUpdated, todosMerged: todosMerged, groupRowsUpdated: groupRowsUpdated };
+  return {
+    ok: true,
+    skipped: false,
+    meetingsUpdated: meetingsUpdated,
+    todosMerged: todosMerged,
+    groupRowsUpdated: groupRowsUpdated,
+    highlightsUpdated: highlightsUpdated,
+    syncedAt: nowFullStr,
+    subjects: { meeting: usedMtgSubject, todo: usedTodoSubject, daily: usedDailySubject }
+  };
 }
 
 /**
- * 安裝每日早上 09:00 自動同步 Gmail Gemini 報告時間觸發器（不重複建立）
+ * 每 10 分鐘自動執行之信件偵測器（僅在發現新寄信報告時寫入試算表，無新信件時零消耗直接略過）
  */
-function setupDailyGeminiSyncTrigger() {
+function watchIncomingReportEmails() {
+  return syncDailyGeminiReportsFromGmail('寄信自動偵測排程', { onlyIfNew: true });
+}
+
+/**
+ * 啟用「每 10 分鐘寄信自動偵測＋每日 09:00 備援」排程，並立即同步一次最新報告
+ */
+function setupAutoReportEmailSync() {
   const triggers = ScriptApp.getProjectTriggers();
   for (let i = 0; i < triggers.length; i++) {
-    if (triggers[i].getHandlerFunction() === 'syncDailyGeminiReportsFromGmail') {
+    const fn = triggers[i].getHandlerFunction();
+    if (fn === 'watchIncomingReportEmails' || fn === 'syncDailyGeminiReportsFromGmail') {
       ScriptApp.deleteTrigger(triggers[i]);
     }
   }
+  ScriptApp.newTrigger('watchIncomingReportEmails')
+    .timeBased()
+    .everyMinutes(10)
+    .create();
   ScriptApp.newTrigger('syncDailyGeminiReportsFromGmail')
     .timeBased()
     .everyDays(1)
     .atHour(9)
     .inTimezone('Asia/Taipei')
     .create();
-  return { ok: true, scheduledHour: '09:00 Asia/Taipei' };
+
+  const nowFullStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  PropertiesService.getScriptProperties().setProperty('YKE_TRIGGER_ENABLED_AT', nowFullStr);
+
+  const initialSync = syncDailyGeminiReportsFromGmail('啟用寄信自動同步', { onlyIfNew: false });
+  return {
+    ok: true,
+    intervalMinutes: 10,
+    dailyBackupHour: '09:00 Asia/Taipei',
+    triggerEnabledAt: nowFullStr,
+    initialSync: initialSync
+  };
+}
+
+function setupDailyGeminiSyncTrigger() {
+  return setupAutoReportEmailSync();
 }

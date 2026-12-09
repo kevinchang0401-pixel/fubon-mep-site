@@ -1,5 +1,6 @@
+import { PROJECT } from '../config.js';
 import { getState, saveState } from '../storage.js';
-import { postToGas } from '../api.js';
+import { postToGas, syncFromCloud, getCloudApiStatus } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso } from '../utils.js';
 
 const ui = {
@@ -153,7 +154,30 @@ export function renderTracker(container, state) {
     `;
   }
 
+  const cloudStatus = getCloudApiStatus();
+  const gmailMeta = state.settings.gmailSyncMeta || {};
+  const isAdmin = Boolean(state.settings.isAdminUnlocked);
+
   container.innerHTML = `
+    <div class="card" style="margin-bottom:12px;border-left:4px solid ${cloudStatus === 'connected' ? 'var(--status-green)' : 'var(--brand-ark)'};">
+      <div class="card-body" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.82rem;">
+          <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : 'pill-blue'}">
+            ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : '📑 已指定官方試算表（內建快照）'}
+          </span>
+          <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" style="font-weight:700;color:var(--brand-navy);">
+            📑 試算表：台北富邦_工地現況看板 ↗
+          </a>
+          ${gmailMeta.lastSyncAt ? `<span class="pill pill-gray mono" style="font-size:0.74rem;">📧 寄信自動更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
+          ${gmailMeta.triggerEnabledAt ? `<span class="pill pill-green" style="font-size:0.74rem;">⚡ 每10分鐘自動偵測中</span>` : ''}
+        </div>
+        <div class="chips-row no-print">
+          <button type="button" class="btn btn-sm" id="btn-tk-sync">↻ 同步試算表</button>
+          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-gmail-sync">📥 偵測新寄信</button>` : ''}
+        </div>
+      </div>
+    </div>
+
     <div class="tabs-bar">
       <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦事項（分主辦/分群組）</button>
       <button type="button" class="tab-btn ${ui.tab === 'meetings' ? 'active' : ''}" data-tk-tab="meetings">🗓 會議內容記錄（分會議列主題）</button>
@@ -161,6 +185,35 @@ export function renderTracker(container, state) {
     </div>
     ${bodyHtml}
   `;
+
+  document.getElementById('btn-tk-sync')?.addEventListener('click', async () => {
+    toast('正在同步 Google 試算表最新會議與待辦...', 'info', 1800);
+    const res = await syncFromCloud({ nocache: true });
+    if (res.ok) {
+      toast(`已同步試算表 (${res.syncedAt})`, 'success');
+      renderTracker(container, getState());
+    } else if (res.reason === 'pending_upgrade') {
+      toast('Apps Script 尚未原地更新新版 Code.gs，目前顯示內建最新快照。', 'info', 4200);
+    } else {
+      toast(`同步失敗：${res.error || res.reason}`, 'error');
+    }
+  });
+
+  document.getElementById('btn-tk-gmail-sync')?.addEventListener('click', async () => {
+    toast('正在偵測最新寄信報告並更新試算表...', 'info', 2400);
+    const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
+    if (res.ok) {
+      await syncFromCloud({ nocache: true });
+      toast(
+        `已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、群組 ${res.groupRowsUpdated || 0} 筆）`,
+        'success',
+        4200
+      );
+      renderTracker(container, getState());
+    } else {
+      toast(res.error || '請先於試算表 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
+    }
+  });
 
   container.querySelectorAll('[data-tk-tab]').forEach((b) => {
     b.addEventListener('click', () => { ui.tab = b.dataset.tkTab; renderTracker(container, getState()); });

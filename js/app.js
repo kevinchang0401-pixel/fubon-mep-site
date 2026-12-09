@@ -452,6 +452,14 @@ function bootstrap() {
 
   syncFromCloud();
 
+  let lastAutoSyncMs = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine && Date.now() - lastAutoSyncMs > 5 * 60 * 1000) {
+      lastAutoSyncMs = Date.now();
+      syncFromCloud();
+    }
+  });
+
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.addEventListener('controllerchange', () => {

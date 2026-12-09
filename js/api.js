@@ -79,7 +79,8 @@ export async function syncFromCloud({ nocache = false } = {}) {
         gasApiUrl: apiUrl,
         requirePassword: Boolean(data.requirePassword),
         activeTemplate: data.activeTemplate || prev.settings.activeTemplate || 'office_mep',
-        lastSyncAt: data.syncedAt || nowTimestamp()
+        lastSyncAt: data.syncedAt || nowTimestamp(),
+        gmailSyncMeta: data.gmailSyncMeta || prev.settings.gmailSyncMeta || null
       };
 
       if (Array.isArray(data.boardRows) && data.boardRows.length) {
