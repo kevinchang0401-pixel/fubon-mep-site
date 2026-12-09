@@ -519,6 +519,8 @@
   min-height: 420px;
   max-height: 72vh;
   overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y pinch-zoom;
   background: #132333;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
@@ -548,6 +550,8 @@
 
 /* Two-Column Layouts */
 .split-2col { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+.split-2col-plan { grid-template-columns: minmax(0, 1fr) 320px; }
+.split-2col-overlay { grid-template-columns: 320px minmax(0, 1fr); }
 .sticky-panel { position: sticky; top: 74px; }
 
 /* Modals & Toasts */
@@ -755,14 +759,32 @@
   to { transform: translateY(0); opacity: 1; }
 }
 
+.board-side-editor { display: block; }
+
+/* iPad Landscape Master-Detail (1121px - 1279px) */
+@media (min-width: 1121px) and (max-width: 1279px) {
+  .board-workspace { grid-template-columns: minmax(0, 1fr) 332px; gap: 12px; }
+  .split-2col { grid-template-columns: 300px minmax(0, 1fr); gap: 14px; }
+  .split-2col-plan { grid-template-columns: minmax(0, 1fr) 280px; }
+  .split-2col-overlay { grid-template-columns: 280px minmax(0, 1fr); }
+}
+
+@media (min-width: 1024px) {
+  .floor-zone-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 1120px) {
   .board-workspace { grid-template-columns: 1fr; }
+  .board-side-editor { display: none !important; }
   .editor-card { position: static; }
-  .split-2col { grid-template-columns: 1fr; }
+  .split-2col, .split-2col-plan, .split-2col-overlay { grid-template-columns: 1fr; }
   .sticky-panel { position: static; }
+  .kpi-card { padding: 12px 13px; }
+  .kpi-value { font-size: 1.38rem; }
 }
-@media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
-@media (max-width: 768px) {
+
+/* Shared Tablet Portrait + Phone Navigation & Swipe Strips (<= 1023px) */
+@media (max-width: 1023px) {
   .tabs-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -785,6 +807,35 @@
   }
   .scroll-strip::-webkit-scrollbar { display: none; }
 
+  .chat-shell { height: calc(100dvh - 168px); min-height: 460px; }
+  .modal-panel { max-width: min(680px, 92vw); border-radius: 18px; }
+}
+
+/* Dedicated iPad Portrait Polish (641px - 1023px) */
+@media (min-width: 641px) and (max-width: 1023px) {
+  .m-card-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  .m-card-list > .m-card:only-child { grid-column: 1 / -1; }
+  .floor-zone-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+  .launcher-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .photo-thumb-card img { aspect-ratio: 4 / 3; height: auto; }
+  .filter-row .select, .filter-row .input { flex: 1 1 180px; min-width: 150px; min-height: 40px; }
+  .check-toggle-btn { min-width: 54px; min-height: 44px; }
+  .zone-tile { padding: 11px 12px; min-height: 82px; }
+}
+
+/* 2x2 KPI grid only on Phones (iPad Mini 768px keeps 4-column scoreboard) */
+@media (max-width: 767px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+
+/* Phones (<= 640px) — 2-col Zone Grid & Bottom-Sheet Modals */
+@media (max-width: 640px) {
   .filter-toolbar { padding: 10px 12px; gap: 8px; }
   .filter-row .select, .filter-row .input {
     width: 100%;
@@ -808,6 +859,7 @@
   .tool-card { padding: 13px 14px; border-radius: 14px; gap: 12px; }
   .tool-icon { width: 42px; height: 42px; font-size: 1.25rem; }
 
+  .floor-zone-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .photo-thumb-card img { aspect-ratio: 4 / 3; height: auto; }
 
@@ -817,7 +869,7 @@
 
   .report-paper { padding: 14px; }
   .hide-col-mobile { display: none; }
-  .chat-shell { height: calc(100dvh - 134px); min-height: 410px; border-radius: 14px; }
+  .chat-shell { height: calc(100dvh - 144px); min-height: 410px; border-radius: 14px; }
   .chat-messages { padding: 11px; gap: 10px; }
   .chat-bubble { max-width: 96%; padding: 10px 12px; font-size: 0.85rem; }
 

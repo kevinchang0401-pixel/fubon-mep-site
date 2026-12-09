@@ -218,6 +218,7 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
 
   const start = (e) => {
     e.preventDefault();
+    try { canvas.setPointerCapture?.(e.pointerId); } catch (_) {}
     drawing = true;
     const p = getPos(e);
     ctx.beginPath();
@@ -228,15 +229,25 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
     e.preventDefault();
     dirty = true;
     const p = getPos(e);
+    ctx.lineWidth = e.pointerType === 'pen' && e.pressure > 0
+      ? Math.max(1.4, Math.min(4.2, e.pressure * 4))
+      : 2.2;
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
   };
-  const stop = () => {
+  const stop = (e) => {
     drawing = false;
+    try {
+      if (e && e.pointerId !== undefined && canvas.hasPointerCapture?.(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch (_) {}
   };
 
   canvas.addEventListener('pointerdown', start);
   canvas.addEventListener('pointermove', move);
+  canvas.addEventListener('pointerup', stop);
+  canvas.addEventListener('pointercancel', stop);
   window.addEventListener('pointerup', stop);
 
   return {

@@ -176,9 +176,9 @@ export async function renderPlans(container, state) {
       </div>
 
       ${curPlan && planImg ? `
-        <div class="split-2col" style="grid-template-columns:minmax(0,1fr) 320px;">
+        <div class="split-2col split-2col-plan">
           <div class="plan-stage-wrap">
-            <div class="plan-canvas-box" id="plan-stage-box" style="width:${Math.round(900 * ui.zoom)}px;">
+            <div class="plan-canvas-box" id="plan-stage-box" style="width:${ui.zoom === 1 ? 'min(100%, 900px)' : `${Math.round(900 * ui.zoom)}px`};">
               <img src="${escapeHtml(planImg)}" id="plan-base-img" alt="${escapeHtml(curPlan.title)}" style="width:100%;height:auto;cursor:crosshair;border-radius:4px;" />
               ${visiblePins.map((pin) => {
                 const meta = getSystemMeta(pin.sysCode);
@@ -252,7 +252,7 @@ export async function renderPlans(container, state) {
       </div>
 
       ${proj ? `
-        <div class="split-2col" style="grid-template-columns:320px minmax(0,1fr);">
+        <div class="split-2col split-2col-overlay">
           <div class="card">
             <div class="card-header"><h3 class="card-title">🗂 圖層控制 (${escapeHtml(proj.name)})</h3></div>
             <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
@@ -290,7 +290,7 @@ export async function renderPlans(container, state) {
           </div>
 
           <div class="plan-stage-wrap">
-            <div class="plan-canvas-box" id="ov-stage-box" style="width:900px;background:#fff;">
+            <div class="plan-canvas-box" id="ov-stage-box" style="width:min(100%, 900px);background:#fff;">
               ${baseSrc ? `<img src="${escapeHtml(baseSrc)}" alt="建築底圖" style="width:100%;height:auto;display:block;" />` : `<div style="padding:120px 20px;text-align:center;color:#64748b;">請先上傳左側建築底圖</div>`}
               ${(proj.layers || []).map((l) => {
                 const lSrc = layerSources[l.id];

@@ -90,13 +90,16 @@ function renderSidebar(activePath, state) {
     : (cloudStatus === 'offline' ? '📡 本機離線快取中' : '🟢 固定綁定原試算表 API');
 
   sidebar.innerHTML = `
-    <a href="#/" class="sidebar-brand">
-      <img src="./assets/icon-192.svg" alt="YKE ARK" />
-      <div>
-        <div class="sidebar-brand-title">${PROJECT.brandName}</div>
-        <div class="sidebar-brand-sub">洋基工程 × YKE ARK</div>
-      </div>
-    </a>
+    <div class="sidebar-brand">
+      <a href="#/" style="display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;flex:1;min-width:0;">
+        <img src="./assets/icon-192.svg" alt="YKE ARK" />
+        <div>
+          <div class="sidebar-brand-title">${PROJECT.brandName}</div>
+          <div class="sidebar-brand-sub">洋基工程 × YKE ARK</div>
+        </div>
+      </a>
+      <button type="button" class="btn btn-sm btn-ghost tablet-drawer-btn" id="btn-sidebar-close" aria-label="關閉選單" style="color:#f8fafc;border-color:rgba(255,255,255,0.2);min-width:34px;min-height:34px;padding:0;">✕</button>
+    </div>
     <nav class="sidebar-nav">${sections.join('')}</nav>
     <div class="sidebar-footer">
       <div style="font-weight:700;color:#6ee7b7;margin-bottom:3px;">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</div>
@@ -107,6 +110,15 @@ function renderSidebar(activePath, state) {
       <div style="opacity:0.78;">${state.settings.lastSyncAt ? `同步：${escapeHtml(state.settings.lastSyncAt)}` : '已匯入 171 張現場照片'}</div>
     </div>
   `;
+
+  document.getElementById('btn-sidebar-close')?.addEventListener('click', () => {
+    document.body.classList.remove('drawer-open');
+  });
+  sidebar.querySelectorAll('.nav-item').forEach((link) => {
+    link.addEventListener('click', () => {
+      document.body.classList.remove('drawer-open');
+    });
+  });
 }
 
 function renderTopbar(activePath, state) {
@@ -120,6 +132,8 @@ function renderTopbar(activePath, state) {
 
   header.innerHTML = `
     <div class="topbar-left">
+      <button type="button" class="btn btn-sm sidebar-toggle-btn desktop-collapse-btn" id="btn-sidebar-collapse" aria-label="收合或展開側邊選單" title="收合／展開側邊選單">☰</button>
+      <button type="button" class="btn btn-sm sidebar-toggle-btn tablet-drawer-btn" id="btn-tablet-drawer" aria-label="開啟全模組選單" title="開啟全模組選單">☰</button>
       <a href="#/" class="mobile-brand-link" aria-label="回首頁">
         <img src="./assets/icon-192.svg" alt="YKE" />
       </a>
@@ -130,19 +144,25 @@ function renderTopbar(activePath, state) {
     </div>
     <div class="topbar-actions">
       <span class="template-badge hide-mobile" title="目前 EPC 模板">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
-      <a href="#/assistant" class="btn btn-sm btn-primary hide-mobile">🤖 問助理</a>
+      <a href="#/assistant" class="btn btn-sm btn-primary hide-tablet-down">🤖 問助理</a>
       <button type="button" class="btn btn-sm" id="btn-top-sync" title="與官方 Google 試算表同步">
-        ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="hide-mobile">${isSyncing() ? '同步中' : (!online ? '離線' : (cloudStatus === 'connected' ? '已連線' : '同步試算表'))}</span><span class="mobile-only">${isSyncing() ? '同步中' : (!online ? '離線' : '同步')}</span>
+        ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="full-label">${isSyncing() ? '同步中' : (!online ? '離線' : (cloudStatus === 'connected' ? '已連線' : '同步試算表'))}</span><span class="compact-label">${isSyncing() ? '同步中' : (!online ? '離線' : '同步')}</span>
       </button>
       <button type="button" class="btn btn-sm ${unlocked ? 'btn-success' : ''}" id="btn-top-auth" title="管理者驗證解鎖">
-        ${unlocked ? '🔓 <span class="hide-mobile">管理者</span>' : '🔑 <span class="hide-mobile">解鎖</span>'}
+        ${unlocked ? '🔓 <span class="full-label">管理者</span>' : '🔑 <span class="full-label">解鎖</span>'}
       </button>
-      <button type="button" class="btn btn-sm hide-mobile" id="btn-top-backup" title="匯出或還原備份">
+      <button type="button" class="btn btn-sm hide-tablet-down" id="btn-top-backup" title="匯出或還原備份">
         💾 備份
       </button>
     </div>
   `;
 
+  document.getElementById('btn-sidebar-collapse')?.addEventListener('click', () => {
+    document.body.classList.toggle('sidebar-collapsed');
+  });
+  document.getElementById('btn-tablet-drawer')?.addEventListener('click', () => {
+    document.body.classList.toggle('drawer-open');
+  });
   document.getElementById('btn-top-sync')?.addEventListener('click', handleManualSync);
   document.getElementById('btn-top-auth')?.addEventListener('click', openUnlockModal);
   document.getElementById('btn-top-backup')?.addEventListener('click', openQuickBackupModal);
@@ -350,6 +370,7 @@ export function openQuickBackupModal() {
 
 function renderActiveRoute(forceResetScroll = false) {
   closeModal();
+  document.body.classList.remove('drawer-open');
   currentRoutePath = parseHashRoute();
   const state = getState();
   renderSidebar(currentRoutePath, state);
@@ -371,6 +392,41 @@ function renderActiveRoute(forceResetScroll = false) {
 
 function bootstrap() {
   renderActiveRoute(true);
+
+  document.getElementById('sidebar-backdrop')?.addEventListener('click', () => {
+    document.body.classList.remove('drawer-open');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.body.classList.remove('drawer-open');
+    }
+  });
+
+  const getViewportBucket = () => {
+    const w = window.innerWidth;
+    if (w <= 640) return 'phone';
+    if (w <= 1023) return 'tablet-portrait';
+    if (w <= 1120) return 'tablet-compact';
+    return 'wide';
+  };
+  let lastBucket = getViewportBucket();
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth >= 1024) {
+      document.body.classList.remove('drawer-open');
+    }
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const nextBucket = getViewportBucket();
+      if (nextBucket !== lastBucket) {
+        lastBucket = nextBucket;
+        if (currentRoutePath === '/board') {
+          const main = document.getElementById('app-main');
+          if (main) renderBoard(main, getState());
+        }
+      }
+    }, 180);
+  });
 
   subscribeState((state, reason) => {
     renderSidebar(currentRoutePath, state);

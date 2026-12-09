@@ -10,9 +10,13 @@ import {
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
 
+const isCompactView = () => typeof window !== 'undefined' && window.innerWidth <= 1023;
+const usesModalEditor = () => typeof window !== 'undefined' && window.innerWidth <= 1120;
+
 const ui = {
   subTab: 'matrix', // matrix | basement | photos | history
-  viewMode: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'cards' : 'matrix', // cards | matrix
+  viewMode: isCompactView() ? 'cards' : 'matrix', // cards | matrix
+  userToggledView: false,
   filterFloor: 'ALL',
   filterZone: 'ALL',
   filterLight: 'ALL',
@@ -309,6 +313,9 @@ function buildBoardReportHtml(state) {
 }
 
 export function renderBoard(container, state) {
+  if (!ui.userToggledView) {
+    ui.viewMode = isCompactView() ? 'cards' : 'matrix';
+  }
   const total = state.boardRows.length || 1;
   const counts = { green: 0, amber: 0, red: 0, gray: 0 };
   state.boardRows.forEach((r) => {
@@ -464,7 +471,7 @@ export function renderBoard(container, state) {
 
       <div class="board-workspace">
         ${ui.viewMode === 'cards' ? cardsHtml : matrixTableHtml}
-        <div id="board-desktop-editor" class="desktop-only">
+        <div id="board-desktop-editor" class="board-side-editor">
           ${renderEditorCardHtml(selectedRow, state, false)}
         </div>
       </div>
@@ -527,7 +534,7 @@ export function renderBoard(container, state) {
             </div>
           </div>
         </div>
-        <div id="basement-desktop-editor" class="desktop-only">
+        <div id="basement-desktop-editor" class="board-side-editor">
           ${renderEditorCardHtml(selectedBasementRow, state, true)}
         </div>
       </div>
@@ -637,6 +644,7 @@ export function renderBoard(container, state) {
     document.getElementById('flt-search')?.addEventListener('input', (e) => { ui.searchQuery = e.target.value; renderBoard(container, state); });
 
     document.getElementById('btn-toggle-view')?.addEventListener('click', () => {
+      ui.userToggledView = true;
       ui.viewMode = ui.viewMode === 'cards' ? 'matrix' : 'cards';
       renderBoard(container, state);
     });
@@ -666,7 +674,7 @@ export function renderBoard(container, state) {
         ui.selectedKey = td.dataset.cellKey;
         ui.pendingPhotoBase64 = '';
         const targetRow = state.boardRows.find((r) => getCellKey(r) === ui.selectedKey);
-        if (window.innerWidth <= 768 && targetRow) {
+        if (usesModalEditor() && targetRow) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
             bodyHtml: renderEditorCardHtml(targetRow, state, false),
@@ -678,7 +686,7 @@ export function renderBoard(container, state) {
       });
     });
 
-    if (window.innerWidth > 768) {
+    if (!usesModalEditor()) {
       bindEditorEvents(container, state, selectedRow, false);
     }
   } else if (ui.subTab === 'basement') {
@@ -695,7 +703,7 @@ export function renderBoard(container, state) {
         ui.selectedBasementKey = tr.dataset.basementKey;
         ui.pendingPhotoBase64 = '';
         const targetRow = state.basementRows.find((b) => `${b['樓層']}|${b['區域']}` === ui.selectedBasementKey);
-        if (window.innerWidth <= 768 && targetRow) {
+        if (usesModalEditor() && targetRow) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
             bodyHtml: renderEditorCardHtml(targetRow, state, true),
@@ -706,7 +714,7 @@ export function renderBoard(container, state) {
         }
       });
     });
-    if (window.innerWidth > 768) {
+    if (!usesModalEditor()) {
       bindEditorEvents(container, state, selectedBasementRow, true);
     }
   }

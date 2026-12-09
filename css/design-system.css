@@ -100,6 +100,11 @@ button, input, select, textarea {
   color: inherit;
 }
 
+a, button, .matrix-cell, .zone-tile, .p-cell, .m-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(0, 184, 148, 0.18);
+}
+
 a {
   color: var(--brand-ark-dark);
   text-decoration: none;
@@ -142,6 +147,18 @@ a:hover {
   bottom: 0;
   z-index: 40;
   border-right: 1px solid rgba(0, 184, 148, 0.22);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  background: rgba(11, 21, 30, 0.52);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 
 .sidebar-brand {
@@ -263,6 +280,23 @@ a:hover {
   margin-left: var(--sidebar-width);
   display: flex;
   flex-direction: column;
+  transition: margin-left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.sidebar-collapsed .sidebar {
+  transform: translateX(-104%);
+}
+body.sidebar-collapsed .main-wrap {
+  margin-left: 0;
+}
+
+.sidebar-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
 }
 
 /* Top Utility & YKE Tactical Scoreboard Bar */
@@ -396,12 +430,76 @@ a:hover {
 /* Responsive display helpers */
 .desktop-only { display: block; }
 .mobile-only { display: none !important; }
+.compact-label { display: none; }
+.full-label { display: inline; }
+.tablet-drawer-btn { display: none; }
+.desktop-collapse-btn { display: inline-flex; }
 
 /* ---------------- Responsive Breakpoints ---------------- */
-@media (max-width: 1023px) {
-  .sidebar {
+/* iPad Landscape / Expanded Tablet (1024px - 1279px) */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  :root {
+    --sidebar-width: 220px;
+  }
+  .topbar {
+    padding: 8px 14px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .topbar .page-title {
+    font-size: 0.98rem;
+  }
+  .topbar .page-subtitle {
+    font-size: 0.7rem;
+  }
+  .topbar .topbar-actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 5px;
+  }
+  .topbar .btn {
+    padding: 5px 9px;
+    font-size: 0.78rem;
+    min-height: 36px;
+  }
+  .topbar .template-badge {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+  .main-content {
+    padding: 14px 16px 32px;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1120px) {
+  .topbar .template-badge {
     display: none;
   }
+}
+
+/* iPad Portrait (641px - 1023px) & Phones (<= 640px) */
+@media (max-width: 1023px) {
+  .desktop-only { display: none !important; }
+  .mobile-only { display: block !important; }
+  .hide-tablet-down { display: none !important; }
+  .desktop-collapse-btn { display: none !important; }
+  .tablet-drawer-btn { display: inline-flex; }
+
+  .sidebar {
+    display: flex;
+    width: 272px;
+    max-width: 82vw;
+    transform: translateX(-105%);
+    z-index: 80;
+    box-shadow: 12px 0 36px rgba(11, 21, 30, 0.36);
+  }
+  body.drawer-open .sidebar {
+    transform: translateX(0);
+  }
+  body.drawer-open .sidebar-backdrop {
+    display: block;
+  }
+
   .main-wrap {
     margin-left: 0;
     padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
@@ -409,6 +507,51 @@ a:hover {
   .mobile-brand-link {
     display: inline-flex;
   }
+
+  .topbar {
+    background: linear-gradient(135deg, #0b151e 0%, #132333 100%);
+    color: #ffffff;
+    border-bottom: 2px solid var(--brand-ark);
+    min-height: 58px;
+    padding: 8px 16px;
+    flex-wrap: nowrap;
+  }
+  .topbar .page-title {
+    color: #ffffff;
+    font-size: 1rem;
+  }
+  .topbar .page-subtitle {
+    color: #94a3b8;
+    font-size: 0.72rem;
+  }
+  .topbar .template-badge {
+    background: rgba(0, 184, 148, 0.16);
+    color: #6ee7b7;
+    border-color: rgba(0, 184, 148, 0.45);
+  }
+  .topbar .topbar-actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .topbar .btn {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    min-height: 38px;
+    padding: 5px 11px;
+    font-size: 0.82rem;
+  }
+  .topbar .btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .topbar .btn-success {
+    background: #00b894;
+    border-color: #00b894;
+    color: #0b151e;
+    font-weight: 800;
+  }
+
   .bottom-nav {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -422,7 +565,7 @@ a:hover {
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border-top: 2px solid var(--brand-ark);
-    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+    padding: 6px max(12px, calc((100vw - 680px) / 2)) calc(6px + env(safe-area-inset-bottom, 0px));
     min-height: var(--bottom-nav-height);
     box-shadow: 0 -6px 22px rgba(11, 21, 30, 0.22);
     touch-action: manipulation;
@@ -433,12 +576,13 @@ a:hover {
     align-items: center;
     justify-content: center;
     gap: 2px;
-    font-size: 0.69rem;
+    font-size: 0.74rem;
     font-weight: 600;
     color: #cbd5e1;
     text-decoration: none;
     border-radius: 10px;
     padding: 4px 2px;
+    min-height: 48px;
     border: none;
     background: transparent;
     cursor: pointer;
@@ -459,52 +603,49 @@ a:hover {
     font-size: 1.12rem;
     line-height: 1.1;
   }
+
+  .main-content {
+    padding: 14px 16px 28px;
+  }
 }
 
-@media (max-width: 768px) {
-  .desktop-only { display: none !important; }
-  .mobile-only { display: block !important; }
+/* Phones (<= 640px) */
+@media (max-width: 640px) {
+  .hide-mobile {
+    display: none !important;
+  }
+  .full-label {
+    display: none !important;
+  }
+  .compact-label {
+    display: inline !important;
+  }
+  .tablet-drawer-btn {
+    display: none !important;
+  }
   .topbar {
-    background: linear-gradient(135deg, #0b151e 0%, #132333 100%);
-    color: #ffffff;
-    border-bottom: 2px solid var(--brand-ark);
     min-height: 54px;
     padding: 6px 12px;
-    flex-wrap: nowrap;
   }
   .topbar .page-title {
-    color: #ffffff;
     font-size: 0.96rem;
   }
   .topbar .topbar-actions {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
     gap: 5px;
   }
   .topbar .btn {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.22);
-    color: #ffffff;
     min-height: 34px;
     padding: 4px 9px;
     font-size: 0.78rem;
   }
-  .topbar .btn:hover {
-    background: rgba(255, 255, 255, 0.2);
+  .bottom-nav {
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
   }
-  .topbar .btn-success {
-    background: #00b894;
-    border-color: #00b894;
-    color: #0b151e;
-    font-weight: 800;
+  .bottom-nav-item {
+    font-size: 0.69rem;
+    min-height: 44px;
   }
   .main-content {
     padding: 12px 12px 24px;
-  }
-}
-
-@media (max-width: 640px) {
-  .hide-mobile {
-    display: none !important;
   }
 }
