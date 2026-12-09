@@ -25,8 +25,8 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div style="padding:10px 12px;border-radius:8px;background:${hasGas ? '#dcfce7' : '#fef3c7'};color:${hasGas ? '#166534' : '#92400e'};font-size:0.84rem;">
           ${hasGas
-            ? '🟢 <strong>已連動 Google Apps Script 寄信引擎</strong>：可直接透過 Google MailApp 寄送 HTML 報表並自動附加 PDF 檔案。'
-            : '🟡 <strong>目前尚未設定雲端 API</strong>：您仍可下載 <code>.eml</code> 郵件草稿檔直接於 Outlook/Mail 寄出，或先至「同步設定」串接雲端一鍵寄信。'}
+            ? '🟢 <strong>已固定綁定官方試算表寄信引擎</strong>：可直接透過 Google MailApp 寄送 HTML 報表並自動附加 A4 PDF 檔案。'
+            : '🟡 <strong>離線模式</strong>：請下載 <code>.eml</code> 郵件草稿檔於本機寄出。'}
         </div>
 
         ${recipients.length ? `
@@ -92,7 +92,7 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
             <div style="border:1px solid #cbd5e1;border-radius:8px;padding:16px;background:#ffffff;">
               ${htmlBody}
             </div>
-            <p style="font-size:12px;color:#64748b;margin-top:14px;">由「台北富邦 Y2225701 機電現場工具箱」產生</p>
+            <p style="font-size:12px;color:#64748b;margin-top:14px;">由「YKE 工程助理｜台北富邦 Y2225701」產出</p>
           </div>
         `;
       };
@@ -120,7 +120,7 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
 
       document.getElementById('btn-mail-send-gas')?.addEventListener('click', async () => {
         if (!hasGas) {
-          toast('尚未設定 Google Apps Script 網址！請先下載 .eml 草稿或前往「同步設定」綁定試算表。', 'warn', 4200);
+          toast('目前處於離線狀態，請改為下載 .eml 草稿。', 'warn', 4200);
           return;
         }
         const to = document.getElementById('mail-to').value.trim();

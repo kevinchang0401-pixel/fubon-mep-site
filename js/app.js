@@ -1,10 +1,15 @@
 import { NAV_ROUTES, PROJECT, getStatusLight } from './config.js';
+import { getTemplateMeta } from './templates.js';
 import { getState, saveState, subscribeState, exportBackupJson, importBackupJson } from './storage.js';
-import { extractApiUrlFromLocation, syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing } from './api.js';
+import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus } from './api.js';
 import { escapeHtml, toast, openModal, closeModal, downloadBlob } from './utils.js';
 
 import { renderHome } from './pages/home.js';
+import { renderAssistant } from './pages/assistant.js';
 import { renderBoard } from './pages/board.js';
+import { renderTracker } from './pages/tracker.js';
+import { renderDocs } from './pages/docs.js';
+import { renderSpecs } from './pages/specs.js';
 import { renderDiary } from './pages/diary.js';
 import { renderSelfCheck } from './pages/self-check.js';
 import { renderInspect } from './pages/inspect.js';
@@ -16,7 +21,11 @@ import { renderSettings } from './pages/settings.js';
 
 const ROUTE_HANDLERS = {
   '/': renderHome,
+  '/assistant': renderAssistant,
   '/board': renderBoard,
+  '/tracker': renderTracker,
+  '/docs': renderDocs,
+  '/specs': renderSpecs,
   '/diary': renderDiary,
   '/self-check': renderSelfCheck,
   '/inspect': renderInspect,
@@ -43,11 +52,12 @@ export function navigate(path) {
 
 function getLiveBadges(state) {
   const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
+  const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
   return {
     '/board': redCount > 0 ? `🔴 ${redCount}` : '',
-    '/diary': state.diaries.length ? `${state.diaries.length}` : '',
-    '/self-check': state.selfChecks.length ? `${state.selfChecks.length}` : '',
+    '/tracker': activeTodos > 0 ? `${activeTodos}` : '',
+    '/docs': state.docsCatalog.length ? `${state.docsCatalog.length}` : '',
     '/defects': openNcr > 0 ? `${openNcr}` : ''
   };
 }
@@ -56,6 +66,7 @@ function renderSidebar(activePath, state) {
   const sidebar = document.getElementById('app-sidebar');
   if (!sidebar) return;
   const badges = getLiveBadges(state);
+  const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const sections = [];
   let lastSec = '';
   NAV_ROUTES.forEach((item) => {
@@ -73,22 +84,27 @@ function renderSidebar(activePath, state) {
     `);
   });
 
-  const apiConnected = Boolean(state.settings.gasApiUrl);
+  const cloudStatus = getCloudApiStatus();
+  const statusLabel = cloudStatus === 'connected'
+    ? '🟢 雲端雙向已連線'
+    : (cloudStatus === 'offline' ? '📡 本機離線快取中' : '🟢 固定綁定原試算表 API');
+
   sidebar.innerHTML = `
     <a href="#/" class="sidebar-brand">
-      <img src="./assets/icon-192.svg" alt="Y2225701" />
+      <img src="./assets/icon-192.svg" alt="YKE ARK" />
       <div>
-        <div class="sidebar-brand-title">富邦機電工具箱</div>
-        <div class="sidebar-brand-sub">${PROJECT.code}・RF–B5F</div>
+        <div class="sidebar-brand-title">${PROJECT.brandName}</div>
+        <div class="sidebar-brand-sub">洋基工程 × YKE ARK</div>
       </div>
     </a>
     <nav class="sidebar-nav">${sections.join('')}</nav>
     <div class="sidebar-footer">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-        <span>${apiConnected ? '🟢 雲端試算表已連動' : '🟡 本機離線模式'}</span>
+      <div style="font-weight:700;color:#6ee7b7;margin-bottom:3px;">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px;">
+        <span>${statusLabel}</span>
         <span class="mono">${PROJECT.version}</span>
       </div>
-      <div style="opacity:0.85;">${state.settings.lastSyncAt ? `同步：${escapeHtml(state.settings.lastSyncAt)}` : '點擊「同步設定」串接試算表'}</div>
+      <div style="opacity:0.78;">${state.settings.lastSyncAt ? `同步：${escapeHtml(state.settings.lastSyncAt)}` : '已匯入 171 張現場照片'}</div>
     </div>
   `;
 }
@@ -97,29 +113,29 @@ function renderTopbar(activePath, state) {
   const header = document.getElementById('app-header');
   if (!header) return;
   const meta = NAV_ROUTES.find((r) => r.path === activePath) || NAV_ROUTES[0];
+  const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const online = navigator.onLine;
-  const hasApi = Boolean(state.settings.gasApiUrl);
+  const cloudStatus = getCloudApiStatus();
   const unlocked = state.settings.isAdminUnlocked;
 
   header.innerHTML = `
     <div class="topbar-left">
       <a href="#/" class="mobile-brand-link" aria-label="回首頁">
-        <img src="./assets/icon-192.svg" alt="首頁" />
+        <img src="./assets/icon-192.svg" alt="YKE" />
       </a>
       <div class="page-title-block">
         <h1 class="page-title">${meta.icon} ${escapeHtml(meta.label)}</h1>
-        <div class="page-subtitle hide-mobile">${escapeHtml(PROJECT.name)} (${PROJECT.code})</div>
+        <div class="page-subtitle hide-mobile">${escapeHtml(PROJECT.companyName)} ・ ${escapeHtml(PROJECT.name)} (${PROJECT.code})</div>
       </div>
     </div>
     <div class="topbar-actions">
-      <span class="pill ${online ? (hasApi ? 'pill-green' : 'pill-blue') : 'pill-amber'} hide-mobile">
-        ${!online ? '📡 離線可作業' : (hasApi ? '☁️ 雲端連動' : '💾 本機高速模式')}
-      </span>
-      <button type="button" class="btn btn-sm" id="btn-top-sync" title="與 Google 試算表同步">
-        ${isSyncing() ? '⏳ 同步中' : '↻ 同步'}
+      <span class="template-badge hide-mobile" title="目前 EPC 模板">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
+      <a href="#/assistant" class="btn btn-sm btn-primary hide-mobile">🤖 問助理</a>
+      <button type="button" class="btn btn-sm" id="btn-top-sync" title="與官方 Google 試算表同步">
+        ${isSyncing() ? '⏳ 同步中' : (!online ? '📡 離線' : (cloudStatus === 'connected' ? '↻ 已連線' : '↻ 同步試算表'))}
       </button>
-      <button type="button" class="btn btn-sm ${unlocked ? 'btn-success' : ''}" id="btn-top-auth" title="解鎖編輯密碼">
-        ${unlocked ? '🔓 已解鎖' : '🔑 解鎖'}
+      <button type="button" class="btn btn-sm ${unlocked ? 'btn-success' : ''}" id="btn-top-auth" title="管理者驗證解鎖">
+        ${unlocked ? '🔓 管理者' : '🔑 解鎖'}
       </button>
       <button type="button" class="btn btn-sm hide-mobile" id="btn-top-backup" title="匯出或還原備份">
         💾 備份
@@ -136,21 +152,46 @@ function renderBottomNav(activePath) {
   const nav = document.getElementById('app-bottom-nav');
   if (!nav) return;
   const items = [
-    { path: '/', icon: '🏠', label: '工具箱' },
-    { path: '/board', icon: '📊', label: '現況看板' },
-    { path: '/self-check', icon: '✅', label: '檢查查驗' },
-    { path: '/defects', icon: '⚠️', label: '缺失NCR' },
-    { path: '/reports', icon: '📧', label: '報表寄送' }
+    { path: '/', icon: '🏠', label: '首頁' },
+    { path: '/assistant', icon: '🤖', label: '問助理' },
+    { path: '/board', icon: '📊', label: '看板' },
+    { path: '/tracker', icon: '📌', label: '待辦' }
   ];
-  nav.innerHTML = items.map((it) => {
-    const isActive = activePath === it.path || (it.path === '/self-check' && activePath === '/inspect');
-    return `
-      <a href="#${it.path}" class="bottom-nav-item ${isActive ? 'active' : ''}">
+  const isMoreActive = !items.some((i) => i.path === activePath);
+
+  nav.innerHTML = `
+    ${items.map((it) => `
+      <a href="#${it.path}" class="bottom-nav-item ${activePath === it.path ? 'active' : ''}">
         <span class="bottom-nav-icon">${it.icon}</span>
         <span>${it.label}</span>
       </a>
-    `;
-  }).join('');
+    `).join('')}
+    <button type="button" id="btn-mobile-more" class="bottom-nav-item ${isMoreActive ? 'active' : ''}">
+      <span class="bottom-nav-icon">☰</span>
+      <span>更多功能</span>
+    </button>
+  `;
+
+  document.getElementById('btn-mobile-more')?.addEventListener('click', () => {
+    openModal({
+      title: '🧭 YKE 工程助理 — 全模組快速選單',
+      maxWidth: '480px',
+      bodyHtml: `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          ${NAV_ROUTES.map((r) => `
+            <a href="#${r.path}" class="btn ${activePath === r.path ? 'btn-navy' : ''}" style="justify-content:flex-start;min-height:44px;font-size:0.84rem;" data-more-link>
+              <span>${r.icon}</span><span>${escapeHtml(r.short)}</span>
+            </a>
+          `).join('')}
+        </div>
+      `,
+      onMount: () => {
+        document.querySelectorAll('[data-more-link]').forEach((a) => {
+          a.addEventListener('click', () => closeModal());
+        });
+      }
+    });
+  });
 }
 
 function renderSyncBanner(state) {
@@ -164,7 +205,7 @@ function renderSyncBanner(state) {
   banner.classList.remove('hidden');
   banner.innerHTML = `
     <div>
-      ${!navigator.onLine ? '📡 <strong>目前無網路連線（地下室／無訊號區）</strong>：您的紀錄已安全暫存於本機。' : ''}
+      ${!navigator.onLine ? '📡 <strong>目前無網路連線</strong>：您的紀錄與照片已安全暫存於本機。' : ''}
       ${qLen > 0 ? `⏳ 尚有 <strong>${qLen} 筆</strong>離線變更待同步至 Google 試算表。` : ''}
     </div>
     ${qLen > 0 && navigator.onLine ? `<button type="button" class="btn btn-sm btn-navy" id="btn-flush-queue">☁️ 立即補傳</button>` : ''}
@@ -177,18 +218,15 @@ function renderSyncBanner(state) {
 
 async function handleManualSync() {
   const state = getState();
-  if (!state.settings.gasApiUrl) {
-    toast('尚未設定 Google Apps Script 網址，前往設定頁即可 1 分鐘串接！', 'info');
-    navigate('/settings');
-    return;
-  }
-  toast('正在與 Google 試算表雙向同步...', 'info', 1800);
+  toast('正在與官方 Google 試算表同步...', 'info', 1800);
   if (state.offlineQueue?.length) {
     await flushOfflineQueue();
   }
   const res = await syncFromCloud({ nocache: true });
   if (res.ok) {
     toast(`同步完成 (${res.syncedAt})`, 'success');
+  } else if (res.reason === 'pending_upgrade') {
+    toast('已啟用內建 12/09 最新實料快照；管理者於 Apps Script 原地更新新版 Code.gs 後即可雙向即時同步。', 'info', 4200);
   } else {
     toast(`同步失敗：${res.error || res.reason}`, 'error');
   }
@@ -197,25 +235,25 @@ async function handleManualSync() {
 export function openUnlockModal() {
   const state = getState();
   openModal({
-    title: '🔑 編輯與管理者密碼解鎖',
-    maxWidth: '440px',
+    title: '🔑 管理者分級權限解鎖',
+    maxWidth: '450px',
     bodyHtml: `
-      <p style="margin-top:0;font-size:0.88rem;color:var(--text-secondary);">
-        輸入 Google 試算表「設定」工作表中的編輯密碼，即可解鎖工地看板寫入與排程編輯權限；若僅瀏覽報表與本機工具可略過。
+      <p style="margin-top:0;font-size:0.86rem;color:var(--text-secondary);">
+        一般現場人員無須管理者解鎖，即可傳照片、填出工人數、日報表、自主檢查與更新待辦。輸入試算表 <strong>「設定!B2」管理者密碼</strong> 可額外解鎖：<strong>圖面連結、設備規格、核定時程、EPC 模板切換與管理者引用校正警示</strong>。
       </p>
       <div class="field" style="margin-bottom:12px;">
-        <label for="unlock-username">填寫人員姓名（將記錄於異動者欄位）</label>
-        <input id="unlock-username" class="input" value="${escapeHtml(state.settings.userName || '')}" placeholder="例：張瑋哲 / 現場工程師" />
+        <label for="unlock-username">人員姓名（記錄於後台歷史快照）</label>
+        <input id="unlock-username" class="input" value="${escapeHtml(state.settings.userName || '')}" placeholder="例：張瑋哲" />
       </div>
       <div class="field">
-        <label for="unlock-password">編輯上傳密碼</label>
-        <input id="unlock-password" type="password" class="input" placeholder="請輸入試算表設定密碼" />
+        <label for="unlock-password">管理者密碼</label>
+        <input id="unlock-password" type="password" class="input" placeholder="請輸入管理者密碼" />
       </div>
     `,
     footerHtml: `
-      ${state.settings.isAdminUnlocked ? `<button type="button" class="btn btn-ghost" id="btn-relock">🔒 重新鎖定</button>` : ''}
+      ${state.settings.isAdminUnlocked ? `<button type="button" class="btn btn-ghost" id="btn-relock">🔒 恢復現場人員模式</button>` : ''}
       <button type="button" class="btn" id="btn-unlock-cancel">取消</button>
-      <button type="button" class="btn btn-primary" id="btn-unlock-submit">驗證並解鎖</button>
+      <button type="button" class="btn btn-primary" id="btn-unlock-submit">驗證並解鎖管理者</button>
     `,
     onMount: () => {
       document.getElementById('btn-unlock-cancel')?.addEventListener('click', closeModal);
@@ -225,16 +263,16 @@ export function openUnlockModal() {
           settings: { ...s.settings, unlockedPassword: '', isAdminUnlocked: false }
         }), 'auth');
         closeModal();
-        toast('已恢復唯讀鎖定狀態', 'info');
+        toast('已切換回一般現場人員唯讀保護模式', 'info');
       });
       document.getElementById('btn-unlock-submit')?.addEventListener('click', async () => {
-        const userName = document.getElementById('unlock-username').value.trim() || '現場人員';
+        const userName = document.getElementById('unlock-username').value.trim() || '管理者';
         const pwd = document.getElementById('unlock-password').value.trim();
         saveState((s) => ({ ...s, settings: { ...s.settings, userName } }), 'user');
         const res = await verifyEditorPassword(pwd);
         if (res.ok && res.valid) {
           closeModal();
-          toast(res.localOnly ? '已於本機解鎖編輯權限' : '密碼驗證通過，已解鎖雲端編輯！', 'success');
+          toast(res.localOnly ? '已解鎖管理者權限（本機模式）' : '管理者密碼驗證通過，已開放後台編輯與校正面板！', 'success');
         } else {
           toast(res.error || '密碼不正確，請確認試算表「設定」分頁', 'error');
         }
@@ -248,8 +286,8 @@ export function openQuickBackupModal() {
     title: '💾 完整資料備份與換機還原',
     maxWidth: '500px',
     bodyHtml: `
-      <p style="margin-top:0;font-size:0.88rem;color:var(--text-secondary);">
-        本機資料皆可匯出為單一 JSON 備份檔，換手機或清空瀏覽器後一鍵還原；若已連動 Google 試算表，也會自動保存於雲端。
+      <p style="margin-top:0;font-size:0.86rem;color:var(--text-secondary);">
+        本機資料皆可匯出為單一 JSON 備份檔，換手機或清除瀏覽器後一鍵還原；若已連動 Google 試算表，也會自動保留防篡改歷史快照。
       </p>
       <div class="field" style="margin-bottom:14px;">
         <label for="quick-backup-policy">匯出照片策略</label>
@@ -274,15 +312,14 @@ export function openQuickBackupModal() {
         const policy = document.getElementById('quick-backup-policy').value;
         const json = exportBackupJson(policy);
         const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-        downloadBlob(blob, `Fubon_MEP_Backup_${new Date().toISOString().slice(0, 10)}.json`);
+        downloadBlob(blob, `YKE_EPC_Backup_${new Date().toISOString().slice(0, 10)}.json`);
         toast('已下載完整備份檔', 'success');
       });
       document.getElementById('input-q-import')?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
         try {
-          const text = await file.text();
-          importBackupJson(text);
+          importBackupJson(await file.text());
           closeModal();
           toast('備份資料還原成功！', 'success');
         } catch (err) {
@@ -315,30 +352,20 @@ function renderActiveRoute(forceResetScroll = false) {
 }
 
 function bootstrap() {
-  // 1. Auto-detect ?api=... shared link parameter
-  const capturedApi = extractApiUrlFromLocation();
-  if (capturedApi) {
-    toast('已自動套用團隊共用 Google 試算表連線！', 'success');
-  }
-
-  // 2. Render immediately from local cache/seed (<50ms)
   renderActiveRoute(true);
 
-  // 3. Re-render active chrome/view on state changes
   subscribeState((state, reason) => {
     renderSidebar(currentRoutePath, state);
     renderTopbar(currentRoutePath, state);
     renderSyncBanner(state);
-    if (reason === 'cloud-sync' || reason === 'reset' || reason === 'import' || reason === 'auth') {
+    if (reason === 'cloud-sync' || reason === 'reset' || reason === 'import' || reason === 'auth' || reason === 'template-switch') {
       const main = document.getElementById('app-main');
       if (main) ROUTE_HANDLERS[currentRoutePath]?.(main, state);
     }
   });
 
-  // 4. Hash routing
   window.addEventListener('hashchange', () => renderActiveRoute(true));
 
-  // 5. Network transitions
   window.addEventListener('online', async () => {
     renderSyncBanner(getState());
     const res = await flushOfflineQueue();
@@ -349,14 +376,17 @@ function bootstrap() {
   });
   window.addEventListener('offline', () => renderSyncBanner(getState()));
 
-  // 6. Background cloud sync if configured
-  if (getState().settings.gasApiUrl) {
-    syncFromCloud();
-  }
+  syncFromCloud();
 
-  // 7. Register PWA Service Worker
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !window.__ykeSwReloaded) {
+        window.__ykeSwReloaded = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker.register('./sw.js').then((reg) => reg.update?.().catch(() => {})).catch(() => {});
   }
 }
 

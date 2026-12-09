@@ -1,13 +1,13 @@
 {
-  "name": "台北富邦 Y2225701 機電現場工具箱",
-  "short_name": "富邦機電看板",
-  "description": "台北富邦產險總部新建機電工程 (Y2225701) — 工地現況看板、施工日誌、自主檢查、WIR試壓、缺失NCR、平面圖巡查、規範計算與報表寄送",
+  "name": "YKE 工程助理｜洋基工程 EPC 統包＆工地即時看板",
+  "short_name": "YKE工程助理",
+  "description": "洋基工程股份有限公司 YKE ARK 專案戰術平台 — 整合工地現況看板、會議待辦追蹤、圖面規範連結、100R2 設備規格庫、定量自主檢查、WIR 試壓、NCR 缺失追蹤與報表寄送",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0f3460",
-  "background_color": "#f4f6f9",
+  "theme_color": "#0b151e",
+  "background_color": "#f3f6f8",
   "lang": "zh-Hant-TW",
   "icons": [
     {

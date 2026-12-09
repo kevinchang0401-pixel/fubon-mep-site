@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" fill="none">
-  <rect width="192" height="192" rx="38" fill="#0F3460"/>
-  <rect x="16" y="16" width="160" height="160" rx="28" stroke="#38BDF8" stroke-opacity="0.28" stroke-width="3"/>
-  <path d="M62 142V58a6 6 0 0 1 6-6h56a6 6 0 0 1 6 6v84" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M44 142h104" stroke="#38BDF8" stroke-width="7" stroke-linecap="round"/>
-  <path d="M78 78h36M78 100h36M78 122h36" stroke="#93C5FD" stroke-width="5.5" stroke-linecap="round"/>
-  <circle cx="144" cy="48" r="22" fill="#0284C7"/>
-  <path d="M148 34l-12 16h10l-4 14 14-18h-10l4-12z" fill="#FBBF24"/>
+  <rect width="192" height="192" rx="40" fill="#0B151E"/>
+  <path d="M24 160L76 32h24L48 160H24z" fill="#00B894" fill-opacity="0.16"/>
+  <path d="M96 24l62 24v46c0 39-26 64-62 75-36-11-62-36-62-75V48l62-24z" fill="#132333" stroke="#00B894" stroke-width="6"/>
+  <path d="M46 76c26 18 74 18 100 0" stroke="#00B894" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+  <path d="M58 62l22 36v30M102 62L80 98" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M124 58l-16 28h17l-11 29 28-35h-17l13-22h-14z" fill="#00B894"/>
+  <text x="96" y="150" text-anchor="middle" fill="#A7F3D0" font-family="sans-serif" font-weight="800" font-size="16" letter-spacing="3">YKE ARK</text>
 </svg>

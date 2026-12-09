@@ -1,36 +1,40 @@
 /* ==========================================================================
-   Y2225701 台北富邦產險總部機電工具箱 — 設計系統與響應式框架
-   主題：建築藍圖 × 日間工業精準風格（高對比、戶外強光易讀、雙端一致）
+   YKE 工程助理 — 洋基工程股份有限公司 × YKE ARK 企業識別設計系統
+   配色：曜石深黑藍 (#0B151E) × 方舟薄荷綠 (#00B894 / #00876B) × 潔白高對比卡片
    ========================================================================== */
 
 :root {
-  --bg-canvas: #f4f6f9;
+  --bg-canvas: #f2f5f7;
   --bg-surface: #ffffff;
-  --bg-muted: #f8fafc;
-  --bg-subtle: #eff3f8;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --bg-muted: #f7faf9;
+  --bg-subtle: #edf3f1;
+  --border: #dfe7e5;
+  --border-strong: #c5d3cf;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-primary: #0b151e;
+  --text-secondary: #3f4e5c;
+  --text-muted: #607080;
 
-  --brand-navy: #0f3460;
-  --brand-navy-dark: #0a2547;
-  --brand-blue: #0284c7;
-  --brand-blue-hover: #0369a1;
-  --brand-blue-soft: #e0f2fe;
+  --brand-navy: #0b151e;
+  --brand-navy-mid: #132333;
+  --brand-navy-dark: #060c12;
+  --brand-ark: #00b894;
+  --brand-ark-dark: #00876b;
+  --brand-ark-soft: #e6faf5;
+  --brand-blue: #00876b;
+  --brand-blue-hover: #006e57;
+  --brand-blue-soft: #e6faf5;
 
-  /* 系統工程代表色 */
+  /* 工程系統代表色 */
   --sys-el: #d97706;
   --sys-el-bg: #fef3c7;
-  --sys-hv: #0d9488;
-  --sys-hv-bg: #ccfbf1;
+  --sys-hv: #00876b;
+  --sys-hv-bg: #d1fae5;
   --sys-fw: #dc2626;
   --sys-fw-bg: #fee2e2;
-  --sys-pl: #2563eb;
-  --sys-pl-bg: #dbeafe;
-  --sys-lc: #475569;
+  --sys-pl: #0284c7;
+  --sys-pl-bg: #e0f2fe;
+  --sys-lc: #334155;
   --sys-lc-bg: #e2e8f0;
 
   /* 紅黃綠燈號語意色 */
@@ -52,13 +56,13 @@
   --radius-lg: 14px;
   --radius-xl: 18px;
 
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.14);
+  --shadow-xs: 0 1px 2px rgba(11, 21, 30, 0.05);
+  --shadow-sm: 0 2px 8px rgba(11, 21, 30, 0.06);
+  --shadow-md: 0 8px 20px rgba(11, 21, 30, 0.09);
+  --shadow-lg: 0 18px 40px rgba(11, 21, 30, 0.16);
 
-  --sidebar-width: 244px;
-  --topbar-height: 58px;
+  --sidebar-width: 254px;
+  --topbar-height: 60px;
   --bottom-nav-height: 64px;
 
   --font-sans: 'Noto Sans TC', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -97,7 +101,7 @@ button, input, select, textarea {
 }
 
 a {
-  color: var(--brand-blue);
+  color: var(--brand-ark-dark);
   text-decoration: none;
 }
 
@@ -124,11 +128,11 @@ a:hover {
   overflow-x: hidden;
 }
 
-/* Desktop Sidebar */
+/* Desktop Sidebar — YKE ARK Obsidian & Mint Tactical Strip */
 .sidebar {
   width: var(--sidebar-width);
   flex-shrink: 0;
-  background: var(--brand-navy);
+  background: linear-gradient(180deg, #0b151e 0%, #101e2b 100%);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
@@ -137,7 +141,7 @@ a:hover {
   left: 0;
   bottom: 0;
   z-index: 40;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(0, 184, 148, 0.22);
 }
 
 .sidebar-brand {
@@ -145,29 +149,39 @@ a:hover {
   align-items: center;
   gap: 12px;
   padding: 16px 16px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   color: #fff;
   text-decoration: none;
+  position: relative;
+}
+.sidebar-brand::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #00b894, transparent);
 }
 .sidebar-brand:hover {
   text-decoration: none;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.03);
 }
 .sidebar-brand img {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 10px;
   flex-shrink: 0;
 }
 .sidebar-brand-title {
-  font-size: 0.96rem;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
 }
 .sidebar-brand-sub {
-  font-size: 0.72rem;
-  color: #93c5fd;
+  font-size: 0.7rem;
+  color: #6ee7b7;
   font-family: var(--font-mono);
   margin-top: 2px;
 }
@@ -175,55 +189,55 @@ a:hover {
 .sidebar-nav {
   flex: 1;
   overflow-y: auto;
-  padding: 10px 10px 16px;
+  padding: 8px 10px 16px;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .sidebar-section-label {
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-size: 0.69rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #93c5fd;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
   opacity: 0.85;
-  padding: 12px 10px 4px;
+  padding: 11px 10px 4px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 8px 11px;
   border-radius: var(--radius-md);
-  color: #e2e8f0;
-  font-size: 0.9rem;
+  color: #cbd5e1;
+  font-size: 0.88rem;
   font-weight: 500;
   transition: background 0.15s ease, color 0.15s ease;
   text-decoration: none;
-  min-height: 40px;
+  min-height: 38px;
 }
 .nav-item:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(0, 184, 148, 0.14);
   color: #ffffff;
   text-decoration: none;
 }
 .nav-item.active {
-  background: var(--brand-blue);
+  background: #00876b;
   color: #ffffff;
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.35);
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(0, 184, 148, 0.28);
 }
 .nav-item-icon {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   width: 22px;
   text-align: center;
   flex-shrink: 0;
 }
 .nav-item-badge {
   margin-left: auto;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-family: var(--font-mono);
   padding: 1px 7px;
   border-radius: 999px;
@@ -231,15 +245,15 @@ a:hover {
   color: #f8fafc;
 }
 .nav-item.active .nav-item-badge {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(11, 21, 30, 0.3);
 }
 
 .sidebar-footer {
-  padding: 12px 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: 0.74rem;
+  padding: 11px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.73rem;
   color: #cbd5e1;
-  background: rgba(0, 0, 0, 0.12);
+  background: rgba(0, 0, 0, 0.18);
 }
 
 /* Main Content Wrapper */
@@ -251,13 +265,13 @@ a:hover {
   flex-direction: column;
 }
 
-/* Top Utility Bar */
+/* Top Utility & YKE Tactical Scoreboard Bar */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 30;
   min-height: var(--topbar-height);
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
   padding: 8px 20px;
@@ -283,8 +297,8 @@ a:hover {
   color: var(--text-primary);
 }
 .mobile-brand-link img {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
 }
 
@@ -296,7 +310,7 @@ a:hover {
 .page-title {
   margin: 0;
   font-size: 1.05rem;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--text-primary);
   line-height: 1.25;
   white-space: nowrap;
@@ -318,6 +332,19 @@ a:hover {
   flex-wrap: wrap;
 }
 
+.template-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: var(--brand-navy);
+  color: #6ee7b7;
+  border: 1px solid rgba(0, 184, 148, 0.35);
+}
+
 .sync-banner {
   background: #fef3c7;
   color: #92400e;
@@ -333,9 +360,9 @@ a:hover {
 
 .main-content {
   flex: 1;
-  padding: 18px 20px 36px;
+  padding: 18px 20px 38px;
   width: 100%;
-  max-width: 1520px;
+  max-width: 1540px;
   margin: 0 auto;
   min-width: 0;
 }
@@ -359,7 +386,7 @@ a:hover {
   height: 32px;
   border-radius: 50%;
   border: 3px solid var(--border);
-  border-top-color: var(--brand-blue);
+  border-top-color: var(--brand-ark-dark);
   animation: spin 0.7s linear infinite;
 }
 @keyframes spin {
@@ -386,12 +413,12 @@ a:hover {
     right: 0;
     bottom: 0;
     z-index: 45;
-    background: rgba(255, 255, 255, 0.97);
+    background: rgba(11, 21, 30, 0.97);
     backdrop-filter: blur(10px);
-    border-top: 1px solid var(--border);
+    border-top: 2px solid var(--brand-ark);
     padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
     min-height: var(--bottom-nav-height);
-    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+    box-shadow: 0 -4px 18px rgba(11, 21, 30, 0.18);
   }
   .bottom-nav-item {
     display: flex;
@@ -399,24 +426,27 @@ a:hover {
     align-items: center;
     justify-content: center;
     gap: 2px;
-    font-size: 0.7rem;
+    font-size: 0.69rem;
     font-weight: 500;
-    color: var(--text-secondary);
+    color: #cbd5e1;
     text-decoration: none;
     border-radius: 8px;
     padding: 4px 2px;
-    position: relative;
+    border: none;
+    background: transparent;
+    cursor: pointer;
   }
   .bottom-nav-item:hover {
     text-decoration: none;
+    color: #ffffff;
   }
   .bottom-nav-item.active {
-    color: var(--brand-navy);
-    font-weight: 700;
-    background: var(--brand-blue-soft);
+    color: #0b151e;
+    font-weight: 800;
+    background: #00b894;
   }
   .bottom-nav-icon {
-    font-size: 1.15rem;
+    font-size: 1.12rem;
     line-height: 1.1;
   }
 }

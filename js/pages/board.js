@@ -110,12 +110,15 @@ function renderEditorCardHtml(row, state, isBasement = false) {
               📷 拍照 / 選取照片
               <input type="file" id="ed-photo-input" accept="image/*" class="hidden" />
             </label>
-            ${photoSrc ? `<button type="button" class="btn btn-sm btn-ghost" id="btn-clear-ed-photo">移除照片</button>` : ''}
+            ${ui.pendingPhotoBase64 || (adminUnlocked && row['照片連結'])
+              ? `<button type="button" class="btn btn-sm btn-ghost" id="btn-clear-ed-photo">${ui.pendingPhotoBase64 ? '取消重傳照片' : '移除照片(管理者)'}</button>`
+              : ''}
           </div>
           ${photoSrc ? `
-            <div style="margin-top:8px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#0f172a;">
-              <img src="${escapeHtml(photoSrc)}" alt="現場照片預覽" style="width:100%;max-height:200px;object-fit:contain;" />
+            <div style="margin-top:8px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#0b151e;">
+              <img src="${escapeHtml(photoSrc)}" referrerpolicy="no-referrer" alt="現場照片預覽" style="width:100%;max-height:200px;object-fit:contain;" />
             </div>
+            ${photoSrc.startsWith('http') ? `<a href="${escapeHtml(photoSrc)}" target="_blank" rel="noopener" style="font-size:0.76rem;font-weight:600;">🔍 開啟原始高畫質照片 ↗</a>` : ''}
           ` : `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">尚無現場照片</div>`}
         </div>
 
@@ -154,9 +157,11 @@ function bindEditorEvents(container, state, row, isBasement) {
   });
 
   document.getElementById('btn-clear-ed-photo')?.addEventListener('click', () => {
-    ui.pendingPhotoBase64 = '';
-    if (isBasement) row['照片連結'] = '';
-    else row['照片連結'] = '';
+    if (ui.pendingPhotoBase64) {
+      ui.pendingPhotoBase64 = '';
+    } else if (state.settings.isAdminUnlocked) {
+      row['照片連結'] = '';
+    }
     renderBoard(container, getCurrentStateSafe());
   });
 
@@ -228,6 +233,19 @@ function bindEditorEvents(container, state, row, isBasement) {
           '更新者': updater
         },
         ...prev.historyRows
+      ];
+      next.auditLogs = [
+        {
+          備份時間: nowStr,
+          工作表: isBasement ? '地下室看板' : '現況看板',
+          鍵值: `${row['樓層']}-${row['區域']}`,
+          動作: '更新現況/備註',
+          操作角色: adminUnlocked ? '管理者' : '現場人員',
+          操作者: updater,
+          變更前舊值: `${row['目前現況'] || ''} | ${row['備註'] || ''}`,
+          變更後新值: `${status} | ${note}`
+        },
+        ...(prev.auditLogs || [])
       ];
       return next;
     }, 'board-update');
@@ -455,7 +473,9 @@ export function renderBoard(container, state) {
             <div class="photo-grid">
               ${withPhotos.map((p) => `
                 <div class="photo-thumb-card">
-                  <img src="${escapeHtml(p['照片連結'])}" alt="${escapeHtml(p.tag)}" />
+                  <a href="${escapeHtml(p['照片連結'])}" target="_blank" rel="noopener">
+                    <img src="${escapeHtml(p['照片連結'])}" referrerpolicy="no-referrer" loading="lazy" alt="${escapeHtml(p.tag)}" />
+                  </a>
                   <div class="photo-thumb-caption">
                     <div><strong>${escapeHtml(p.tag)}</strong> · ${escapeHtml(p['目前現況'])}</div>
                     <div style="color:var(--text-muted);">${escapeHtml(p['更新時間'] || '')}</div>

@@ -1,10 +1,15 @@
+export const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycby8f98tn17Yrz3FkGHnDe3rJHzt7-6_xPItM3R_8A6rosDBrHnUI73VSwAeg_nG35Zcow/exec';
+
 export const PROJECT = {
   code: 'Y2225701',
-  name: '台北富邦產險總部大樓危老新建機電工程',
-  shortName: '台北富邦 Y2225701 機電看板',
+  brandName: 'YKE 工程助理',
+  companyName: '洋基工程股份有限公司 (6691) × YKE ARK',
+  name: '台北富邦產險總部大樓危老新建工程',
+  shortName: 'YKE 工程助理｜富邦 Y2225701',
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit',
-  version: 'v2.0.0'
+  driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
+  version: 'v3.1.0'
 };
 
 export const BOARD_COLUMNS = [
@@ -57,15 +62,6 @@ export function getStatusLight(status) {
   return 'gray';
 }
 
-export function getLightLabel(light) {
-  switch (light) {
-    case 'green': return '綠燈・完工/合格';
-    case 'amber': return '黃燈・施工/前置中';
-    case 'red':   return '紅燈・卡關/異常';
-    default:      return '灰燈・排程/未進場';
-  }
-}
-
 export function getLightBadgeClass(light) {
   switch (light) {
     case 'green': return 'pill-green';
@@ -77,11 +73,11 @@ export function getLightBadgeClass(light) {
 
 export const MEP_SYSTEMS = [
   { code: 'EL', name: '電力系統', short: '電力', color: '#d97706', tagClass: 'sys-EL' },
-  { code: 'HV', name: '空調排煙', short: '空調', color: '#0d9488', tagClass: 'sys-HV' },
+  { code: 'HV', name: '空調排煙', short: '空調', color: '#00876b', tagClass: 'sys-HV' },
   { code: 'FW', name: '消防水系統', short: '消防水', color: '#dc2626', tagClass: 'sys-FW' },
-  { code: 'FE', name: '消防電/弱電', short: '消防/弱電', color: '#475569', tagClass: 'sys-FE' },
-  { code: 'PL', name: '給排水/虹吸', short: '給排水', color: '#2563eb', tagClass: 'sys-PL' },
-  { code: 'QA', name: '品管/防火填塞', short: '品管/界面', color: '#64748b', tagClass: 'sys-QA' }
+  { code: 'FE', name: '消防電/弱電', short: '弱電/消防電', color: '#334155', tagClass: 'sys-FE' },
+  { code: 'PL', name: '給排水/虹吸', short: '給排水', color: '#0284c7', tagClass: 'sys-PL' },
+  { code: 'QA', name: '品管/防火填塞', short: '品管/防火', color: '#64748b', tagClass: 'sys-QA' }
 ];
 
 export function getSystemMeta(codeOrName) {
@@ -116,14 +112,18 @@ export const MEP_MACHINERY = [
 ];
 
 export const NAV_ROUTES = [
-  { path: '/',           label: '工具箱首頁',   short: '工具箱', icon: '🏠', section: '總覽' },
-  { path: '/board',      label: '工地現況看板', short: '現況看板', icon: '📊', section: '工地現場' },
-  { path: '/diary',      label: '機電每日紀錄', short: '每日紀錄', icon: '📝', section: '工地現場' },
-  { path: '/self-check', label: '機電自主檢查', short: '自主檢查', icon: '✅', section: '品管查驗' },
-  { path: '/inspect',    label: '施工查驗與試壓', short: '查驗試壓', icon: '📋', section: '品管查驗' },
-  { path: '/defects',    label: '缺失改善 NCR', short: '缺失NCR', icon: '⚠️', section: '品管查驗' },
-  { path: '/plans',      label: '平面圖與疊圖', short: '圖面巡查', icon: '📐', section: '工程工具' },
-  { path: '/calc',       label: '規範速查與計算', short: '工程速算', icon: '🧮', section: '工程工具' },
-  { path: '/reports',    label: '報表產出與寄送', short: '報表寄送', icon: '📧', section: '報告與同步' },
-  { path: '/settings',   label: '試算表同步設定', short: '同步設定', icon: '⚙️', section: '報告與同步' }
+  { path: '/',           label: '戰術總覽首頁', short: '首頁',     icon: '🏠', section: 'YKE 指揮中心' },
+  { path: '/assistant',  label: 'YKE 專案助理', short: '問助理',   icon: '🤖', section: 'YKE 指揮中心' },
+  { path: '/board',      label: '工地現況看板', short: '現況看板', icon: '📊', section: '工地現場同步' },
+  { path: '/tracker',    label: '會議與待辦追蹤', short: '會議待辦', icon: '📌', section: '工地現場同步' },
+  { path: '/diary',      label: '每日施工與出工', short: '每日出工', icon: '📝', section: '工地現場同步' },
+  { path: '/docs',       label: '圖面規範與送審', short: '圖面連結', icon: '📁', section: '工程標準查核' },
+  { path: '/specs',      label: '樓層設備知識庫', short: '設備知識庫', icon: '📚', section: '工程標準查核' },
+  { path: '/self-check', label: '自主檢查 (✓/✗)', short: '自主檢查', icon: '✅', section: '工程標準查核' },
+  { path: '/inspect',    label: 'WIR 查驗與試壓', short: '查驗試壓', icon: '📋', section: '品管與缺失' },
+  { path: '/defects',    label: '缺失改善 NCR', short: '缺失NCR', icon: '⚠️', section: '品管與缺失' },
+  { path: '/plans',      label: '平面圖巡查疊圖', short: '平面圖',   icon: '📐', section: '專業工具' },
+  { path: '/calc',       label: '規範計算與測試', short: '工程計算', icon: '🧮', section: '專業工具' },
+  { path: '/reports',    label: '報表產出與寄送', short: '報表寄送', icon: '📧', section: '報告與後台' },
+  { path: '/settings',   label: '後台權限與設定', short: '後台設定', icon: '⚙️', section: '報告與後台' }
 ];

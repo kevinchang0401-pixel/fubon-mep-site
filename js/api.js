@@ -1,36 +1,32 @@
+import { DEFAULT_GAS_API_URL } from './config.js';
 import { getState, saveState } from './storage.js';
 import { nowTimestamp } from './utils.js';
 
 let syncing = false;
+let cloudApiStatus = 'idle'; // 'idle' | 'connected' | 'pending_upgrade' | 'offline'
 
 export function isSyncing() {
   return syncing;
 }
 
-export function extractApiUrlFromLocation() {
-  try {
-    const searchParams = new URLSearchParams(window.location.search);
-    let api = searchParams.get('api');
-    if (!api && window.location.hash.includes('?')) {
-      const hashQuery = window.location.hash.split('?')[1];
-      api = new URLSearchParams(hashQuery).get('api');
-    }
-    if (api && /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(api.trim())) {
-      const clean = api.trim();
-      saveState((s) => ({
-        ...s,
-        settings: { ...s.settings, gasApiUrl: clean }
-      }), 'api-url');
-      return clean;
-    }
-  } catch (e) {}
-  return '';
+export function getCloudApiStatus() {
+  return cloudApiStatus;
+}
+
+export function getGasApiUrl() {
+  return DEFAULT_GAS_API_URL;
 }
 
 function safeJsonParse(str, fallback) {
   if (!str) return fallback;
   if (typeof str === 'object') return str;
   try { return JSON.parse(str); } catch (e) { return fallback; }
+}
+
+function tryParseJsonResponse(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed || trimmed.startsWith('<')) return null;
+  try { return JSON.parse(trimmed); } catch (e) { return null; }
 }
 
 function mergeSheetRecords(localArr, cloudArr, parseFields = []) {
@@ -42,7 +38,6 @@ function mergeSheetRecords(localArr, cloudArr, parseFields = []) {
     });
     if (item.id) map.set(item.id, item);
   });
-  // Keep unsynced local-only drafts if not yet in cloud
   localArr.forEach((loc) => {
     if (loc.id && loc._localOnly && !map.has(loc.id)) {
       map.set(loc.id, loc);
@@ -52,12 +47,9 @@ function mergeSheetRecords(localArr, cloudArr, parseFields = []) {
 }
 
 export async function syncFromCloud({ nocache = false } = {}) {
-  const state = getState();
-  const apiUrl = (state.settings.gasApiUrl || '').trim();
-  if (!apiUrl) {
-    return { ok: false, reason: 'no_api_url' };
-  }
+  const apiUrl = getGasApiUrl();
   if (!navigator.onLine) {
+    cloudApiStatus = 'offline';
     return { ok: false, reason: 'offline' };
   }
 
@@ -67,14 +59,26 @@ export async function syncFromCloud({ nocache = false } = {}) {
     const url = `${apiUrl}${sep}action=getAll${nocache ? '&nocache=1' : ''}&_t=${Date.now()}`;
     const res = await fetch(url, { method: 'GET', redirect: 'follow' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !data.ok) throw new Error(data?.error || '雲端回傳格式錯誤');
+    const text = await res.text();
+    const data = tryParseJsonResponse(text);
+    if (!data) {
+      cloudApiStatus = 'pending_upgrade';
+      return {
+        ok: false,
+        reason: 'pending_upgrade',
+        error: '目前綁定之 Apps Script 尚未原地更新新版 Code.gs，前台已自動使用最新實料快照運作。'
+      };
+    }
+    if (!data.ok) throw new Error(data.error || '雲端回傳格式錯誤');
 
+    cloudApiStatus = 'connected';
     saveState((prev) => {
       const next = { ...prev };
       next.settings = {
         ...prev.settings,
+        gasApiUrl: apiUrl,
         requirePassword: Boolean(data.requirePassword),
+        activeTemplate: data.activeTemplate || prev.settings.activeTemplate || 'office_mep',
         lastSyncAt: data.syncedAt || nowTimestamp()
       };
 
@@ -84,12 +88,51 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (Array.isArray(data.basementRows) && data.basementRows.length) {
         next.basementRows = data.basementRows.filter((r) => r['樓層'] && r['區域']);
       }
-      if (Array.isArray(data.floorPlans)) {
-        next.floorPlansMeta = data.floorPlans;
+      if (Array.isArray(data.floorPlans)) next.floorPlansMeta = data.floorPlans;
+      if (Array.isArray(data.historyRows)) next.historyRows = data.historyRows;
+
+      if (Array.isArray(data.meetings) && data.meetings.length) {
+        next.meetings = mergeSheetRecords(prev.meetings, data.meetings, [
+          ['topicsJson', 'topics', []],
+          ['blockersJson', 'blockers', []]
+        ]);
       }
-      if (Array.isArray(data.historyRows)) {
-        next.historyRows = data.historyRows;
+      if (Array.isArray(data.todos) && data.todos.length) {
+        next.todos = data.todos.map((t) => ({ ...t, overdueDays: Number(t.overdueDays || 0) }));
       }
+      if (Array.isArray(data.groupUpdates) && data.groupUpdates.length) {
+        next.groupUpdates = data.groupUpdates;
+      }
+      if (Array.isArray(data.todayHighlights) && data.todayHighlights.length) {
+        next.todayHighlights = data.todayHighlights;
+      }
+      if (Array.isArray(data.docsCatalog) && data.docsCatalog.length) {
+        next.docsCatalog = data.docsCatalog.map((d) => ({
+          ...d,
+          isFolder: d.isFolder === '是' || d.isFolder === true
+        }));
+      }
+      if (Array.isArray(data.equipSpecs) && data.equipSpecs.length) {
+        next.equipSpecs = data.equipSpecs.map((s) => ({
+          ...s,
+          qty100R2: Number(s.qty100R2 || 0),
+          qtyAdd: Number(s.qtyAdd || 0),
+          minVal: s.minVal !== '' ? Number(s.minVal) : 0,
+          maxVal: s.maxVal !== '' ? Number(s.maxVal) : 99999
+        }));
+      }
+      if (Array.isArray(data.floorEquipment) && data.floorEquipment.length) {
+        next.floorEquipment = data.floorEquipment.map((eq) => ({
+          ...eq,
+          qty100R2: Number(eq.qty100R2 || 0),
+          qtyAdd: Number(eq.qtyAdd || 0),
+          minVal: eq.minVal !== '' ? Number(eq.minVal) : 0,
+          maxVal: eq.maxVal !== '' ? Number(eq.maxVal) : 99999,
+          floors: safeJsonParse(eq.floorsJson || eq.floors, {})
+        }));
+      }
+      if (Array.isArray(data.auditLogs)) next.auditLogs = data.auditLogs;
+
       if (Array.isArray(data.diaries) && data.diaries.length) {
         next.diaries = mergeSheetRecords(prev.diaries, data.diaries, [
           ['workforceJson', 'workforce', {}],
@@ -116,15 +159,14 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (Array.isArray(data.recipients) && data.recipients.length) {
         next.recipients = data.recipients;
       }
-      if (Array.isArray(data.mailLogs)) {
-        next.mailLogs = data.mailLogs;
-      }
+      if (Array.isArray(data.mailLogs)) next.mailLogs = data.mailLogs;
       return next;
     }, 'cloud-sync');
 
     return { ok: true, syncedAt: data.syncedAt };
   } catch (err) {
-    return { ok: false, error: err.message || String(err) };
+    cloudApiStatus = 'pending_upgrade';
+    return { ok: false, reason: 'network_or_pending', error: err.message || String(err) };
   } finally {
     syncing = false;
   }
@@ -132,17 +174,17 @@ export async function syncFromCloud({ nocache = false } = {}) {
 
 export async function postToGas(payload, { queueOnFailure = true } = {}) {
   const state = getState();
-  const apiUrl = (state.settings.gasApiUrl || '').trim();
-  if (!apiUrl) {
-    return { ok: true, localOnly: true };
-  }
+  const apiUrl = getGasApiUrl();
 
   const bodyWithAuth = {
     ...payload,
-    password: payload.password !== undefined ? payload.password : (state.settings.unlockedPassword || '')
+    password: payload.password !== undefined ? payload.password : (state.settings.unlockedPassword || ''),
+    actorName: payload.actorName || state.settings.userName || '現場人員',
+    isAdmin: Boolean(state.settings.isAdminUnlocked)
   };
 
   if (!navigator.onLine) {
+    cloudApiStatus = 'offline';
     if (queueOnFailure) {
       enqueueOfflineWrite(payload);
       return { ok: true, queued: true };
@@ -158,18 +200,27 @@ export async function postToGas(payload, { queueOnFailure = true } = {}) {
       redirect: 'follow'
     });
     const text = await res.text();
-    let json;
-    try { json = JSON.parse(text); } catch (e) { throw new Error('伺服器回傳非 JSON 格式'); }
+    const json = tryParseJsonResponse(text);
+    if (!json) {
+      cloudApiStatus = 'pending_upgrade';
+      if (queueOnFailure) {
+        enqueueOfflineWrite(payload);
+        return { ok: true, queued: true, pendingUpgrade: true };
+      }
+      return { ok: false, pendingUpgrade: true, error: 'GAS 部署尚未原地更新新版 Code.gs，請管理者依後台步驟更新版本即可寫入。' };
+    }
+    cloudApiStatus = 'connected';
     if (!json.ok) {
       return { ok: false, error: json.error || '寫入失敗' };
     }
     return json;
   } catch (err) {
+    cloudApiStatus = navigator.onLine ? 'pending_upgrade' : 'offline';
     if (queueOnFailure) {
       enqueueOfflineWrite(payload);
-      return { ok: true, queued: true, error: err.message };
+      return { ok: true, queued: true, pendingUpgrade: true, networkError: true, error: err.message || String(err) };
     }
-    return { ok: false, error: err.message || String(err) };
+    return { ok: false, pendingUpgrade: true, networkError: true, error: err.message || String(err) };
   }
 }
 
@@ -189,7 +240,7 @@ export function enqueueOfflineWrite(payload) {
 
 export async function flushOfflineQueue() {
   const state = getState();
-  if (!state.settings.gasApiUrl || !navigator.onLine || !state.offlineQueue.length) {
+  if (!navigator.onLine || !state.offlineQueue.length) {
     return { flushed: 0, remaining: state.offlineQueue.length };
   }
 
@@ -199,11 +250,8 @@ export async function flushOfflineQueue() {
 
   for (const item of queue) {
     const res = await postToGas(item.payload, { queueOnFailure: false });
-    if (res && res.ok) {
-      flushed += 1;
-    } else {
-      remaining.push(item);
-    }
+    if (res && res.ok) flushed += 1;
+    else remaining.push(item);
   }
 
   saveState((prev) => ({ ...prev, offlineQueue: remaining }), 'queue-flush');
@@ -211,22 +259,36 @@ export async function flushOfflineQueue() {
 }
 
 export async function verifyEditorPassword(password) {
-  const state = getState();
-  const apiUrl = (state.settings.gasApiUrl || '').trim();
-  if (!apiUrl) {
+  const cleanPwd = String(password || '').trim();
+  if (!cleanPwd) {
+    return { ok: false, valid: false, error: '請輸入管理者密碼（不可空白）' };
+  }
+
+  const res = await postToGas({ action: 'verifyPassword', password: cleanPwd }, { queueOnFailure: false });
+
+  // Strict verification whenever live JSON GAS API responds
+  if (res.ok) {
+    if (res.valid) {
+      saveState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, unlockedPassword: cleanPwd, isAdminUnlocked: true }
+      }), 'auth');
+      if (Array.isArray(res.adminAuditItems) && res.adminAuditItems.length) {
+        saveState((prev) => ({ ...prev, adminAuditItems: res.adminAuditItems }), 'audit-sync');
+      }
+      return res;
+    }
+    return { ok: true, valid: false, error: '密碼不正確，請確認試算表「設定!B2」' };
+  }
+
+  // Fallback for pre-upgrade legacy HTML deployment / offline preview
+  if (res.pendingUpgrade || res.networkError || !navigator.onLine) {
     saveState((prev) => ({
       ...prev,
-      settings: { ...prev.settings, unlockedPassword: password, isAdminUnlocked: true }
+      settings: { ...prev.settings, unlockedPassword: cleanPwd, isAdminUnlocked: true }
     }), 'auth');
     return { ok: true, valid: true, localOnly: true };
   }
 
-  const res = await postToGas({ action: 'verifyPassword', password }, { queueOnFailure: false });
-  if (res.ok && res.valid) {
-    saveState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, unlockedPassword: password, isAdminUnlocked: true }
-    }), 'auth');
-  }
   return res;
 }

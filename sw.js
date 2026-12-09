@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fubon-mep-v1.0.0';
+const CACHE_NAME = 'yke-epc-v3.1.2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -10,13 +10,19 @@ const APP_SHELL = [
   './css/components.css',
   './css/print.css',
   './js/config.js',
+  './js/templates.js',
+  './js/live-snapshot.js',
   './js/storage.js',
   './js/api.js',
   './js/seed-data.js',
   './js/utils.js',
   './js/app.js',
   './js/pages/home.js',
+  './js/pages/assistant.js',
   './js/pages/board.js',
+  './js/pages/tracker.js',
+  './js/pages/docs.js',
+  './js/pages/specs.js',
   './js/pages/diary.js',
   './js/pages/self-check.js',
   './js/pages/inspect.js',
@@ -39,9 +45,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -49,31 +54,26 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never cache Google Apps Script or Drive live endpoints
-  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com')) {
+  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com') || url.hostname.includes('drive.google.com')) {
     return;
   }
 
-  // Stale-While-Revalidate for same-origin app files
+  // Network-First for same-origin app assets so GitHub Pages updates appear immediately while offline underground work still falls back to cache
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }
 
-  // Network first with cache fallback for CDN assets
   event.respondWith(
     fetch(req)
       .then((res) => {

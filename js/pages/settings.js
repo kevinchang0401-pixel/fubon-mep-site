@@ -1,9 +1,11 @@
-import { PROJECT } from '../config.js';
+import { DEFAULT_GAS_API_URL, PROJECT } from '../config.js';
+import { EPC_TEMPLATES, getTemplateMeta } from '../templates.js';
 import {
   getState, saveState, resetToDemoState, getStorageStats, exportBackupJson, importBackupJson
 } from '../storage.js';
-import { syncFromCloud, flushOfflineQueue, verifyEditorPassword } from '../api.js';
-import { escapeHtml, toast, copyText, downloadBlob } from '../utils.js';
+import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, postToGas, getCloudApiStatus } from '../api.js';
+import { escapeHtml, toast, copyText, downloadBlob, nowTimestamp } from '../utils.js';
+import { openUnlockModal } from '../app.js';
 
 let cachedGasCode = '';
 
@@ -16,79 +18,172 @@ async function loadGasCodeText() {
       return cachedGasCode;
     }
   } catch (e) {}
-  return '// 請開啟 GitHub 專案中的 gas/Code.gs 檔案';
+  return '// 請檢視 GitHub 專案中的 gas/Code.gs 檔案';
 }
 
 export async function renderSettings(container, state) {
   const stats = getStorageStats();
-  const gasCodeText = await loadGasCodeText();
-  const baseHref = window.location.href.split('#')[0].split('?')[0];
-  const shareUrl = state.settings.gasApiUrl
-    ? `${baseHref}?api=${encodeURIComponent(state.settings.gasApiUrl)}`
-    : '';
+  const isAdmin = Boolean(state.settings.isAdminUnlocked);
+  const gasCodeText = isAdmin ? await loadGasCodeText() : '';
+  const activeTplId = state.settings.activeTemplate || 'office_mep';
+  const activeTplMeta = getTemplateMeta(activeTplId);
+  const cloudStatus = getCloudApiStatus();
+
+  const statusBadge = cloudStatus === 'connected'
+    ? '<span class="pill pill-green">🟢 雲端雙向連線正常</span>'
+    : (cloudStatus === 'offline'
+      ? '<span class="pill pill-gray">📡 本機離線模式</span>'
+      : '<span class="pill pill-blue">☁️ 已固定指定官方試算表 /exec 引擎（免貼網址）</span>');
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:16px;">
+
       <section class="card">
         <div class="card-header">
-          <h3 class="card-title">☁️ 串接您的 Google 試算表後台（台北富邦_工地現況看板）</h3>
-          <a href="${PROJECT.sheetUrl}" target="_blank" rel="noopener" class="btn btn-sm">📑 開啟原 Google 試算表 ↗</a>
+          <h3 class="card-title">🎛️ EPC 統包專案模板模式（目前：${activeTplMeta.icon} ${escapeHtml(activeTplMeta.name)}）</h3>
+          ${isAdmin
+            ? `<span class="pill pill-green">🔓 管理者已解鎖（可切換模板）</span>`
+            : `<button type="button" class="btn btn-sm btn-navy" id="btn-set-unlock-tpl">🔑 管理者解鎖切換</button>`}
         </div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="form-grid" style="grid-template-columns:2fr 1fr;">
-            <div class="field">
-              <label for="set-gas-url">Apps Script 網頁應用程式網址 (/exec)</label>
-              <input id="set-gas-url" class="input mono" value="${escapeHtml(state.settings.gasApiUrl || '')}"
-                placeholder="https://script.google.com/macros/s/AKfycb.../exec" />
-            </div>
-            <div class="field">
-              <label for="set-username">預設填表人員姓名</label>
-              <input id="set-username" class="input" value="${escapeHtml(state.settings.userName || '')}" placeholder="例：張瑋哲" />
-            </div>
-          </div>
-
-          <div class="chips-row">
-            <button type="button" class="btn btn-primary" id="btn-save-and-test">🔌 儲存設定並立即同步試算表</button>
-            ${shareUrl ? `<button type="button" class="btn btn-navy" id="btn-copy-share">🔗 複製團隊免設定分享連結</button>` : ''}
-            ${state.settings.gasApiUrl ? `<button type="button" class="btn btn-ghost" id="btn-clear-api">清除連線</button>` : ''}
-          </div>
-
-          ${shareUrl ? `
-            <div style="background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:0.8rem;">
-              <strong>團隊專屬連結（傳到 LINE 群組，大家點開即自動連動試算表，不需再貼網址）：</strong>
-              <div class="mono" style="word-break:break-all;margin-top:4px;color:var(--brand-navy);">${escapeHtml(shareUrl)}</div>
-            </div>
-          ` : ''}
-
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
-            <span class="pill ${state.offlineQueue.length ? 'pill-amber' : 'pill-green'}">
-              待補傳離線寫入：${state.offlineQueue.length} 筆
-            </span>
-            ${state.offlineQueue.length ? `<button type="button" class="btn btn-sm btn-primary" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
-            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '尚未同步')}</span>
+        <div class="card-body">
+          <p style="margin-top:0;font-size:0.84rem;color:var(--text-secondary);">
+            切換不同工程模板時，系統將動態調整對應的「工程系統別、設備規格庫、自主檢查表範本、施工日誌工種與機具」；此設定僅管理者可切換。
+          </p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+            ${Object.values(EPC_TEMPLATES).map((tpl) => {
+              const isSelected = tpl.id === activeTplId;
+              return `
+                <button type="button" class="card" data-switch-tpl="${tpl.id}" ${isAdmin ? '' : 'disabled'}
+                  style="text-align:left;padding:12px 14px;cursor:${isAdmin ? 'pointer' : 'not-allowed'};border:2px solid ${isSelected ? 'var(--brand-ark-dark)' : 'var(--border)'};background:${isSelected ? 'var(--brand-ark-soft)' : '#ffffff'};opacity:${isAdmin || isSelected ? '1' : '0.72'};">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                    <strong style="font-size:0.95rem;">${tpl.icon} ${escapeHtml(tpl.name)}</strong>
+                    ${isSelected ? `<span class="pill pill-blue" style="font-size:0.7rem;">使用中</span>` : ''}
+                  </div>
+                  <div style="font-size:0.76rem;color:var(--text-secondary);line-height:1.4;">${escapeHtml(tpl.tagline)}</div>
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
       </section>
 
+      ${isAdmin ? `
+        <section class="card" id="admin-audit-section" style="border:2px solid var(--status-amber);background:#fffdf7;">
+          <div class="card-header" style="background:#fef3c7;">
+            <h3 class="card-title">🔐 管理者專屬｜引用數據異常校正警示（一般現場人員完全不可見）</h3>
+            <span class="pill pill-red">${(state.adminAuditItems || []).length} 項警示</span>
+          </div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+            ${(state.adminAuditItems || []).map((a) => `
+              <div style="border:1px solid var(--status-amber-border);border-radius:8px;padding:10px 12px;background:#ffffff;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                  <strong>${escapeHtml(a.source)}</strong>
+                  <div class="chips-row">
+                    <span class="pill ${a.severity === '高' ? 'pill-red' : 'pill-amber'}">嚴重度：${escapeHtml(a.severity)}</span>
+                    <button type="button" class="btn btn-sm ${a.status === '已確認' ? 'btn-success' : ''}" data-audit-toggle="${escapeHtml(a.id)}">
+                      ${a.status === '已確認' ? '✓ 已確認處理' : '標記已校正'}
+                    </button>
+                  </div>
+                </div>
+                <div style="font-size:0.84rem;color:#991b1b;margin-bottom:3px;"><strong>異常說明：</strong>${escapeHtml(a.issue)}</div>
+                <div style="font-size:0.82rem;color:var(--text-secondary);"><strong>校正方案：</strong>${escapeHtml(a.suggestion)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+
+        <section class="card" style="border:1px solid var(--brand-ark);">
+          <div class="card-header" style="background:var(--brand-ark-soft);">
+            <h3 class="card-title">🤖 管理者專屬｜Gmail 每日 Gemini 報告自動同步至試算表</h3>
+            <span class="pill pill-blue">確保會議・待辦・群組動態每日自動對齊</span>
+          </div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+            <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
+              自動擷取每日 Gemini 寄出的 <code>【富邦待辦事項】</code>、<code>【富邦會議與送審彙整】</code> 與 <code>【台北富邦-每日彙報】</code> 同步寫入試算表；<strong>已在手機標記「已結案」或手動更新的待辦會自動保留，不會被覆蓋</strong>。
+            </p>
+            <div class="chips-row">
+              <button type="button" class="btn btn-primary" id="btn-admin-sync-gmail">📥 立即從 Gmail 同步最新 Gemini 報告</button>
+              <button type="button" class="btn btn-navy" id="btn-admin-setup-trigger">⏰ 啟用每日 09:00 自動同步排程</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h3 class="card-title">📋 管理者後台｜原地更新 Code.gs（保留完全相同 /exec 網址）</h3>
+            <div class="chips-row">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-copy-codegs">📋 一鍵複製新版 Code.gs</button>
+              <button type="button" class="btn btn-sm" id="btn-dl-codegs">⬇ 下載 Code.gs</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div style="padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:0.84rem;margin-bottom:10px;color:#065f46;">
+              <strong>重要：</strong>本系統已永久綁定您原有的 <code>/exec</code> 網址，<strong>請務必使用「編輯原部署 → 建立新版本」</strong>，切勿按成新增部署，即可在不變更網址的情況下直接啟用雙向同步、樓層設備知識庫與每日 Gmail 排程！
+            </div>
+            <ol style="margin:0 0 12px;padding-left:20px;font-size:0.86rem;line-height:1.7;">
+              <li>開啟 Google 試算表「台北富邦_工地現況看板」→ <strong>擴充功能 → Apps Script</strong>。</li>
+              <li>點擊上方「一鍵複製新版 Code.gs」，全選覆蓋原程式並按存檔 (Ctrl+S)。</li>
+              <li>點選右上角 <strong>部署 → 管理部署作業 → 點擊原部署右側「編輯（鉛筆）」→ 版本選「建立新版本」→ 部署</strong>。</li>
+              <li>若首次設定每日自動讀取 Gmail，執行一次 <code>syncDailyGeminiReportsFromGmail</code> 或點選上方「啟用每日自動同步排程」完成授權即可。</li>
+            </ol>
+            <details>
+              <summary style="cursor:pointer;font-weight:700;font-size:0.85rem;color:var(--brand-navy);">展開檢視完整新版 Code.gs 後端程式碼</summary>
+              <pre style="margin-top:10px;max-height:320px;overflow:auto;background:#0b151e;color:#d1fae5;padding:12px;border-radius:8px;font-size:0.76rem;" class="mono">${escapeHtml(gasCodeText)}</pre>
+            </details>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h3 class="card-title">🛡️ 後台防篡改歷史快照紀錄 (${(state.auditLogs || []).length} 筆)</h3>
+          </div>
+          <div class="table-scroll-wrap" style="border:none;">
+            <table class="data-table">
+              <thead><tr><th>備份時間</th><th>工作表</th><th>鍵值</th><th>動作</th><th>操作角色 / 人員</th><th>變更前後摘要</th></tr></thead>
+              <tbody>
+                ${(state.auditLogs || []).slice(0, 30).map((l) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(l['備份時間'])}</td>
+                    <td>${escapeHtml(l['工作表'])}</td>
+                    <td class="mono">${escapeHtml(l['鍵值'])}</td>
+                    <td><strong>${escapeHtml(l['動作'])}</strong></td>
+                    <td>${escapeHtml(l['操作角色'])} · ${escapeHtml(l['操作者'])}</td>
+                    <td style="font-size:0.78rem;">${escapeHtml(l['變更前舊值'] || '')} → ${escapeHtml(l['變更後新值'] || '')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ` : ''}
+
       <section class="card">
         <div class="card-header">
-          <h3 class="card-title">📋 1 分鐘完成試算表連線步驟（完全保留原「現況看板 / 地下室看板 / 設定」）</h3>
-          <div class="chips-row">
-            <button type="button" class="btn btn-sm btn-primary" id="btn-copy-codegs">📋 一鍵複製 Code.gs</button>
-            <button type="button" class="btn btn-sm" id="btn-dl-codegs">⬇ 下載 Code.gs</button>
-          </div>
+          <h3 class="card-title">☁️ 試算表雲端連線與人員設定</h3>
+          <a href="${PROJECT.sheetUrl}" target="_blank" rel="noopener" class="btn btn-sm">📑 開啟原 Google 試算表 ↗</a>
         </div>
-        <div class="card-body">
-          <ol style="margin:0 0 12px;padding-left:20px;font-size:0.88rem;line-height:1.7;">
-            <li>開啟您的 Google 試算表「台北富邦_工地現況看板」→ 上方選單點選 <strong>擴充功能 → Apps Script</strong>。</li>
-            <li>將下方 <code>Code.gs</code> 完整複製並貼上覆蓋原有內容，按 <strong>Ctrl+S 儲存</strong>。</li>
-            <li>點選右上角 <strong>部署 → 新增部署作業 → 類型選「網頁應用程式」</strong>（執行身分選「我」，誰可以存取選「所有人」）。</li>
-            <li>完成授權後複製產生的 <code>/exec</code> 網址貼入上方欄位，按「儲存設定並立即同步試算表」即完成！</li>
-          </ol>
-          <details>
-            <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:var(--brand-navy);">展開檢視完整 Code.gs 後端程式碼</summary>
-            <pre style="margin-top:10px;max-height:320px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:0.76rem;" class="mono">${escapeHtml(gasCodeText)}</pre>
-          </details>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 12px;background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;">
+            <div>
+              <div style="font-weight:700;font-size:0.86rem;">${statusBadge}</div>
+              <div class="mono" style="font-size:0.73rem;color:var(--text-muted);margin-top:4px;word-break:break-all;">已指定唯一定址：${escapeHtml(DEFAULT_GAS_API_URL)}</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-save-and-test">↻ 立即同步試算表</button>
+          </div>
+
+          <div class="form-grid" style="grid-template-columns:1fr auto;align-items:end;">
+            <div class="field">
+              <label for="set-username">預設填寫人員姓名（記錄於現況更新、自主檢查與歷史備份）</label>
+              <input id="set-username" class="input" value="${escapeHtml(state.settings.userName || '')}" placeholder="例：現場工程師" />
+            </div>
+            <button type="button" class="btn btn-navy" id="btn-save-username">💾 儲存人員姓名</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+            <span class="pill ${state.offlineQueue.length ? 'pill-amber' : 'pill-green'}">待補傳離線寫入：${state.offlineQueue.length} 筆</span>
+            ${state.offlineQueue.length ? `<button type="button" class="btn btn-sm btn-primary" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
+            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建最新實料快照 (171圖 + 37樓設備庫)')}</span>
+          </div>
         </div>
       </section>
 
@@ -97,7 +192,7 @@ export async function renderSettings(container, state) {
           <h3 class="card-title">💾 本機儲存空間與完整備份還原</h3>
           <span class="mono" style="font-size:0.8rem;color:var(--text-muted);">已使用：${stats.kb} KB (${stats.mb} MB)</span>
         </div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card-body">
           <div class="chips-row">
             <select id="set-bak-policy" class="select" style="max-width:260px;">
               <option value="all">全部照片一起匯出</option>
@@ -109,49 +204,109 @@ export async function renderSettings(container, state) {
               ⬆ 匯入備份檔還原
               <input type="file" id="inp-set-import" accept=".json,application/json" class="hidden" />
             </label>
-            <button type="button" class="btn btn-danger" id="btn-set-reset" style="margin-left:auto;">↺ 重置本機示範資料</button>
+            <button type="button" class="btn btn-danger" id="btn-set-reset" style="margin-left:auto;">↺ 重置本機資料快照</button>
           </div>
         </div>
       </section>
     </div>
   `;
 
-  document.getElementById('btn-save-and-test')?.addEventListener('click', async () => {
-    const url = document.getElementById('set-gas-url').value.trim();
+  document.getElementById('btn-set-unlock-tpl')?.addEventListener('click', openUnlockModal);
+
+  container.querySelectorAll('[data-switch-tpl]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.settings.isAdminUnlocked) { openUnlockModal(); return; }
+      const nextTpl = btn.dataset.switchTpl;
+      const meta = getTemplateMeta(nextTpl);
+      saveState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, activeTemplate: nextTpl },
+        auditLogs: [{
+          備份時間: nowTimestamp(),
+          工作表: '設定',
+          鍵值: '系統模板模式',
+          動作: '切換 EPC 模板',
+          操作角色: '管理者',
+          操作者: prev.settings.userName || '管理者',
+          變更前舊值: prev.settings.activeTemplate,
+          變更後新值: nextTpl
+        }, ...(prev.auditLogs || [])]
+      }), 'template-switch');
+
+      await postToGas({ action: 'adminSaveTemplate', template: nextTpl });
+      toast(`已切換為【${meta.name}】模板！`, 'success');
+      renderSettings(container, getState());
+    });
+  });
+
+  container.querySelectorAll('[data-audit-toggle]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.auditToggle;
+      let target = null;
+      saveState((prev) => ({
+        ...prev,
+        adminAuditItems: (prev.adminAuditItems || []).map((a) => {
+          if (a.id !== id) return a;
+          target = { ...a, status: a.status === '已確認' ? '待處理' : '已確認' };
+          return target;
+        })
+      }), 'audit-update');
+      if (target) await postToGas({ action: 'adminSaveAudit', item: target });
+      renderSettings(container, getState());
+    });
+  });
+
+  document.getElementById('btn-admin-sync-gmail')?.addEventListener('click', async () => {
+    toast('正在從 Gmail 讀取最新 Gemini 報告並寫入試算表...', 'info', 2500);
+    const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
+    if (res.ok) {
+      await syncFromCloud({ nocache: true });
+      toast(`已完成每日 Gemini 報告同步（更新 ${res.meetingsUpdated || 0} 場會議、${res.todosMerged || 0} 筆待辦）`, 'success', 4000);
+      renderSettings(container, getState());
+    } else {
+      toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
+    }
+  });
+
+  document.getElementById('btn-admin-setup-trigger')?.addEventListener('click', async () => {
+    const res = await postToGas({ action: 'adminSetupDailyTrigger' }, { queueOnFailure: false });
+    if (res.ok) {
+      toast('已啟用每日 09:00 自動同步 Gmail Gemini 報告至試算表！', 'success', 4000);
+    } else {
+      toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
+    }
+  });
+
+  document.getElementById('btn-save-username')?.addEventListener('click', () => {
     const userName = document.getElementById('set-username').value.trim() || '現場工程師';
     saveState((prev) => ({
       ...prev,
-      settings: { ...prev.settings, gasApiUrl: url, userName }
+      settings: { ...prev.settings, userName }
+    }), 'settings-save');
+    toast(`已更新預設人員姓名為「${userName}」`, 'success');
+  });
+
+  document.getElementById('btn-save-and-test')?.addEventListener('click', async () => {
+    const userName = document.getElementById('set-username').value.trim() || '現場工程師';
+    saveState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, userName }
     }), 'settings-save');
 
-    if (!url) {
-      toast('已儲存人員名稱（本機離線模式）', 'info');
-      renderSettings(container, getState());
-      return;
-    }
-
-    toast('正在測試 Google 試算表 API 連線...', 'info', 2000);
+    toast('正在同步官方 Google 試算表...', 'info', 2000);
     const res = await syncFromCloud({ nocache: true });
     if (res.ok) {
-      toast(`連線成功！已同步試算表 (${res.syncedAt})`, 'success');
+      toast(`同步完成！已連線官方試算表 (${res.syncedAt})`, 'success');
       if (getState().settings.unlockedPassword) {
         await verifyEditorPassword(getState().settings.unlockedPassword);
       }
       renderSettings(container, getState());
+    } else if (res.reason === 'pending_upgrade') {
+      toast('已載入內建 12/09 最新實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
+      renderSettings(container, getState());
     } else {
-      toast(`連線失敗：${res.error || res.reason}（請確認部署權限為「所有人」）`, 'error', 4500);
+      toast(`同步失敗：${res.error || res.reason}`, 'error', 4200);
     }
-  });
-
-  document.getElementById('btn-copy-share')?.addEventListener('click', async () => {
-    const ok = await copyText(shareUrl);
-    toast(ok ? '已複製團隊免設定專屬連結！' : '複製失敗', ok ? 'success' : 'error');
-  });
-
-  document.getElementById('btn-clear-api')?.addEventListener('click', () => {
-    saveState((prev) => ({ ...prev, settings: { ...prev.settings, gasApiUrl: '', lastSyncAt: '' } }), 'clear-api');
-    renderSettings(container, getState());
-    toast('已切換回本機離線模式', 'info');
   });
 
   document.getElementById('btn-set-flush')?.addEventListener('click', async () => {
@@ -162,7 +317,7 @@ export async function renderSettings(container, state) {
 
   document.getElementById('btn-copy-codegs')?.addEventListener('click', async () => {
     const ok = await copyText(gasCodeText);
-    toast(ok ? '已複製完整 Code.gs 程式碼！' : '複製失敗', ok ? 'success' : 'error');
+    toast(ok ? '已複製完整新版 Code.gs 程式碼！' : '複製失敗', ok ? 'success' : 'error');
   });
 
   document.getElementById('btn-dl-codegs')?.addEventListener('click', () => {
@@ -173,7 +328,7 @@ export async function renderSettings(container, state) {
   document.getElementById('btn-set-export')?.addEventListener('click', () => {
     const policy = document.getElementById('set-bak-policy').value;
     const json = exportBackupJson(policy);
-    downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `Fubon_MEP_Backup_${new Date().toISOString().slice(0, 10)}.json`);
+    downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `YKE_EPC_Backup_${new Date().toISOString().slice(0, 10)}.json`);
     toast('已匯出 JSON 備份檔', 'success');
   });
 
@@ -191,7 +346,7 @@ export async function renderSettings(container, state) {
 
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
     resetToDemoState();
-    toast('已重置為初始 Y2225701 示範資料', 'info');
+    toast('已還原為初始 171 張照片與 12/09 專案實料快照', 'info');
     renderSettings(container, getState());
   });
 }

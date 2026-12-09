@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#0F3460"/>
-  <rect x="6" y="6" width="52" height="52" rx="10" stroke="#38BDF8" stroke-opacity="0.3" stroke-width="1.5"/>
-  <path d="M22 46V20a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v26" stroke="#E0F2FE" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M16 46h32" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M28 26h8M28 33h8M28 40h8" stroke="#93C5FD" stroke-width="2" stroke-linecap="round"/>
-  <path d="M35 12l-6 10h6l-4 9 9-12h-6l5-7z" fill="#F59E0B"/>
+  <rect width="64" height="64" rx="14" fill="#0B151E"/>
+  <path d="M10 48L24 16h7L17 48h-7z" fill="#00B894" fill-opacity="0.28"/>
+  <path d="M32 9l20 8v15c0 12.5-8.5 20.5-20 24-11.5-3.5-20-11.5-20-24V17l20-8z" stroke="#00B894" stroke-width="2.5" fill="#132333"/>
+  <path d="M17 25c8 5.5 22 5.5 30 0" stroke="#00B894" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+  <path d="M21 21l6 11v9m6-20l-6 11" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M39 20l-4.5 9h5l-3.5 9 8.5-11h-5l4-7h-4.5z" fill="#00B894"/>
 </svg>

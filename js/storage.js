@@ -1,7 +1,9 @@
+import { DEFAULT_GAS_API_URL } from './config.js';
 import { buildSeedState } from './seed-data.js';
 
-const STORAGE_KEY = 'fubon_mep_state_v1';
-const IDB_NAME = 'fubon_mep_idb_v1';
+const STORAGE_KEY = 'yke_epc_state_v2';
+const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
+const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
 let memoryState = null;
@@ -81,26 +83,50 @@ export function notifyStateChange(reason = 'update') {
 function normalizeState(raw) {
   const seed = buildSeedState();
   const s = (raw && typeof raw === 'object') ? raw : {};
+
+  let legacyUserName = '';
+  if (!raw) {
+    try {
+      const v1Raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (v1Raw) {
+        const v1 = JSON.parse(v1Raw);
+        if (v1?.settings?.userName) legacyUserName = v1.settings.userName;
+      }
+    } catch (e) {}
+  }
+
   return {
-    version: 1,
+    version: 3,
     settings: {
-      gasApiUrl: '',
       userName: '現場工程師',
-      requirePassword: false,
+      requirePassword: true,
       unlockedPassword: '',
       isAdminUnlocked: false,
+      activeTemplate: 'office_mep',
       lastSyncAt: '',
-      ...(s.settings || {})
+      ...(legacyUserName ? { userName: legacyUserName } : {}),
+      ...(s.settings || {}),
+      // Always enforce the project's single fixed official GAS endpoint
+      gasApiUrl: DEFAULT_GAS_API_URL
     },
     boardRows: Array.isArray(s.boardRows) && s.boardRows.length ? s.boardRows : seed.boardRows,
     basementRows: Array.isArray(s.basementRows) && s.basementRows.length ? s.basementRows : seed.basementRows,
     floorPlansMeta: Array.isArray(s.floorPlansMeta) ? s.floorPlansMeta : seed.floorPlansMeta,
-    historyRows: Array.isArray(s.historyRows) ? s.historyRows : seed.historyRows,
-    diaries: Array.isArray(s.diaries) ? s.diaries : seed.diaries,
-    selfChecks: Array.isArray(s.selfChecks) ? s.selfChecks : seed.selfChecks,
+    historyRows: Array.isArray(s.historyRows) && s.historyRows.length ? s.historyRows : seed.historyRows,
+    meetings: Array.isArray(s.meetings) && s.meetings.length ? s.meetings : seed.meetings,
+    todos: Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos,
+    groupUpdates: Array.isArray(s.groupUpdates) && s.groupUpdates.length ? s.groupUpdates : seed.groupUpdates,
+    todayHighlights: Array.isArray(s.todayHighlights) && s.todayHighlights.length ? s.todayHighlights : seed.todayHighlights,
+    docsCatalog: Array.isArray(s.docsCatalog) && s.docsCatalog.length ? s.docsCatalog : seed.docsCatalog,
+    equipSpecs: Array.isArray(s.equipSpecs) && s.equipSpecs.length ? s.equipSpecs : seed.equipSpecs,
+    floorEquipment: Array.isArray(s.floorEquipment) && s.floorEquipment.length ? s.floorEquipment : seed.floorEquipment,
+    adminAuditItems: Array.isArray(s.adminAuditItems) && s.adminAuditItems.length ? s.adminAuditItems : seed.adminAuditItems,
+    auditLogs: Array.isArray(s.auditLogs) ? s.auditLogs : seed.auditLogs,
+    diaries: Array.isArray(s.diaries) && s.diaries.length ? s.diaries : seed.diaries,
+    selfChecks: Array.isArray(s.selfChecks) && s.selfChecks.length ? s.selfChecks : seed.selfChecks,
     customCheckTemplates: Array.isArray(s.customCheckTemplates) ? s.customCheckTemplates : [],
-    inspections: Array.isArray(s.inspections) ? s.inspections : seed.inspections,
-    defects: Array.isArray(s.defects) ? s.defects : seed.defects,
+    inspections: Array.isArray(s.inspections) && s.inspections.length ? s.inspections : seed.inspections,
+    defects: Array.isArray(s.defects) && s.defects.length ? s.defects : seed.defects,
     pressureMatrix: Array.isArray(s.pressureMatrix) && s.pressureMatrix.length ? s.pressureMatrix : seed.pressureMatrix,
     planNotes: Array.isArray(s.planNotes) ? s.planNotes : seed.planNotes,
     overlayProjects: Array.isArray(s.overlayProjects) ? s.overlayProjects : seed.overlayProjects,
@@ -108,6 +134,20 @@ function normalizeState(raw) {
     mailLogs: Array.isArray(s.mailLogs) ? s.mailLogs : [],
     offlineQueue: Array.isArray(s.offlineQueue) ? s.offlineQueue : []
   };
+}
+
+function persistCompactState(state) {
+  // Always keep memoryState complete, while stripping large static catalogs from localStorage so mobile quota never overflows
+  const compact = { ...state, docsCatalog: [], floorEquipment: [] };
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+  } catch (e) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...compact, equipSpecs: [], boardRows: [], basementRows: [] }));
+    } catch (e2) {
+      console.warn('localStorage quota warning:', e2);
+    }
+  }
 }
 
 export function getState() {
@@ -125,11 +165,7 @@ export function saveState(updater, reason = 'update') {
   const current = getState();
   const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
   memoryState = normalizeState(next);
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryState));
-  } catch (e) {
-    console.warn('localStorage quota warning:', e);
-  }
+  persistCompactState(memoryState);
   notifyStateChange(reason);
   return memoryState;
 }
@@ -139,13 +175,11 @@ export function resetToDemoState() {
   const fresh = normalizeState(null);
   fresh.settings = {
     ...fresh.settings,
-    gasApiUrl: currentSettings.gasApiUrl || '',
+    gasApiUrl: DEFAULT_GAS_API_URL,
     userName: currentSettings.userName || '現場工程師'
   };
   memoryState = fresh;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryState));
-  } catch (e) {}
+  persistCompactState(memoryState);
   notifyStateChange('reset');
   return memoryState;
 }
@@ -165,8 +199,11 @@ export function getStorageStats() {
 
 export function exportBackupJson(photoPolicy = 'all') {
   const state = JSON.parse(JSON.stringify(getState()));
-  // Never export unlocked password
-  if (state.settings) state.settings.unlockedPassword = '';
+  if (state.settings) {
+    state.settings.unlockedPassword = '';
+    state.settings.isAdminUnlocked = false;
+  }
+  delete state.adminAuditItems;
 
   const cutoff = Date.now() - 30 * 86400000;
   const stripPhotos = (item, dateKey) => {
@@ -197,7 +234,7 @@ export function exportBackupJson(photoPolicy = 'all') {
 
   return JSON.stringify({
     exportedAt: new Date().toISOString(),
-    app: 'Y2225701-Fubon-MEP',
+    app: 'YKE-EPC-Y2225701',
     photoPolicy,
     data: state
   }, null, 2);
@@ -214,7 +251,9 @@ export function importBackupJson(jsonText) {
     settings: {
       ...prev.settings,
       ...(payload.settings || {}),
-      gasApiUrl: (payload.settings && payload.settings.gasApiUrl) || prev.settings.gasApiUrl
+      gasApiUrl: DEFAULT_GAS_API_URL,
+      isAdminUnlocked: prev.settings.isAdminUnlocked,
+      unlockedPassword: prev.settings.unlockedPassword
     }
   }), 'import');
 }

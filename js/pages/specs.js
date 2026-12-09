@@ -1,0 +1,627 @@
+import { getTemplateMeta, templateIncludes } from '../templates.js';
+import { getState, saveState } from '../storage.js';
+import { postToGas } from '../api.js';
+import { escapeHtml, toast, openModal, closeModal, exportWorkbook, todayIso } from '../utils.js';
+import { navigate } from '../app.js';
+import { queueSpecForSelfCheck } from './self-check.js';
+
+export const ALL_37_FLOORS = [
+  'BF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F',
+  '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F',
+  '10F', '11F', '12F', '13F', '14F', '15F', '16F', '17F', '18F',
+  '19F', '20F', '21F', '22F', '23F', '24F', '25F', '26F', '27F',
+  'R1F', 'R2F', 'R3F', '立管'
+];
+
+const QUICK_FLOOR_PILLS = ['ALL', 'B5F', 'B2F', 'B1F', '1F', '7F', '10F', '13F', '15F', '16F', '27F', 'R2F', '立管'];
+const SYSTEM_ORDER = ['電力系統', '空調排煙', '消防系統', '給排水', '弱電監控', '防火填塞'];
+const CAT_ORDER = { '主設備與配電盤': 0, '管材／風管／電纜': 1, '防火填塞與配件': 2, '閥件／末端／器具': 3 };
+
+const ui = {
+  tab: 'floor_kb', // 'floor_kb' | 'core_specs'
+  kbFloor: 'ALL',
+  kbSystem: 'ALL',
+  kbCategory: 'ALL',
+  kbSearch: '',
+  kbShowAll: false,
+  coreSystem: 'ALL',
+  coreCategory: 'ALL',
+  coreSearch: ''
+};
+
+export function renderSpecs(container, state) {
+  const activeTplId = state.settings.activeTemplate || 'office_mep';
+  const tplMeta = getTemplateMeta(activeTplId);
+  const isAdmin = Boolean(state.settings.isAdminUnlocked);
+  const floorItems = state.floorEquipment || [];
+  const tplSpecs = (state.equipSpecs || []).filter((s) => templateIncludes(activeTplId, s.template));
+
+  function openFloorDetailModal(eq) {
+    const entries = ALL_37_FLOORS
+      .filter((fl) => eq.floors && Number(eq.floors[fl] || 0) > 0)
+      .map((fl) => [fl, eq.floors[fl]]);
+
+    openModal({
+      title: `📍 各樓層數量明細 — ${eq.system}`,
+      maxWidth: '580px',
+      bodyHtml: `
+        <div style="margin-bottom:10px;">
+          <div style="font-weight:800;font-size:0.95rem;">${escapeHtml(eq.spec || eq.name)}</div>
+          <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:4px;">
+            所屬分項：${escapeHtml(eq.subSystem || '-')} ｜ 全棟 100R2 數量：<strong class="mono">${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
+            ${eq.qtyAdd > 0 ? `（+衍生 ${eq.qtyAdd} ${escapeHtml(eq.unit)}）` : ''}
+          </div>
+          <div style="margin-top:6px;padding:8px 10px;background:var(--bg-muted);border-radius:8px;font-size:0.82rem;">
+            <strong>定量驗收標準：</strong>${escapeHtml(eq.acceptanceRule)}
+          </div>
+        </div>
+        ${entries.length ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px;max-height:280px;overflow-y:auto;">
+            ${entries.map(([fl, qty]) => `
+              <div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:${ui.kbFloor === fl ? 'var(--brand-ark-soft)' : '#fff'};display:flex;justify-content:space-between;align-items:center;">
+                <strong class="mono">${escapeHtml(fl)}</strong>
+                <span class="pill pill-blue mono">${qty} ${escapeHtml(eq.unit)}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div style="padding:14px;background:var(--bg-muted);border-radius:8px;font-size:0.84rem;color:var(--text-secondary);">本項目於 100R2 數量表中為全棟／管道間統整項目（總量 ${eq.qty100R2} ${escapeHtml(eq.unit)}），未拆列單一樓層欄位。</div>`}
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-primary" id="fld-modal-check">✅ 帶入自主檢查表</button>
+        <button type="button" class="btn" id="fld-modal-close">關閉</button>
+      `,
+      onMount: () => {
+        document.getElementById('fld-modal-close')?.addEventListener('click', closeModal);
+        document.getElementById('fld-modal-check')?.addEventListener('click', () => {
+          closeModal();
+          queueSpecForSelfCheck({
+            ...eq,
+            floor: ui.kbFloor !== 'ALL' ? ui.kbFloor : (entries[0]?.[0] || '')
+          });
+          navigate('/self-check');
+        });
+      }
+    });
+  }
+
+  function openFloorEquipEditorModal(existing = null) {
+    const eq = existing ? JSON.parse(JSON.stringify(existing)) : {
+      id: `EQ-ADM-${Date.now()}`,
+      system: ui.kbSystem !== 'ALL' ? ui.kbSystem : '電力系統',
+      subSystem: '管理者新增項目',
+      category: '主設備與配電盤',
+      name: '',
+      spec: '',
+      unit: '台',
+      qty100R2: 1,
+      qtyAdd: 0,
+      floors: ui.kbFloor !== 'ALL' ? { [ui.kbFloor]: 1 } : {},
+      floorSummary: '',
+      acceptanceRule: '',
+      minVal: 0,
+      maxVal: 100,
+      measureUnit: '',
+      checkTemplateId: 'SC-EL-01'
+    };
+
+    openModal({
+      title: existing ? `✎ 編輯樓層設備知識庫 — ${eq.id}` : '＋ 新增樓層設備知識庫項目（管理者）',
+      maxWidth: '600px',
+      bodyHtml: `
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field"><label for="fe-sys">系統別</label><input id="fe-sys" class="input" value="${escapeHtml(eq.system)}" /></div>
+          <div class="field"><label for="fe-cat">分類</label><input id="fe-cat" class="input" value="${escapeHtml(eq.category)}" /></div>
+          <div class="field"><label for="fe-name">設備／管材名稱</label><input id="fe-name" class="input" value="${escapeHtml(eq.name)}" /></div>
+          <div class="field"><label for="fe-unit">單位</label><input id="fe-unit" class="input" value="${escapeHtml(eq.unit)}" /></div>
+          <div class="field"><label for="fe-q1">全棟 100R2 總量</label><input id="fe-q1" type="number" step="0.1" class="input mono" value="${eq.qty100R2}" /></div>
+          <div class="field"><label for="fe-q2">新增衍生數量</label><input id="fe-q2" type="number" step="0.1" class="input mono" value="${eq.qtyAdd}" /></div>
+          <div class="field"><label for="fe-min">檢驗下限 (Min)</label><input id="fe-min" type="number" step="0.01" class="input mono" value="${eq.minVal}" /></div>
+          <div class="field"><label for="fe-max">檢驗上限 (Max)</label><input id="fe-max" type="number" step="0.01" class="input mono" value="${eq.maxVal}" /></div>
+        </div>
+        <div class="field" style="margin-top:10px;"><label for="fe-floors">各樓層數量 JSON（例：{"B5F":2,"10F":4}）</label><input id="fe-floors" class="input mono" value="${escapeHtml(JSON.stringify(eq.floors || {}))}" /></div>
+        <div class="field" style="margin-top:10px;"><label for="fe-rule">定量驗收標準</label><textarea id="fe-rule" class="textarea" rows="2">${escapeHtml(eq.acceptanceRule)}</textarea></div>
+      `,
+      footerHtml: `<button type="button" class="btn" id="fe-cancel">取消</button><button type="button" class="btn btn-primary" id="fe-save">💾 儲存知識庫項目</button>`,
+      onMount: () => {
+        document.getElementById('fe-cancel')?.addEventListener('click', closeModal);
+        document.getElementById('fe-save')?.addEventListener('click', async () => {
+          eq.system = document.getElementById('fe-sys').value.trim() || '電力系統';
+          eq.category = document.getElementById('fe-cat').value.trim() || '主設備與配電盤';
+          eq.name = document.getElementById('fe-name').value.trim();
+          eq.spec = eq.name;
+          eq.unit = document.getElementById('fe-unit').value.trim() || '台';
+          eq.qty100R2 = Number(document.getElementById('fe-q1').value) || 0;
+          eq.qtyAdd = Number(document.getElementById('fe-q2').value) || 0;
+          eq.minVal = Number(document.getElementById('fe-min').value) || 0;
+          eq.maxVal = Number(document.getElementById('fe-max').value) || 99999;
+          eq.acceptanceRule = document.getElementById('fe-rule').value.trim();
+          try {
+            eq.floors = JSON.parse(document.getElementById('fe-floors').value || '{}');
+          } catch (e) {
+            toast('各樓層數量 JSON 格式有誤', 'error');
+            return;
+          }
+          if (!eq.name) { toast('請填寫設備或管材名稱', 'error'); return; }
+          const flEntries = Object.entries(eq.floors);
+          eq.floorSummary = flEntries.length
+            ? flEntries.slice(0, 6).map(([f, q]) => `${f}:${q}${eq.unit}`).join('、')
+            : '全棟共用（未分層列）';
+
+          saveState((prev) => {
+            const list = [...(prev.floorEquipment || [])];
+            const idx = list.findIndex((x) => x.id === eq.id);
+            if (idx >= 0) list[idx] = eq;
+            else list.unshift(eq);
+            return { ...prev, floorEquipment: list };
+          }, 'floor-kb-save');
+          closeModal();
+          renderKbResults();
+          await postToGas({ action: 'adminSaveFloorEquip', item: { ...eq, floorsJson: JSON.stringify(eq.floors) } });
+          toast('已儲存樓層設備知識庫項目（含稽核備份）', 'success');
+        });
+      }
+    });
+  }
+
+  function openCoreSpecEditorModal(existing = null) {
+    const s = existing ? JSON.parse(JSON.stringify(existing)) : {
+      id: `SPEC-ADM-${Date.now()}`,
+      template: activeTplId === 'epc_all' ? 'office_mep' : activeTplId,
+      system: '電力系統',
+      category: '主設備',
+      name: '',
+      specValue: '',
+      unit: '台',
+      qty100R2: 1,
+      qtyAdd: 0,
+      acceptanceRule: '',
+      minVal: 0,
+      maxVal: 100,
+      measureUnit: '',
+      checkTemplateId: 'SC-EL-01'
+    };
+
+    openModal({
+      title: existing ? `✎ 編輯核定規格 — ${s.id}` : '＋ 新增設備／管材核定規格（管理者）',
+      maxWidth: '580px',
+      bodyHtml: `
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field"><label for="sp-sys">系統別</label><input id="sp-sys" class="input" value="${escapeHtml(s.system)}" /></div>
+          <div class="field"><label for="sp-cat">設備／材料分類</label><input id="sp-cat" class="input" value="${escapeHtml(s.category)}" /></div>
+          <div class="field"><label for="sp-name">設備／管材名稱</label><input id="sp-name" class="input" value="${escapeHtml(s.name)}" /></div>
+          <div class="field"><label for="sp-unit">單位</label><input id="sp-unit" class="input" value="${escapeHtml(s.unit)}" /></div>
+          <div class="field"><label for="sp-qty1">100R2 數量</label><input id="sp-qty1" type="number" class="input mono" value="${s.qty100R2}" /></div>
+          <div class="field"><label for="sp-qty2">新增衍生數量</label><input id="sp-qty2" type="number" class="input mono" value="${s.qtyAdd}" /></div>
+          <div class="field"><label for="sp-min">檢驗下限值 (Min)</label><input id="sp-min" type="number" step="0.01" class="input mono" value="${s.minVal}" /></div>
+          <div class="field"><label for="sp-max">檢驗上限值 (Max)</label><input id="sp-max" type="number" step="0.01" class="input mono" value="${s.maxVal}" /></div>
+          <div class="field"><label for="sp-munit">量測單位</label><input id="sp-munit" class="input" value="${escapeHtml(s.measureUnit)}" placeholder="kgf/cm² / mm / MΩ" /></div>
+          <div class="field"><label for="sp-sctpl">對應自檢表代碼</label><input id="sp-sctpl" class="input mono" value="${escapeHtml(s.checkTemplateId)}" /></div>
+        </div>
+        <div class="field" style="margin-top:10px;"><label for="sp-rule">定量驗收標準說明</label><textarea id="sp-rule" class="textarea" rows="2">${escapeHtml(s.acceptanceRule)}</textarea></div>
+      `,
+      footerHtml: `<button type="button" class="btn" id="sp-cancel">取消</button><button type="button" class="btn btn-primary" id="sp-save">💾 儲存規格標準</button>`,
+      onMount: () => {
+        document.getElementById('sp-cancel')?.addEventListener('click', closeModal);
+        document.getElementById('sp-save')?.addEventListener('click', async () => {
+          s.system = document.getElementById('sp-sys').value.trim();
+          s.category = document.getElementById('sp-cat').value.trim();
+          s.name = document.getElementById('sp-name').value.trim();
+          s.specValue = s.name;
+          s.unit = document.getElementById('sp-unit').value.trim();
+          s.qty100R2 = Number(document.getElementById('sp-qty1').value) || 0;
+          s.qtyAdd = Number(document.getElementById('sp-qty2').value) || 0;
+          s.minVal = Number(document.getElementById('sp-min').value) || 0;
+          s.maxVal = Number(document.getElementById('sp-max').value) || 99999;
+          s.measureUnit = document.getElementById('sp-munit').value.trim();
+          s.checkTemplateId = document.getElementById('sp-sctpl').value.trim();
+          s.acceptanceRule = document.getElementById('sp-rule').value.trim();
+          if (!s.name) { toast('請填寫名稱', 'error'); return; }
+
+          saveState((prev) => {
+            const idx = prev.equipSpecs.findIndex((x) => x.id === s.id);
+            const next = [...prev.equipSpecs];
+            if (idx >= 0) next[idx] = s;
+            else next.unshift(s);
+            return { ...prev, equipSpecs: next };
+          }, 'spec-save');
+          closeModal();
+          renderCoreResults();
+          await postToGas({ action: 'adminSaveSpec', spec: s });
+          toast('已儲存設備規格標準（含稽核備份）', 'success');
+        });
+      }
+    });
+  }
+
+  function getFilteredFloorItems() {
+    const tokens = ui.kbSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return floorItems
+      .filter((eq) => {
+        if (ui.kbFloor !== 'ALL') {
+          if (!eq.floors || !(Number(eq.floors[ui.kbFloor] || 0) > 0)) return false;
+        }
+        if (ui.kbSystem !== 'ALL' && eq.system !== ui.kbSystem) return false;
+        if (ui.kbCategory !== 'ALL' && eq.category !== ui.kbCategory) return false;
+        if (tokens.length) {
+          const hay = `${eq.system} ${eq.subSystem} ${eq.category} ${eq.name} ${eq.spec} ${eq.acceptanceRule}`.toLowerCase();
+          if (!tokens.every((t) => hay.includes(t))) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (CAT_ORDER[a.category] ?? 9) - (CAT_ORDER[b.category] ?? 9));
+  }
+
+  function renderKbResults() {
+    const pane = document.getElementById('kb-results-pane');
+    if (!pane) return;
+
+    const currentFloorItems = floorItems.filter((eq) =>
+      ui.kbFloor === 'ALL' ? true : (eq.floors && Number(eq.floors[ui.kbFloor] || 0) > 0)
+    );
+    const filtered = getFilteredFloorItems();
+    const limit = ui.kbShowAll ? filtered.length : 80;
+    const shown = filtered.slice(0, limit);
+
+    const sysBreakdown = SYSTEM_ORDER.map((sys) => ({
+      sys,
+      count: currentFloorItems.filter((x) => x.system === sys).length
+    }));
+
+    pane.innerHTML = `
+      <div class="chips-row" style="margin-bottom:10px;">
+        <button type="button" class="chip-btn ${ui.kbSystem === 'ALL' ? 'active' : ''}" data-kb-sys="ALL">
+          全部系統 (${currentFloorItems.length})
+        </button>
+        ${sysBreakdown.map((b) => `
+          <button type="button" class="chip-btn ${ui.kbSystem === b.sys ? 'active' : ''}" data-kb-sys="${escapeHtml(b.sys)}">
+            ${escapeHtml(b.sys)} (${b.count})
+          </button>
+        `).join('')}
+      </div>
+
+      <div class="card" style="margin-bottom:12px;border-left:4px solid var(--brand-ark);">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">
+              ${ui.kbFloor === 'ALL'
+                ? `🏢 全棟 37 層設備與管材知識庫（共 ${filtered.length} 項）`
+                : `📍 ${escapeHtml(ui.kbFloor)} 現場設備與管材配置清冊（共 ${filtered.length} 項）`}
+            </h3>
+            <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:2px;">
+              讓各系統主辦與協力廠商明確掌握「哪一樓層有哪些設備、什麼規格、該層有多少數量與驗收基準」，完全杜絕誤用。
+            </div>
+          </div>
+          <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm btn-success" id="btn-kb-xlsx">📊 匯出${ui.kbFloor === 'ALL' ? '全棟' : escapeHtml(ui.kbFloor)}清冊</button>
+            ${isAdmin
+              ? `<button type="button" class="btn btn-sm btn-primary" id="btn-kb-add">＋ 新增項目</button>`
+              : `<span class="pill pill-gray">🔒 唯讀知識庫（僅管理者可改）</span>`}
+          </div>
+        </div>
+        <div class="table-scroll-wrap" style="border:none;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>系統 / 分類</th>
+                <th>設備・管材核定規格＆定量驗收基準</th>
+                <th>${ui.kbFloor === 'ALL' ? '樓層分布摘要' : `${escapeHtml(ui.kbFloor)} 數量`}</th>
+                <th>全棟 100R2 總量</th>
+                <th class="no-print">查核與明細</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${shown.length ? shown.map((eq) => {
+                const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
+                return `
+                  <tr>
+                    <td>
+                      <span class="pill pill-blue">${escapeHtml(eq.system)}</span>
+                      <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(eq.category)}</div>
+                      <div style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(eq.subSystem)}</div>
+                    </td>
+                    <td style="max-width:360px;">
+                      <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">${escapeHtml(eq.spec || eq.name)}</div>
+                      <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">驗收：${escapeHtml(eq.acceptanceRule)}</div>
+                      ${eq.measureUnit ? `<div class="mono" style="font-size:0.73rem;color:var(--brand-ark-dark);margin-top:2px;">容許值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
+                    </td>
+                    <td>
+                      ${ui.kbFloor === 'ALL'
+                        ? `<div style="font-size:0.8rem;max-width:220px;">${escapeHtml(eq.floorSummary)}</div>`
+                        : `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${flQty} ${escapeHtml(eq.unit)}</span>`}
+                    </td>
+                    <td class="mono">
+                      <strong>${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
+                      ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生</div>` : ''}
+                    </td>
+                    <td class="no-print">
+                      <div class="chips-row">
+                        <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
+                        <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層明細</button>
+                        ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        ${filtered.length > 80 && !ui.kbShowAll ? `
+          <div style="padding:12px;text-align:center;border-top:1px solid var(--border);">
+            <button type="button" class="btn btn-navy" id="btn-kb-show-all">顯示全部 ${filtered.length} 筆（目前顯示前 80 筆）</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    pane.querySelectorAll('[data-kb-sys]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.kbSystem = b.dataset.kbSys;
+        ui.kbShowAll = false;
+        renderKbResults();
+      });
+    });
+
+    pane.querySelectorAll('[data-kb-detail]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eq = floorItems.find((x) => x.id === b.dataset.kbDetail);
+        if (eq) openFloorDetailModal(eq);
+      });
+    });
+
+    pane.querySelectorAll('[data-kb-check]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eq = floorItems.find((x) => x.id === b.dataset.kbCheck);
+        if (eq) {
+          queueSpecForSelfCheck({ ...eq, floor: ui.kbFloor !== 'ALL' ? ui.kbFloor : '' });
+          navigate('/self-check');
+        }
+      });
+    });
+
+    pane.querySelectorAll('[data-kb-edit]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eq = floorItems.find((x) => x.id === b.dataset.kbEdit);
+        if (eq) openFloorEquipEditorModal(eq);
+      });
+    });
+
+    document.getElementById('btn-kb-add')?.addEventListener('click', () => openFloorEquipEditorModal(null));
+    document.getElementById('btn-kb-show-all')?.addEventListener('click', () => {
+      ui.kbShowAll = true;
+      renderKbResults();
+    });
+
+    document.getElementById('btn-kb-xlsx')?.addEventListener('click', () => {
+      const targetLabel = ui.kbFloor === 'ALL' ? '全棟' : ui.kbFloor;
+      const rows = [
+        ['ID', '系統', '分項工程', '分類', '設備管材規格', ui.kbFloor === 'ALL' ? '樓層分布' : `${ui.kbFloor}數量`, '全棟100R2數量', '新增衍生', '單位', '定量驗收標準', 'Min', 'Max', '量測單位'],
+        ...filtered.map((eq) => [
+          eq.id, eq.system, eq.subSystem, eq.category, eq.spec || eq.name,
+          ui.kbFloor === 'ALL' ? eq.floorSummary : (eq.floors?.[ui.kbFloor] || 0),
+          eq.qty100R2, eq.qtyAdd, eq.unit, eq.acceptanceRule, eq.minVal, eq.maxVal, eq.measureUnit
+        ])
+      ];
+      exportWorkbook([{ name: `${targetLabel}設備知識庫`, rows }], `YKE_台北富邦Y2225701_${targetLabel}設備知識庫_${todayIso()}.xlsx`);
+    });
+  }
+
+  function renderCoreResults() {
+    const pane = document.getElementById('core-results-pane');
+    if (!pane) return;
+    const filtered = tplSpecs.filter((s) => {
+      if (ui.coreSystem !== 'ALL' && s.system !== ui.coreSystem) return false;
+      if (ui.coreCategory !== 'ALL' && s.category !== ui.coreCategory) return false;
+      if (ui.coreSearch) {
+        const q = ui.coreSearch.toLowerCase();
+        if (!`${s.name} ${s.specValue} ${s.acceptanceRule} ${s.system}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+
+    pane.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">🔩 核心定量驗收標準表（${escapeHtml(tplMeta.name)} · 共 ${filtered.length} 項）</h3>
+          <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm btn-success" id="btn-sp-xlsx">📊 匯出規格清單</button>
+            ${isAdmin
+              ? `<button type="button" class="btn btn-sm btn-primary" id="btn-sp-add">＋ 新增設備規格</button>`
+              : `<span class="pill pill-gray">🔒 核定規格僅管理者可修改</span>`}
+          </div>
+        </div>
+        <div class="table-scroll-wrap" style="border:none;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>系統 / 分類</th>
+                <th>設備／管材核定規格</th>
+                <th>100R2 數量</th>
+                <th>定量驗收基準（數值上下限）</th>
+                <th class="no-print">現場檢驗</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.length ? filtered.map((s) => `
+                <tr>
+                  <td>
+                    <span class="pill pill-blue">${escapeHtml(s.system)}</span>
+                    <div style="font-size:0.75rem;color:var(--text-muted);margin-top:3px;">${escapeHtml(s.category)}</div>
+                  </td>
+                  <td style="max-width:320px;"><strong>${escapeHtml(s.name)}</strong></td>
+                  <td class="mono">
+                    <strong>${s.qty100R2} ${escapeHtml(s.unit)}</strong>
+                    ${s.qtyAdd > 0 ? `<div style="font-size:0.74rem;color:var(--status-amber);">+${s.qtyAdd} 衍生</div>` : ''}
+                  </td>
+                  <td style="max-width:340px;">
+                    <div style="font-size:0.83rem;">${escapeHtml(s.acceptanceRule)}</div>
+                    ${s.measureUnit ? `<div class="mono" style="font-size:0.74rem;color:var(--brand-ark-dark);margin-top:3px;">標準範圍：${s.minVal} ~ ${s.maxVal} ${escapeHtml(s.measureUnit)}</div>` : ''}
+                  </td>
+                  <td class="no-print">
+                    <div class="chips-row">
+                      <button type="button" class="btn btn-sm btn-primary" data-sp-check="${escapeHtml(s.id)}">✅ 帶入自檢</button>
+                      ${isAdmin ? `<button type="button" class="btn btn-sm" data-sp-edit="${escapeHtml(s.id)}">✎ 編輯</button>` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的設備與管材規格</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-sp-add')?.addEventListener('click', () => openCoreSpecEditorModal(null));
+    pane.querySelectorAll('[data-sp-edit]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const found = state.equipSpecs.find((x) => x.id === b.dataset.spEdit);
+        if (found) openCoreSpecEditorModal(found);
+      });
+    });
+
+    pane.querySelectorAll('[data-sp-check]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const spec = state.equipSpecs.find((x) => x.id === b.dataset.spCheck);
+        if (spec) {
+          queueSpecForSelfCheck(spec);
+          navigate('/self-check');
+        }
+      });
+    });
+
+    document.getElementById('btn-sp-xlsx')?.addEventListener('click', () => {
+      const rows = [
+        ['ID', '模板', '系統', '分類', '設備管材規格', '100R2數量', '衍生數量', '單位', '定量驗收標準', 'Min', 'Max', '量測單位'],
+        ...filtered.map((s) => [s.id, s.template, s.system, s.category, s.name, s.qty100R2, s.qtyAdd, s.unit, s.acceptanceRule, s.minVal, s.maxVal, s.measureUnit])
+      ];
+      exportWorkbook([{ name: '設備管材規格標準', rows }], `YKE_台北富邦Y2225701_設備管材規格標準_${todayIso()}.xlsx`);
+    });
+  }
+
+  const coreSystems = Array.from(new Set(tplSpecs.map((s) => s.system).filter(Boolean)));
+  const coreCategories = Array.from(new Set(tplSpecs.map((s) => s.category).filter(Boolean)));
+
+  container.innerHTML = `
+    <div class="tabs-bar">
+      <button type="button" class="tab-btn ${ui.tab === 'floor_kb' ? 'active' : ''}" data-sp-tab="floor_kb">
+        📚 分樓層 × 分系統設備知識庫 (${floorItems.length}項 / 37層)
+      </button>
+      <button type="button" class="tab-btn ${ui.tab === 'core_specs' ? 'active' : ''}" data-sp-tab="core_specs">
+        🔩 核心定量驗收標準庫 (${escapeHtml(tplMeta.name)} · ${tplSpecs.length}項)
+      </button>
+    </div>
+
+    ${ui.tab === 'floor_kb' ? `
+      ${!['office_mep', 'epc_all'].includes(activeTplId) ? `
+        <div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:#fef3c7;border:1px solid var(--status-amber);font-size:0.84rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <span>目前後台模板為 <strong>${escapeHtml(tplMeta.name)}</strong>；本頁為富邦 Y2225701 主體 100R2 全 37 層設備清冊，切換右方「核心定量驗收標準庫」可查看無塵室／土建專屬規格。</span>
+          <button type="button" class="btn btn-sm btn-navy" id="btn-jump-core-tab">切換核心標準庫 →</button>
+        </div>
+      ` : ''}
+
+      <div class="filter-toolbar">
+        <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div class="chips-row">
+            <select id="kb-flt-floor" class="select" aria-label="選擇樓層">
+              <option value="ALL" ${ui.kbFloor === 'ALL' ? 'selected' : ''}>全部樓層彙總 (BF, B5F–R3F, 立管)</option>
+              ${ALL_37_FLOORS.map((fl) => `<option value="${fl}" ${ui.kbFloor === fl ? 'selected' : ''}>${fl}</option>`).join('')}
+            </select>
+            <select id="kb-flt-cat" class="select" aria-label="設備管材分類">
+              <option value="ALL">全部設備／管材分類</option>
+              ${['主設備與配電盤', '管材／風管／電纜', '閥件／末端／器具', '防火填塞與配件'].map((c) => `
+                <option value="${c}" ${ui.kbCategory === c ? 'selected' : ''}>${c}</option>
+              `).join('')}
+            </select>
+            <input id="kb-search" class="input" style="min-width:250px;" placeholder="搜尋主機、泵浦、配電盤、Busway、管徑、規格..." value="${escapeHtml(ui.kbSearch)}" />
+          </div>
+          <span class="pill pill-dark">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
+        </div>
+
+        <div class="chips-row" style="margin-top:8px;">
+          <span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">快速切換樓層：</span>
+          ${QUICK_FLOOR_PILLS.map((fl) => `
+            <button type="button" class="chip-btn ${ui.kbFloor === fl ? 'active' : ''}" data-kb-qfloor="${fl}">
+              ${fl === 'ALL' ? '全棟' : fl}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div id="kb-results-pane"></div>
+    ` : `
+      <div class="filter-toolbar">
+        <div class="filter-row" style="justify-content:space-between;">
+          <div class="chips-row">
+            <select id="sp-flt-sys" class="select">
+              <option value="ALL">全部工程系統</option>
+              ${coreSystems.map((s) => `<option value="${escapeHtml(s)}" ${ui.coreSystem === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+            </select>
+            <select id="sp-flt-cat" class="select">
+              <option value="ALL">全部分類</option>
+              ${coreCategories.map((c) => `<option value="${escapeHtml(c)}" ${ui.coreCategory === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            </select>
+            <input id="sp-search" class="input" style="min-width:250px;" placeholder="搜尋主機、泵浦、Busway、GIP、EMT、保溫..." value="${escapeHtml(ui.coreSearch)}" />
+          </div>
+          <span class="pill pill-dark">${tplMeta.icon} 目前模板：${escapeHtml(tplMeta.name)}</span>
+        </div>
+      </div>
+
+      <div id="core-results-pane"></div>
+    `}
+  `;
+
+  container.querySelectorAll('[data-sp-tab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.tab = b.dataset.spTab;
+      renderSpecs(container, getState());
+    });
+  });
+
+  document.getElementById('btn-jump-core-tab')?.addEventListener('click', () => {
+    ui.tab = 'core_specs';
+    renderSpecs(container, getState());
+  });
+
+  if (ui.tab === 'floor_kb') {
+    document.getElementById('kb-flt-floor')?.addEventListener('change', (e) => {
+      ui.kbFloor = e.target.value;
+      ui.kbShowAll = false;
+      container.querySelectorAll('[data-kb-qfloor]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.kbQfloor === ui.kbFloor);
+      });
+      renderKbResults();
+    });
+
+    container.querySelectorAll('[data-kb-qfloor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.kbFloor = btn.dataset.kbQfloor;
+        ui.kbShowAll = false;
+        const sel = document.getElementById('kb-flt-floor');
+        if (sel) sel.value = ui.kbFloor;
+        container.querySelectorAll('[data-kb-qfloor]').forEach((b2) => {
+          b2.classList.toggle('active', b2.dataset.kbQfloor === ui.kbFloor);
+        });
+        renderKbResults();
+      });
+    });
+
+    document.getElementById('kb-flt-cat')?.addEventListener('change', (e) => {
+      ui.kbCategory = e.target.value;
+      ui.kbShowAll = false;
+      renderKbResults();
+    });
+
+    document.getElementById('kb-search')?.addEventListener('input', (e) => {
+      ui.kbSearch = e.target.value;
+      ui.kbShowAll = false;
+      renderKbResults();
+    });
+
+    renderKbResults();
+  } else {
+    document.getElementById('sp-flt-sys')?.addEventListener('change', (e) => { ui.coreSystem = e.target.value; renderCoreResults(); });
+    document.getElementById('sp-flt-cat')?.addEventListener('change', (e) => { ui.coreCategory = e.target.value; renderCoreResults(); });
+    document.getElementById('sp-search')?.addEventListener('input', (e) => { ui.coreSearch = e.target.value; renderCoreResults(); });
+    renderCoreResults();
+  }
+}
