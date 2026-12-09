@@ -1,0 +1,251 @@
+export function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function todayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function todayShortMD() {
+  const d = new Date();
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function nowTimestamp() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}/${m}/${day} ${hh}:${mm}`;
+}
+
+export function toast(message, type = 'info', duration = 3200) {
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  const icon = type === 'success' ? '✓' : type === 'error' ? '✕' : type === 'warn' ? '!' : 'ℹ';
+  el.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
+  root.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s ease';
+    setTimeout(() => el.remove(), 220);
+  }, duration);
+}
+
+export function openModal({ title, bodyHtml, footerHtml = '', maxWidth = '720px', onMount = null }) {
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div class="modal-backdrop" id="active-modal-backdrop">
+      <div class="modal-panel" style="max-width:${maxWidth}" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 style="margin:0;font-size:1.02rem;font-weight:700;">${escapeHtml(title)}</h3>
+          <button type="button" class="btn btn-sm btn-ghost" id="modal-close-x" aria-label="關閉">✕</button>
+        </div>
+        <div class="modal-body" id="modal-body-slot">${bodyHtml}</div>
+        ${footerHtml ? `<div class="modal-footer" id="modal-footer-slot">${footerHtml}</div>` : ''}
+      </div>
+    </div>
+  `;
+  const backdrop = document.getElementById('active-modal-backdrop');
+  const closeX = document.getElementById('modal-close-x');
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  closeX.addEventListener('click', () => closeModal());
+  if (typeof onMount === 'function') onMount(root);
+}
+
+export function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (root) root.innerHTML = '';
+}
+
+export function compressImageFile(file, maxEdge = 1280, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('無法讀取圖片'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('圖片格式不支援'));
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (Math.max(w, h) > maxEdge) {
+          const ratio = maxEdge / Math.max(w, h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 500);
+}
+
+export function exportWorkbook(sheetsSpec, filename) {
+  // sheetsSpec: [{ name: 'Sheet1', rows: [['col1','col2'], ['a','b']] }]
+  if (window.XLSX) {
+    const wb = window.XLSX.utils.book_new();
+    sheetsSpec.forEach((s) => {
+      const ws = window.XLSX.utils.aoa_to_sheet(s.rows);
+      window.XLSX.utils.book_append_sheet(wb, ws, (s.name || 'Sheet1').slice(0, 31));
+    });
+    window.XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+    toast(`已匯出 Excel：${filename}`, 'success');
+    return;
+  }
+
+  // Fallback: UTF-8 BOM CSV of first sheet when offline without CDN
+  const first = sheetsSpec[0] || { rows: [] };
+  const csv = first.rows
+    .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+    .join('\r\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  downloadBlob(blob, filename.replace(/\.xlsx$/i, '') + '.csv');
+  toast('離線模式已匯出 UTF-8 CSV 報表（Excel 可直接開啟）', 'info');
+}
+
+export function downloadEmlDraft({ to = '', cc = '', subject = '', htmlBody = '', filename = 'MEP_Report.eml' }) {
+  const encodedSubject = `=?UTF-8?B?${btoa(unescape(encodeURIComponent(subject)))}?=`;
+  const eml = [
+    `To: ${to}`,
+    cc ? `Cc: ${cc}` : '',
+    `Subject: ${encodedSubject}`,
+    'X-Unsent: 1',
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    btoa(unescape(encodeURIComponent(`<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>${htmlBody}</body></html>`)))
+  ].filter((line) => line !== '').join('\r\n');
+
+  const blob = new Blob([eml], { type: 'message/rfc822;charset=utf-8' });
+  downloadBlob(blob, filename.endsWith('.eml') ? filename : `${filename}.eml`);
+}
+
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+export function initSignaturePad(canvas, initialDataUrl = '') {
+  if (!canvas) return { getDataUrl: () => '', clear: () => {}, isEmpty: () => true };
+  const ctx = canvas.getContext('2d');
+  const ratio = Math.max(window.devicePixelRatio || 1, 1);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(rect.width || 300, 260);
+  const h = Math.max(rect.height || 130, 120);
+  canvas.width = w * ratio;
+  canvas.height = h * ratio;
+  ctx.scale(ratio, ratio);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  let drawing = false;
+  let dirty = false;
+
+  if (initialDataUrl && initialDataUrl.startsWith('data:image')) {
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, w, h);
+      dirty = true;
+    };
+    img.src = initialDataUrl;
+  }
+
+  const getPos = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: clientX - r.left, y: clientY - r.top };
+  };
+
+  const start = (e) => {
+    e.preventDefault();
+    drawing = true;
+    const p = getPos(e);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+  };
+  const move = (e) => {
+    if (!drawing) return;
+    e.preventDefault();
+    dirty = true;
+    const p = getPos(e);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  };
+  const stop = () => {
+    drawing = false;
+  };
+
+  canvas.addEventListener('pointerdown', start);
+  canvas.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', stop);
+
+  return {
+    isEmpty: () => !dirty,
+    clear: () => {
+      dirty = false;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    },
+    getDataUrl: () => (dirty ? canvas.toDataURL('image/png') : '')
+  };
+}

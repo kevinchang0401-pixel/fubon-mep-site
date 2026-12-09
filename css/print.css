@@ -1,0 +1,78 @@
+/* ==========================================================================
+   專用列印樣式 (@media print) — A4 / A3 工地報表與查驗單乾淨輸出
+   ========================================================================== */
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 10mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10.5pt;
+    line-height: 1.4;
+  }
+
+  .sidebar,
+  .topbar,
+  .bottom-nav,
+  .sync-banner,
+  .toast-root,
+  .no-print,
+  .tabs-bar,
+  .filter-toolbar {
+    display: none !important;
+  }
+
+  .main-wrap {
+    margin-left: 0 !important;
+    padding: 0 !important;
+  }
+
+  .main-content {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .card,
+  .report-paper {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .table-scroll-wrap {
+    overflow: visible !important;
+    border: none !important;
+  }
+
+  .matrix-table,
+  .data-table {
+    width: 100% !important;
+    font-size: 8.5pt !important;
+    border-collapse: collapse !important;
+  }
+
+  .matrix-table th,
+  .matrix-table td,
+  .data-table th,
+  .data-table td {
+    border: 1px solid #94a3b8 !important;
+    padding: 4px 5px !important;
+    page-break-inside: avoid;
+  }
+
+  .check-item-row,
+  .photo-thumb-card {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
