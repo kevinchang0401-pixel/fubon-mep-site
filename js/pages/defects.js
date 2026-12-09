@@ -186,7 +186,7 @@ export function renderDefects(container, state) {
           <option value="ALL">全部系統別</option>
           ${['電力系統', '空調排煙', '消防水系統', '消防電/弱電', '給排水/虹吸', '品管/防火填塞'].map((s) => `<option ${ui.filterSystem === s ? 'selected' : ''}>${s}</option>`).join('')}
         </select>
-        <input id="ncr-search" class="input" style="min-width:290px;flex:1;max-width:380px;" placeholder="搜尋 NCR 編號、樓層、廠商、關鍵字..." value="${escapeHtml(ui.search)}" />
+        <input id="ncr-search" class="input" style="min-width:220px;flex:1;max-width:380px;" placeholder="搜尋 NCR 編號、樓層、廠商、關鍵字..." value="${escapeHtml(ui.search)}" />
       </div>
     </div>
 
@@ -194,45 +194,78 @@ export function renderDefects(container, state) {
       <div class="card-header">
         <h3 class="card-title">⚠️ 機電缺失改善追蹤一覽表 (${filtered.length} 件)</h3>
       </div>
-      <div class="table-scroll-wrap" style="border:none;">
-        <table class="data-table">
-          <thead>
-            <tr><th>NCR 編號 / 來源</th><th>系統 / 樓層位置</th><th>缺失說明</th><th>廠商 / 期限</th><th>狀態</th><th class="no-print">操作</th></tr>
-          </thead>
-          <tbody>
-            ${filtered.length ? filtered.map((d) => {
-              const over = isOverdue(d);
-              const meta = getSystemMeta(d.system);
-              const pillCls = d.status === '已改善' ? 'pill-green' : over ? 'pill-red' : 'pill-amber';
-              return `
-                <tr>
-                  <td>
-                    <div class="mono" style="font-weight:700;">${escapeHtml(d.ncrNo)}</div>
-                    <div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.source)}</div>
-                  </td>
-                  <td>
+      <div class="desktop-only">
+        <div class="table-scroll-wrap" style="border:none;">
+          <table class="data-table">
+            <thead>
+              <tr><th>NCR 編號 / 來源</th><th>系統 / 樓層位置</th><th>缺失說明</th><th>廠商 / 期限</th><th>狀態</th><th class="no-print">操作</th></tr>
+            </thead>
+            <tbody>
+              ${filtered.length ? filtered.map((d) => {
+                const over = isOverdue(d);
+                const meta = getSystemMeta(d.system);
+                const pillCls = d.status === '已改善' ? 'pill-green' : over ? 'pill-red' : 'pill-amber';
+                return `
+                  <tr>
+                    <td>
+                      <div class="mono" style="font-weight:700;">${escapeHtml(d.ncrNo)}</div>
+                      <div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.source)}</div>
+                    </td>
+                    <td>
+                      <span class="sys-tag ${meta.tagClass}">${escapeHtml(d.system)}</span>
+                      <div style="font-weight:700;margin-top:4px;">${escapeHtml(d.floor)} ${escapeHtml(d.location)}</div>
+                    </td>
+                    <td style="max-width:360px;">
+                      <div style="font-size:0.86rem;">${escapeHtml(d.description)}</div>
+                      ${d.fixNote ? `<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:3px;">對策：${escapeHtml(d.fixNote)}</div>` : ''}
+                    </td>
+                    <td>
+                      <div><strong>${escapeHtml(d.vendor || '-')}</strong></div>
+                      <div class="mono" style="font-size:0.76rem;color:${over ? 'var(--status-red)' : 'var(--text-muted)'};">
+                        限期：${escapeHtml(d.dueDate || '-')} ${over ? '(逾期)' : ''}
+                      </div>
+                    </td>
+                    <td><span class="pill ${pillCls}">${escapeHtml(d.status)}</span></td>
+                    <td class="no-print">
+                      <button type="button" class="btn btn-sm" data-edit-ncr="${escapeHtml(d.id)}">編輯／銷案</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">目前無符合篩選條件的缺失</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+        <div class="m-card-list">
+          ${filtered.length ? filtered.map((d) => {
+            const over = isOverdue(d);
+            const meta = getSystemMeta(d.system);
+            const pillCls = d.status === '已改善' ? 'pill-green' : over ? 'pill-red' : 'pill-amber';
+            const accentCls = d.status === '已改善' ? 'm-accent-green' : over ? 'm-accent-red' : 'm-accent-amber';
+            return `
+              <article class="m-card ${accentCls}">
+                <div class="m-card-head">
+                  <div class="chips-row">
                     <span class="sys-tag ${meta.tagClass}">${escapeHtml(d.system)}</span>
-                    <div style="font-weight:700;margin-top:4px;">${escapeHtml(d.floor)} ${escapeHtml(d.location)}</div>
-                  </td>
-                  <td style="max-width:360px;">
-                    <div style="font-size:0.86rem;">${escapeHtml(d.description)}</div>
-                    ${d.fixNote ? `<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:3px;">對策：${escapeHtml(d.fixNote)}</div>` : ''}
-                  </td>
-                  <td>
-                    <div><strong>${escapeHtml(d.vendor || '-')}</strong></div>
-                    <div class="mono" style="font-size:0.76rem;color:${over ? 'var(--status-red)' : 'var(--text-muted)'};">
-                      限期：${escapeHtml(d.dueDate || '-')} ${over ? '(逾期)' : ''}
-                    </div>
-                  </td>
-                  <td><span class="pill ${pillCls}">${escapeHtml(d.status)}</span></td>
-                  <td class="no-print">
-                    <button type="button" class="btn btn-sm" data-edit-ncr="${escapeHtml(d.id)}">編輯／銷案</button>
-                  </td>
-                </tr>
-              `;
-            }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">目前無符合篩選條件的缺失</td></tr>`}
-          </tbody>
-        </table>
+                    <strong class="mono" style="font-size:0.82rem;">${escapeHtml(d.floor)} ${escapeHtml(d.location)}</strong>
+                  </div>
+                  <span class="pill ${pillCls}">${escapeHtml(d.status)}</span>
+                </div>
+                <div class="m-card-title">${escapeHtml(d.ncrNo)}</div>
+                <div class="m-card-meta" style="margin-top:4px;">${escapeHtml(d.description)}</div>
+                <div class="m-card-rule">
+                  <div><strong>廠商：</strong>${escapeHtml(d.vendor || '-')} ｜ <span class="mono" style="color:${over ? 'var(--status-red)' : 'inherit'};">限期 ${escapeHtml(d.dueDate || '-')} ${over ? '(逾期)' : ''}</span></div>
+                  ${d.fixNote ? `<div style="margin-top:3px;"><strong>對策：</strong>${escapeHtml(d.fixNote)}</div>` : ''}
+                </div>
+                <div class="m-card-actions no-print">
+                  <button type="button" class="btn btn-sm btn-primary" data-edit-ncr="${escapeHtml(d.id)}">✎ 編輯／上傳改善照片銷案</button>
+                </div>
+              </article>
+            `;
+          }).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:20px;">目前無符合篩選條件的缺失</div>`}
+        </div>
       </div>
     </div>
   `;

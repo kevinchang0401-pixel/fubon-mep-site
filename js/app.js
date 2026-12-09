@@ -132,10 +132,10 @@ function renderTopbar(activePath, state) {
       <span class="template-badge hide-mobile" title="目前 EPC 模板">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
       <a href="#/assistant" class="btn btn-sm btn-primary hide-mobile">🤖 問助理</a>
       <button type="button" class="btn btn-sm" id="btn-top-sync" title="與官方 Google 試算表同步">
-        ${isSyncing() ? '⏳ 同步中' : (!online ? '📡 離線' : (cloudStatus === 'connected' ? '↻ 已連線' : '↻ 同步試算表'))}
+        ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="hide-mobile">${isSyncing() ? '同步中' : (!online ? '離線' : (cloudStatus === 'connected' ? '已連線' : '同步試算表'))}</span><span class="mobile-only">${isSyncing() ? '同步中' : (!online ? '離線' : '同步')}</span>
       </button>
       <button type="button" class="btn btn-sm ${unlocked ? 'btn-success' : ''}" id="btn-top-auth" title="管理者驗證解鎖">
-        ${unlocked ? '🔓 管理者' : '🔑 解鎖'}
+        ${unlocked ? '🔓 <span class="hide-mobile">管理者</span>' : '🔑 <span class="hide-mobile">解鎖</span>'}
       </button>
       <button type="button" class="btn btn-sm hide-mobile" id="btn-top-backup" title="匯出或還原備份">
         💾 備份
@@ -173,15 +173,33 @@ function renderBottomNav(activePath) {
   `;
 
   document.getElementById('btn-mobile-more')?.addEventListener('click', () => {
+    const groups = [];
+    const seenSec = new Map();
+    NAV_ROUTES.forEach((r) => {
+      if (!seenSec.has(r.section)) {
+        const g = { section: r.section, items: [] };
+        seenSec.set(r.section, g);
+        groups.push(g);
+      }
+      seenSec.get(r.section).items.push(r);
+    });
+
     openModal({
       title: '🧭 YKE 工程助理 — 全模組快速選單',
-      maxWidth: '480px',
+      maxWidth: '500px',
       bodyHtml: `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          ${NAV_ROUTES.map((r) => `
-            <a href="#${r.path}" class="btn ${activePath === r.path ? 'btn-navy' : ''}" style="justify-content:flex-start;min-height:44px;font-size:0.84rem;" data-more-link>
-              <span>${r.icon}</span><span>${escapeHtml(r.short)}</span>
-            </a>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${groups.map((g) => `
+            <div>
+              <div style="font-size:0.74rem;font-weight:800;color:var(--brand-ark-dark);letter-spacing:0.04em;margin-bottom:6px;">${escapeHtml(g.section)}</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                ${g.items.map((r) => `
+                  <a href="#${r.path}" class="btn ${activePath === r.path ? 'btn-navy' : ''}" style="justify-content:flex-start;min-height:44px;font-size:0.84rem;border-radius:10px;" data-more-link>
+                    <span>${r.icon}</span><span>${escapeHtml(r.short)}</span>
+                  </a>
+                `).join('')}
+              </div>
+            </div>
           `).join('')}
         </div>
       `,

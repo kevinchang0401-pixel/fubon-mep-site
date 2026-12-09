@@ -137,22 +137,39 @@ export async function renderSettings(container, state) {
           <div class="card-header">
             <h3 class="card-title">🛡️ 後台防篡改歷史快照紀錄 (${(state.auditLogs || []).length} 筆)</h3>
           </div>
-          <div class="table-scroll-wrap" style="border:none;">
-            <table class="data-table">
-              <thead><tr><th>備份時間</th><th>工作表</th><th>鍵值</th><th>動作</th><th>操作角色 / 人員</th><th>變更前後摘要</th></tr></thead>
-              <tbody>
-                ${(state.auditLogs || []).slice(0, 30).map((l) => `
-                  <tr>
-                    <td class="mono">${escapeHtml(l['備份時間'])}</td>
-                    <td>${escapeHtml(l['工作表'])}</td>
-                    <td class="mono">${escapeHtml(l['鍵值'])}</td>
-                    <td><strong>${escapeHtml(l['動作'])}</strong></td>
-                    <td>${escapeHtml(l['操作角色'])} · ${escapeHtml(l['操作者'])}</td>
-                    <td style="font-size:0.78rem;">${escapeHtml(l['變更前舊值'] || '')} → ${escapeHtml(l['變更後新值'] || '')}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+          <div class="desktop-only">
+            <div class="table-scroll-wrap" style="border:none;">
+              <table class="data-table">
+                <thead><tr><th>備份時間</th><th>工作表</th><th>鍵值</th><th>動作</th><th>操作角色 / 人員</th><th>變更前後摘要</th></tr></thead>
+                <tbody>
+                  ${(state.auditLogs || []).slice(0, 30).map((l) => `
+                    <tr>
+                      <td class="mono">${escapeHtml(l['備份時間'])}</td>
+                      <td>${escapeHtml(l['工作表'])}</td>
+                      <td class="mono">${escapeHtml(l['鍵值'])}</td>
+                      <td><strong>${escapeHtml(l['動作'])}</strong></td>
+                      <td>${escapeHtml(l['操作角色'])} · ${escapeHtml(l['操作者'])}</td>
+                      <td style="font-size:0.78rem;">${escapeHtml(l['變更前舊值'] || '')} → ${escapeHtml(l['變更後新值'] || '')}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+            <div class="m-card-list">
+              ${(state.auditLogs || []).slice(0, 30).map((l) => `
+                <article class="m-card">
+                  <div class="m-card-head">
+                    <span class="pill pill-blue">${escapeHtml(l['工作表'])}</span>
+                    <span class="mono" style="font-size:0.73rem;color:var(--text-muted);">${escapeHtml(l['備份時間'])}</span>
+                  </div>
+                  <div class="m-card-title">${escapeHtml(l['動作'])} · <span class="mono">${escapeHtml(l['鍵值'])}</span></div>
+                  <div class="m-card-meta">${escapeHtml(l['操作角色'])} · ${escapeHtml(l['操作者'])}</div>
+                  <div class="m-card-rule">${escapeHtml(l['變更前舊值'] || '')} → ${escapeHtml(l['變更後新值'] || '')}</div>
+                </article>
+              `).join('')}
+            </div>
           </div>
         </section>
       ` : ''}

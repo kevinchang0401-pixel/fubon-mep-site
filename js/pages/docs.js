@@ -62,28 +62,52 @@ export function renderDocs(container, state) {
       <div class="card-header">
         <h3 class="card-title">📁 工程圖面、規範、計畫書與送審文件清冊（符合 ${filtered.length} 筆${filtered.length > 120 ? '，顯示前 120 筆，請搭配篩選縮小範圍' : ''}）</h3>
       </div>
-      <div class="table-scroll-wrap" style="border:none;">
-        <table class="data-table">
-          <thead>
-            <tr><th>分類</th><th>樓層</th><th>系統別</th><th>文件／圖面名稱</th><th>雲端連結（全員免受限檢視）</th></tr>
-          </thead>
-          <tbody>
-            ${shown.length ? shown.map((d) => `
-              <tr>
-                <td><span class="pill pill-gray">${escapeHtml(d.category)}</span></td>
-                <td class="mono"><strong>${escapeHtml(d.floor || '全區')}</strong></td>
-                <td><span class="pill pill-blue">${escapeHtml(d.system)}</span></td>
-                <td>
-                  <strong>${d.isFolder ? '📁 ' : '📄 '}${escapeHtml(d.title)}</strong>
-                  ${d.folder ? `<div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.folder)}</div>` : ''}
-                </td>
-                <td>
-                  <a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">開啟查閱 ↗</a>
-                </td>
-              </tr>
-            `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的工程文件</td></tr>`}
-          </tbody>
-        </table>
+
+      <div class="desktop-only">
+        <div class="table-scroll-wrap" style="border:none;">
+          <table class="data-table">
+            <thead>
+              <tr><th>分類</th><th>樓層</th><th>系統別</th><th>文件／圖面名稱</th><th>雲端連結（全員免受限檢視）</th></tr>
+            </thead>
+            <tbody>
+              ${shown.length ? shown.map((d) => `
+                <tr>
+                  <td><span class="pill pill-gray">${escapeHtml(d.category)}</span></td>
+                  <td class="mono"><strong>${escapeHtml(d.floor || '全區')}</strong></td>
+                  <td><span class="pill pill-blue">${escapeHtml(d.system)}</span></td>
+                  <td>
+                    <strong>${d.isFolder ? '📁 ' : '📄 '}${escapeHtml(d.title)}</strong>
+                    ${d.folder ? `<div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.folder)}</div>` : ''}
+                  </td>
+                  <td>
+                    <a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">開啟查閱 ↗</a>
+                  </td>
+                </tr>
+              `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的工程文件</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+        <div class="m-card-list">
+          ${shown.length ? shown.map((d) => `
+            <article class="m-card m-accent-ark">
+              <div class="m-card-head">
+                <div class="chips-row">
+                  <span class="pill pill-gray">${escapeHtml(d.category)}</span>
+                  <span class="pill pill-blue">${escapeHtml(d.system)}</span>
+                </div>
+                <span class="pill pill-dark mono">${escapeHtml(d.floor || '全區')}</span>
+              </div>
+              <div class="m-card-title">${d.isFolder ? '📁 ' : '📄 '}${escapeHtml(d.title)}</div>
+              ${d.folder ? `<div class="m-card-meta" style="margin-top:3px;">資料夾：${escapeHtml(d.folder)}</div>` : ''}
+              <div class="m-card-actions">
+                <a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">🔗 開啟雲端檔案 ↗</a>
+              </div>
+            </article>
+          `).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:20px;">查無符合條件的工程文件</div>`}
+        </div>
       </div>
     </div>
   `;

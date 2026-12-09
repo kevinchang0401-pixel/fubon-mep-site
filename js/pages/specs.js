@@ -268,7 +268,7 @@ export function renderSpecs(container, state) {
     }));
 
     pane.innerHTML = `
-      <div class="chips-row" style="margin-bottom:10px;">
+      <div class="chips-row scroll-strip" style="margin-bottom:10px;">
         <button type="button" class="chip-btn ${ui.kbSystem === 'ALL' ? 'active' : ''}" data-kb-sys="ALL">
           全部系統 (${currentFloorItems.length})
         </button>
@@ -298,54 +298,94 @@ export function renderSpecs(container, state) {
               : `<span class="pill pill-gray">🔒 唯讀知識庫（僅管理者可改）</span>`}
           </div>
         </div>
-        <div class="table-scroll-wrap" style="border:none;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>系統 / 分類</th>
-                <th>設備・管材核定規格＆定量驗收基準</th>
-                <th>${ui.kbFloor === 'ALL' ? '樓層分布摘要' : `${escapeHtml(ui.kbFloor)} 數量`}</th>
-                <th>全棟 100R2 總量</th>
-                <th class="no-print">查核與明細</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${shown.length ? shown.map((eq) => {
-                const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
-                return `
-                  <tr>
-                    <td>
-                      <span class="pill pill-blue">${escapeHtml(eq.system)}</span>
-                      <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(eq.category)}</div>
-                      <div style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(eq.subSystem)}</div>
-                    </td>
-                    <td style="max-width:360px;">
-                      <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">${escapeHtml(eq.spec || eq.name)}</div>
-                      <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">驗收：${escapeHtml(eq.acceptanceRule)}</div>
-                      ${eq.measureUnit ? `<div class="mono" style="font-size:0.73rem;color:var(--brand-ark-dark);margin-top:2px;">容許值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
-                    </td>
-                    <td>
-                      ${ui.kbFloor === 'ALL'
-                        ? `<div style="font-size:0.8rem;max-width:220px;">${escapeHtml(eq.floorSummary)}</div>`
-                        : `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${flQty} ${escapeHtml(eq.unit)}</span>`}
-                    </td>
-                    <td class="mono">
-                      <strong>${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
-                      ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生</div>` : ''}
-                    </td>
-                    <td class="no-print">
-                      <div class="chips-row">
-                        <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
-                        <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層明細</button>
-                        ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
-                      </div>
-                    </td>
-                  </tr>
-                `;
-              }).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
-            </tbody>
-          </table>
+
+        <div class="desktop-only">
+          <div class="table-scroll-wrap" style="border:none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>系統 / 分類</th>
+                  <th>設備・管材核定規格＆定量驗收基準</th>
+                  <th>${ui.kbFloor === 'ALL' ? '樓層分布摘要' : `${escapeHtml(ui.kbFloor)} 數量`}</th>
+                  <th>全棟 100R2 總量</th>
+                  <th class="no-print">查核與明細</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shown.length ? shown.map((eq) => {
+                  const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
+                  return `
+                    <tr>
+                      <td>
+                        <span class="pill pill-blue">${escapeHtml(eq.system)}</span>
+                        <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(eq.category)}</div>
+                        <div style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(eq.subSystem)}</div>
+                      </td>
+                      <td style="max-width:360px;">
+                        <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">${escapeHtml(eq.spec || eq.name)}</div>
+                        <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">驗收：${escapeHtml(eq.acceptanceRule)}</div>
+                        ${eq.measureUnit ? `<div class="mono" style="font-size:0.73rem;color:var(--brand-ark-dark);margin-top:2px;">容許值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
+                      </td>
+                      <td>
+                        ${ui.kbFloor === 'ALL'
+                          ? `<div style="font-size:0.8rem;max-width:220px;">${escapeHtml(eq.floorSummary)}</div>`
+                          : `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${flQty} ${escapeHtml(eq.unit)}</span>`}
+                      </td>
+                      <td class="mono">
+                        <strong>${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
+                        ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生</div>` : ''}
+                      </td>
+                      <td class="no-print">
+                        <div class="chips-row">
+                          <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
+                          <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層明細</button>
+                          ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
+              </tbody>
+            </table>
+          </div>
         </div>
+
+        <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+          <div class="m-card-list">
+            ${shown.length ? shown.map((eq) => {
+              const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
+              return `
+                <article class="m-card m-accent-ark">
+                  <div class="m-card-head">
+                    <div class="chips-row">
+                      <span class="pill pill-blue">${escapeHtml(eq.system)}</span>
+                      <span style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(eq.category)}</span>
+                    </div>
+                    ${ui.kbFloor !== 'ALL'
+                      ? `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${escapeHtml(ui.kbFloor)}：${flQty} ${escapeHtml(eq.unit)}</span>`
+                      : `<span class="pill pill-gray mono">全棟 ${eq.qty100R2} ${escapeHtml(eq.unit)}</span>`}
+                  </div>
+                  <div class="m-card-title">${escapeHtml(eq.spec || eq.name)}</div>
+                  <div class="m-card-meta" style="margin-top:4px;">
+                    ${escapeHtml(eq.subSystem)} ｜ 100R2 總量：<strong class="mono">${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
+                    ${eq.qtyAdd > 0 ? `<span style="color:var(--status-amber);">(+${eq.qtyAdd}衍生)</span>` : ''}
+                  </div>
+                  ${ui.kbFloor === 'ALL' ? `<div class="m-card-meta" style="margin-top:3px;color:var(--brand-ark-dark);"><strong>分布：</strong>${escapeHtml(eq.floorSummary)}</div>` : ''}
+                  <div class="m-card-rule">
+                    <strong>驗收：</strong>${escapeHtml(eq.acceptanceRule)}
+                    ${eq.measureUnit ? `<div class="mono" style="margin-top:3px;color:var(--brand-ark-dark);font-weight:700;">標準值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
+                  </div>
+                  <div class="m-card-actions no-print">
+                    <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
+                    <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層明細</button>
+                    ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
+                  </div>
+                </article>
+              `;
+            }).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:20px;">此樓層與系統組合下尚無符合項目</div>`}
+          </div>
+        </div>
+
         ${filtered.length > 80 && !ui.kbShowAll ? `
           <div style="padding:12px;text-align:center;border-top:1px solid var(--border);">
             <button type="button" class="btn btn-navy" id="btn-kb-show-all">顯示全部 ${filtered.length} 筆（目前顯示前 80 筆）</button>
@@ -430,43 +470,70 @@ export function renderSpecs(container, state) {
               : `<span class="pill pill-gray">🔒 核定規格僅管理者可修改</span>`}
           </div>
         </div>
-        <div class="table-scroll-wrap" style="border:none;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>系統 / 分類</th>
-                <th>設備／管材核定規格</th>
-                <th>100R2 數量</th>
-                <th>定量驗收基準（數值上下限）</th>
-                <th class="no-print">現場檢驗</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered.length ? filtered.map((s) => `
+        <div class="desktop-only">
+          <div class="table-scroll-wrap" style="border:none;">
+            <table class="data-table">
+              <thead>
                 <tr>
-                  <td>
-                    <span class="pill pill-blue">${escapeHtml(s.system)}</span>
-                    <div style="font-size:0.75rem;color:var(--text-muted);margin-top:3px;">${escapeHtml(s.category)}</div>
-                  </td>
-                  <td style="max-width:320px;"><strong>${escapeHtml(s.name)}</strong></td>
-                  <td class="mono">
-                    <strong>${s.qty100R2} ${escapeHtml(s.unit)}</strong>
-                    ${s.qtyAdd > 0 ? `<div style="font-size:0.74rem;color:var(--status-amber);">+${s.qtyAdd} 衍生</div>` : ''}
-                  </td>
-                  <td style="max-width:340px;">
-                    <div style="font-size:0.83rem;">${escapeHtml(s.acceptanceRule)}</div>
-                    ${s.measureUnit ? `<div class="mono" style="font-size:0.74rem;color:var(--brand-ark-dark);margin-top:3px;">標準範圍：${s.minVal} ~ ${s.maxVal} ${escapeHtml(s.measureUnit)}</div>` : ''}
-                  </td>
-                  <td class="no-print">
-                    <div class="chips-row">
-                      <button type="button" class="btn btn-sm btn-primary" data-sp-check="${escapeHtml(s.id)}">✅ 帶入自檢</button>
-                      ${isAdmin ? `<button type="button" class="btn btn-sm" data-sp-edit="${escapeHtml(s.id)}">✎ 編輯</button>` : ''}
-                    </div>
-                  </td>
+                  <th>系統 / 分類</th>
+                  <th>設備／管材核定規格</th>
+                  <th>100R2 數量</th>
+                  <th>定量驗收基準（數值上下限）</th>
+                  <th class="no-print">現場檢驗</th>
                 </tr>
-              `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的設備與管材規格</td></tr>`}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                ${filtered.length ? filtered.map((s) => `
+                  <tr>
+                    <td>
+                      <span class="pill pill-blue">${escapeHtml(s.system)}</span>
+                      <div style="font-size:0.75rem;color:var(--text-muted);margin-top:3px;">${escapeHtml(s.category)}</div>
+                    </td>
+                    <td style="max-width:320px;"><strong>${escapeHtml(s.name)}</strong></td>
+                    <td class="mono">
+                      <strong>${s.qty100R2} ${escapeHtml(s.unit)}</strong>
+                      ${s.qtyAdd > 0 ? `<div style="font-size:0.74rem;color:var(--status-amber);">+${s.qtyAdd} 衍生</div>` : ''}
+                    </td>
+                    <td style="max-width:340px;">
+                      <div style="font-size:0.83rem;">${escapeHtml(s.acceptanceRule)}</div>
+                      ${s.measureUnit ? `<div class="mono" style="font-size:0.74rem;color:var(--brand-ark-dark);margin-top:3px;">標準範圍：${s.minVal} ~ ${s.maxVal} ${escapeHtml(s.measureUnit)}</div>` : ''}
+                    </td>
+                    <td class="no-print">
+                      <div class="chips-row">
+                        <button type="button" class="btn btn-sm btn-primary" data-sp-check="${escapeHtml(s.id)}">✅ 帶入自檢</button>
+                        ${isAdmin ? `<button type="button" class="btn btn-sm" data-sp-edit="${escapeHtml(s.id)}">✎ 編輯</button>` : ''}
+                      </div>
+                    </td>
+                  </tr>
+                `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的設備與管材規格</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+          <div class="m-card-list">
+            ${filtered.length ? filtered.map((s) => `
+              <article class="m-card m-accent-ark">
+                <div class="m-card-head">
+                  <div class="chips-row">
+                    <span class="pill pill-blue">${escapeHtml(s.system)}</span>
+                    <span style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(s.category)}</span>
+                  </div>
+                  <span class="pill pill-gray mono"><strong>${s.qty100R2} ${escapeHtml(s.unit)}</strong></span>
+                </div>
+                <div class="m-card-title">${escapeHtml(s.name)}</div>
+                <div class="m-card-rule">
+                  <strong>驗收基準：</strong>${escapeHtml(s.acceptanceRule)}
+                  ${s.measureUnit ? `<div class="mono" style="margin-top:3px;color:var(--brand-ark-dark);font-weight:700;">標準範圍：${s.minVal} ~ ${s.maxVal} ${escapeHtml(s.measureUnit)}</div>` : ''}
+                </div>
+                <div class="m-card-actions no-print">
+                  <button type="button" class="btn btn-sm btn-primary" data-sp-check="${escapeHtml(s.id)}">✅ 帶入自檢</button>
+                  ${isAdmin ? `<button type="button" class="btn btn-sm" data-sp-edit="${escapeHtml(s.id)}">✎ 編輯</button>` : ''}
+                </div>
+              </article>
+            `).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:20px;">查無符合條件的設備與管材規格</div>`}
+          </div>
         </div>
       </div>
     `;
@@ -521,7 +588,7 @@ export function renderSpecs(container, state) {
 
       <div class="filter-toolbar">
         <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div class="chips-row">
+          <div class="chips-row" style="width:100%;">
             <select id="kb-flt-floor" class="select" aria-label="選擇樓層">
               <option value="ALL" ${ui.kbFloor === 'ALL' ? 'selected' : ''}>全部樓層彙總 (BF, B5F–R3F, 立管)</option>
               ${ALL_37_FLOORS.map((fl) => `<option value="${fl}" ${ui.kbFloor === fl ? 'selected' : ''}>${fl}</option>`).join('')}
@@ -532,13 +599,13 @@ export function renderSpecs(container, state) {
                 <option value="${c}" ${ui.kbCategory === c ? 'selected' : ''}>${c}</option>
               `).join('')}
             </select>
-            <input id="kb-search" class="input" style="min-width:250px;" placeholder="搜尋主機、泵浦、配電盤、Busway、管徑、規格..." value="${escapeHtml(ui.kbSearch)}" />
+            <input id="kb-search" class="input" style="min-width:240px;flex:1;" placeholder="搜尋主機、泵浦、配電盤、Busway、管徑、規格..." value="${escapeHtml(ui.kbSearch)}" />
           </div>
-          <span class="pill pill-dark">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
+          <span class="pill pill-dark hide-mobile">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
         </div>
 
-        <div class="chips-row" style="margin-top:8px;">
-          <span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">快速切換樓層：</span>
+        <div class="chips-row scroll-strip" style="margin-top:6px;">
+          <span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;flex-shrink:0;">樓層快選：</span>
           ${QUICK_FLOOR_PILLS.map((fl) => `
             <button type="button" class="chip-btn ${ui.kbFloor === fl ? 'active' : ''}" data-kb-qfloor="${fl}">
               ${fl === 'ALL' ? '全棟' : fl}
@@ -551,7 +618,7 @@ export function renderSpecs(container, state) {
     ` : `
       <div class="filter-toolbar">
         <div class="filter-row" style="justify-content:space-between;">
-          <div class="chips-row">
+          <div class="chips-row" style="width:100%;">
             <select id="sp-flt-sys" class="select">
               <option value="ALL">全部工程系統</option>
               ${coreSystems.map((s) => `<option value="${escapeHtml(s)}" ${ui.coreSystem === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
@@ -560,9 +627,9 @@ export function renderSpecs(container, state) {
               <option value="ALL">全部分類</option>
               ${coreCategories.map((c) => `<option value="${escapeHtml(c)}" ${ui.coreCategory === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
             </select>
-            <input id="sp-search" class="input" style="min-width:250px;" placeholder="搜尋主機、泵浦、Busway、GIP、EMT、保溫..." value="${escapeHtml(ui.coreSearch)}" />
+            <input id="sp-search" class="input" style="min-width:240px;flex:1;" placeholder="搜尋主機、泵浦、Busway、GIP、EMT、保溫..." value="${escapeHtml(ui.coreSearch)}" />
           </div>
-          <span class="pill pill-dark">${tplMeta.icon} 目前模板：${escapeHtml(tplMeta.name)}</span>
+          <span class="pill pill-dark hide-mobile">${tplMeta.icon} 目前模板：${escapeHtml(tplMeta.name)}</span>
         </div>
       </div>
 

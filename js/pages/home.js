@@ -115,7 +115,7 @@ export function renderHome(container, state) {
           ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（${escapeHtml(tplMeta.tagline)}）。已固定連動原官方試算表引擎（無痛保留 171 張照片與每日信箱同步），並彙整 B5F–R3F 全 37 層設備規格知識庫與嚴格唯讀權限防護。
         </p>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div class="hero-cta-row">
         <a href="#/assistant" class="btn btn-primary">🤖 問 YKE 助理</a>
         <a href="#/specs" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📚 樓層設備知識庫</a>
       </div>
@@ -180,21 +180,16 @@ export function renderHome(container, state) {
           <h3 class="card-title">📅 本案每週例行會議節奏</h3>
           <a href="#/tracker" class="btn btn-sm">📌 待辦總表</a>
         </div>
-        <div class="card-body" style="padding:0;">
-          <div class="table-scroll-wrap" style="border:none;">
-            <table class="data-table">
-              <thead><tr><th>會議名稱</th><th>時間</th><th>主辦</th></tr></thead>
-              <tbody>
-                ${SPEC_REFERENCE.meetings.map((m) => `
-                  <tr>
-                    <td><strong>${escapeHtml(m.name)}</strong></td>
-                    <td class="mono">${escapeHtml(m.day)} ${escapeHtml(m.time)}</td>
-                    <td>${escapeHtml(m.host)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+        <div class="agenda-list">
+          ${SPEC_REFERENCE.meetings.map((m) => `
+            <div class="agenda-row">
+              <div class="agenda-row-title">${escapeHtml(m.name)}</div>
+              <div class="agenda-row-meta">
+                <span class="pill pill-blue mono" style="font-size:0.73rem;">🗓 ${escapeHtml(m.day)} ${escapeHtml(m.time)}</span>
+                <span class="pill pill-gray" style="font-size:0.73rem;">主辦：${escapeHtml(m.host)}</span>
+              </div>
+            </div>
+          `).join('')}
         </div>
       </section>
 

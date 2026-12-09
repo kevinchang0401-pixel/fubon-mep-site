@@ -301,8 +301,8 @@ export function renderAssistant(container, state) {
       </div>
 
       <div style="padding:10px 14px;border-bottom:1px solid var(--border);background:#ffffff;">
-        <div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:6px;">常用一鍵發問：</div>
-        <div class="chips-row">
+        <div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:6px;">常用一鍵發問（可左右滑動）：</div>
+        <div class="chips-row scroll-strip">
           ${quickPrompts.map((p) => `<button type="button" class="chip-btn" data-ai-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join('')}
         </div>
       </div>

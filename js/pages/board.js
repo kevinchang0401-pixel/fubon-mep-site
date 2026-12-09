@@ -12,6 +12,7 @@ import { openEmailDispatchModal } from './reports.js';
 
 const ui = {
   subTab: 'matrix', // matrix | basement | photos | history
+  viewMode: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'cards' : 'matrix', // cards | matrix
   filterFloor: 'ALL',
   filterZone: 'ALL',
   filterLight: 'ALL',
@@ -330,6 +331,92 @@ export function renderBoard(container, state) {
   let tabContent = '';
 
   if (ui.subTab === 'matrix') {
+    const cardsHtml = visibleFloors.length ? `
+      <div class="floor-group-list">
+        ${visibleFloors.map((fl) => {
+          const flCells = BOARD_COLUMNS.map((col) => cellMap.get(`${fl}|${col.zone}|${col.area}`)).filter(Boolean);
+          const flRed = flCells.filter((c) => getStatusLight(c['目前現況']) === 'red').length;
+          const flGreen = flCells.filter((c) => getStatusLight(c['目前現況']) === 'green').length;
+          return `
+            <section class="floor-group-card">
+              <div class="floor-group-head">
+                <strong class="mono" style="font-size:0.96rem;">🏢 ${escapeHtml(fl)}（${flCells.length} 區）</strong>
+                <div class="chips-row">
+                  ${flGreen ? `<span class="pill pill-green" style="font-size:0.7rem;padding:1px 7px;">🟢 ${flGreen}</span>` : ''}
+                  ${flRed ? `<span class="pill pill-red" style="font-size:0.7rem;padding:1px 7px;">🔴 ${flRed}</span>` : ''}
+                </div>
+              </div>
+              <div class="floor-zone-grid">
+                ${flCells.map((cell) => {
+                  const key = getCellKey(cell);
+                  const light = getStatusLight(cell['目前現況']);
+                  const selected = key === ui.selectedKey ? 'selected' : '';
+                  const lightBadgeCls = getLightBadgeClass(light);
+                  return `
+                    <button type="button" class="zone-tile light-${light} ${selected}" data-cell-key="${escapeHtml(key)}">
+                      <div class="zone-tile-name">
+                        <span>${escapeHtml(cell['區域'])}</span>
+                        ${cell['照片連結'] ? `<span style="font-size:0.72rem;">📷</span>` : ''}
+                      </div>
+                      <div><span class="pill ${lightBadgeCls}" style="font-size:0.68rem;padding:1px 6px;">${escapeHtml(cell['目前現況'] || '未設定')}</span></div>
+                      <div style="font-size:0.7rem;color:var(--text-muted);" class="mono">${escapeHtml(cell['洋基機電配管'] || cell['達欣單面板'] || '點擊更新現況')}</div>
+                      ${cell['備註'] ? `<div class="zone-tile-note">${escapeHtml(cell['備註'])}</div>` : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          `;
+        }).join('')}
+      </div>
+    ` : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);">查無符合篩選條件的樓層區域</div></div>`;
+
+    const matrixTableHtml = `
+      <div class="table-scroll-wrap">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th rowspan="2" class="sticky-col">樓層</th>
+              <th colspan="2" class="th-group-ab">AB區</th>
+              <th colspan="3" class="th-group-mep">MEP 機房</th>
+              <th colspan="1" class="th-group-c">C區</th>
+            </tr>
+            <tr>
+              ${BOARD_COLUMNS.map((c) => `<th class="${c.groupClass}">${escapeHtml(c.area)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${visibleFloors.length ? visibleFloors.map((fl) => `
+              <tr>
+                <td class="sticky-col">${fl}</td>
+                ${BOARD_COLUMNS.map((col) => {
+                  const cell = cellMap.get(`${fl}|${col.zone}|${col.area}`);
+                  if (!cell) return `<td style="background:#f8fafc;color:#cbd5e1;text-align:center;">—</td>`;
+                  const key = getCellKey(cell);
+                  const light = getStatusLight(cell['目前現況']);
+                  const selected = key === ui.selectedKey ? 'selected' : '';
+                  return `
+                    <td class="matrix-cell light-${light} ${selected}" data-cell-key="${escapeHtml(key)}">
+                      <div class="cell-status-line">
+                        <span>${escapeHtml(cell['目前現況'] || '未設定')}</span>
+                      </div>
+                      <div class="cell-sched-line">
+                        ${cell['達欣單面板'] ? `<div>單：${escapeHtml(cell['達欣單面板'])}</div>` : ''}
+                        ${cell['洋基機電配管'] ? `<div>配：${escapeHtml(cell['洋基機電配管'])}</div>` : ''}
+                        ${cell['達欣雙面板'] ? `<div>雙：${escapeHtml(cell['達欣雙面板'])}</div>` : ''}
+                      </div>
+                      ${cell['備註'] ? `<div class="cell-note-preview">${escapeHtml(cell['備註'])}</div>` : ''}
+                      ${cell['照片連結'] ? `<div class="cell-photo-badge">📷 已附圖</div>` : ''}
+                    </td>
+                  `;
+                }).join('')}
+              </tr>
+            `).join('') : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">查無符合篩選條件的樓層區域</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    `;
+
     tabContent = `
       <div class="filter-toolbar">
         <div class="filter-row">
@@ -356,67 +443,28 @@ export function renderBoard(container, state) {
           </label>
         </div>
         <div class="filter-row" style="justify-content:space-between;">
-          <div class="chips-row">
-            <span class="pill pill-blue">⚡ 機電進度 ${mepPct}%</span>
-            <span class="pill pill-amber">🏗 土建進度 ${civilPct}%</span>
+          <div class="chips-row scroll-strip">
+            <span class="pill pill-blue">⚡ 機電 ${mepPct}%</span>
+            <span class="pill pill-amber">🏗 土建 ${civilPct}%</span>
             <span class="pill pill-red">🔴 ${counts.red}</span>
             <span class="pill pill-amber">🟡 ${counts.amber}</span>
             <span class="pill pill-green">🟢 ${counts.green}</span>
             <span class="pill pill-gray">⚪ ${counts.gray}</span>
           </div>
           <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm btn-navy" id="btn-toggle-view">
+              ${ui.viewMode === 'cards' ? '🚦 切換矩陣大表' : '📱 切換樓層卡片'}
+            </button>
             <button type="button" class="btn btn-sm btn-success" id="btn-board-xlsx">📊 匯出 Excel</button>
-            <button type="button" class="btn btn-sm" id="btn-board-print">🖨 列印大表</button>
+            <button type="button" class="btn btn-sm hide-mobile" id="btn-board-print">🖨 列印大表</button>
             <button type="button" class="btn btn-sm btn-primary" id="btn-board-email">📧 寄出異常摘要</button>
           </div>
         </div>
       </div>
 
       <div class="board-workspace">
-        <div class="table-scroll-wrap">
-          <table class="matrix-table">
-            <thead>
-              <tr>
-                <th rowspan="2" class="sticky-col">樓層</th>
-                <th colspan="2" class="th-group-ab">AB區</th>
-                <th colspan="3" class="th-group-mep">MEP 機房</th>
-                <th colspan="1" class="th-group-c">C區</th>
-              </tr>
-              <tr>
-                ${BOARD_COLUMNS.map((c) => `<th class="${c.groupClass}">${escapeHtml(c.area)}</th>`).join('')}
-              </tr>
-            </thead>
-            <tbody>
-              ${visibleFloors.length ? visibleFloors.map((fl) => `
-                <tr>
-                  <td class="sticky-col">${fl}</td>
-                  ${BOARD_COLUMNS.map((col) => {
-                    const cell = cellMap.get(`${fl}|${col.zone}|${col.area}`);
-                    if (!cell) return `<td style="background:#f8fafc;color:#cbd5e1;text-align:center;">—</td>`;
-                    const key = getCellKey(cell);
-                    const light = getStatusLight(cell['目前現況']);
-                    const selected = key === ui.selectedKey ? 'selected' : '';
-                    return `
-                      <td class="matrix-cell light-${light} ${selected}" data-cell-key="${escapeHtml(key)}">
-                        <div class="cell-status-line">
-                          <span>${escapeHtml(cell['目前現況'] || '未設定')}</span>
-                        </div>
-                        <div class="cell-sched-line">
-                          ${cell['達欣單面板'] ? `<div>單：${escapeHtml(cell['達欣單面板'])}</div>` : ''}
-                          ${cell['洋基機電配管'] ? `<div>配：${escapeHtml(cell['洋基機電配管'])}</div>` : ''}
-                          ${cell['達欣雙面板'] ? `<div>雙：${escapeHtml(cell['達欣雙面板'])}</div>` : ''}
-                        </div>
-                        ${cell['備註'] ? `<div class="cell-note-preview">${escapeHtml(cell['備註'])}</div>` : ''}
-                        ${cell['照片連結'] ? `<div class="cell-photo-badge">📷 已附圖</div>` : ''}
-                      </td>
-                    `;
-                  }).join('')}
-                </tr>
-              `).join('') : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">查無符合篩選條件的樓層區域</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-        <div id="board-desktop-editor" class="hide-mobile">
+        ${ui.viewMode === 'cards' ? cardsHtml : matrixTableHtml}
+        <div id="board-desktop-editor" class="desktop-only">
           ${renderEditorCardHtml(selectedRow, state, false)}
         </div>
       </div>
@@ -429,31 +477,57 @@ export function renderBoard(container, state) {
             <h3 class="card-title">🏭 地下室 B1F–B5F &amp; 主要機房移交追蹤</h3>
             <button type="button" class="btn btn-sm btn-success" id="btn-basement-xlsx">📊 匯出機房清單</button>
           </div>
-          <div class="table-scroll-wrap" style="border:none;">
-            <table class="data-table">
-              <thead>
-                <tr><th>樓層</th><th>機房／區域</th><th>土建移交</th><th>目前現況</th><th>現場備註</th></tr>
-              </thead>
-              <tbody>
-                ${state.basementRows.map((b) => {
-                  const key = `${b['樓層']}|${b['區域']}`;
-                  const light = getStatusLight(b['目前現況']);
-                  const isSel = key === ui.selectedBasementKey;
-                  return `
-                    <tr data-basement-key="${escapeHtml(key)}" style="cursor:pointer;${isSel ? 'background:#f0f9ff;' : ''}">
-                      <td class="mono"><strong>${escapeHtml(b['樓層'])}</strong></td>
-                      <td><strong>${escapeHtml(b['區域'])}</strong> ${b['照片連結'] ? '📷' : ''}</td>
-                      <td class="mono">${escapeHtml(b['土建移交時間'] || '-')}</td>
-                      <td><span class="pill ${getLightBadgeClass(light)}">${escapeHtml(b['目前現況'])}</span></td>
-                      <td style="font-size:0.8rem;color:var(--text-secondary);">${escapeHtml(b['備註'] || '—')}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
+          <div class="desktop-only">
+            <div class="table-scroll-wrap" style="border:none;">
+              <table class="data-table">
+                <thead>
+                  <tr><th>樓層</th><th>機房／區域</th><th>土建移交</th><th>目前現況</th><th>現場備註</th></tr>
+                </thead>
+                <tbody>
+                  ${state.basementRows.map((b) => {
+                    const key = `${b['樓層']}|${b['區域']}`;
+                    const light = getStatusLight(b['目前現況']);
+                    const isSel = key === ui.selectedBasementKey;
+                    return `
+                      <tr data-basement-key="${escapeHtml(key)}" style="cursor:pointer;${isSel ? 'background:#f0f9ff;' : ''}">
+                        <td class="mono"><strong>${escapeHtml(b['樓層'])}</strong></td>
+                        <td><strong>${escapeHtml(b['區域'])}</strong> ${b['照片連結'] ? '📷' : ''}</td>
+                        <td class="mono">${escapeHtml(b['土建移交時間'] || '-')}</td>
+                        <td><span class="pill ${getLightBadgeClass(light)}">${escapeHtml(b['目前現況'])}</span></td>
+                        <td style="font-size:0.8rem;color:var(--text-secondary);">${escapeHtml(b['備註'] || '—')}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+            <div class="m-card-list">
+              ${state.basementRows.map((b) => {
+                const key = `${b['樓層']}|${b['區域']}`;
+                const light = getStatusLight(b['目前現況']);
+                const accentCls = light === 'green' ? 'm-accent-green' : light === 'red' ? 'm-accent-red' : light === 'amber' ? 'm-accent-amber' : 'm-accent-ark';
+                return `
+                  <button type="button" class="m-card ${accentCls}" data-basement-key="${escapeHtml(key)}" style="text-align:left;width:100%;cursor:pointer;">
+                    <div class="m-card-head">
+                      <div class="chips-row">
+                        <span class="pill pill-dark mono">${escapeHtml(b['樓層'])}</span>
+                        <strong style="font-size:0.9rem;">${escapeHtml(b['區域'])}</strong>
+                        ${b['照片連結'] ? '<span>📷</span>' : ''}
+                      </div>
+                      <span class="pill ${getLightBadgeClass(light)}">${escapeHtml(b['目前現況'])}</span>
+                    </div>
+                    <div class="m-card-meta">土建移交：<span class="mono">${escapeHtml(b['土建移交時間'] || '依核定排程')}</span></div>
+                    ${b['備註'] ? `<div class="m-card-rule">${escapeHtml(b['備註'])}</div>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
           </div>
         </div>
-        <div id="basement-desktop-editor">
+        <div id="basement-desktop-editor" class="desktop-only">
           ${renderEditorCardHtml(selectedBasementRow, state, true)}
         </div>
       </div>
@@ -493,24 +567,45 @@ export function renderBoard(container, state) {
         <div class="card-header">
           <h3 class="card-title">🕒 看板最新異動歷史紀錄 (${state.historyRows.length} 筆)</h3>
         </div>
-        <div class="table-scroll-wrap" style="border:none;">
-          <table class="data-table">
-            <thead>
-              <tr><th>更新時間</th><th>樓層</th><th>區域</th><th>目前現況</th><th>備註</th><th>更新者</th></tr>
-            </thead>
-            <tbody>
-              ${state.historyRows.slice(0, 80).map((h) => `
-                <tr>
-                  <td class="mono">${escapeHtml(h['更新時間'])}</td>
-                  <td class="mono"><strong>${escapeHtml(h['樓層'])}</strong></td>
-                  <td>${escapeHtml(h['區域'])}</td>
-                  <td><span class="pill ${getLightBadgeClass(getStatusLight(h['目前現況']))}">${escapeHtml(h['目前現況'])}</span></td>
-                  <td style="font-size:0.82rem;">${escapeHtml(h['備註'] || '—')}</td>
-                  <td>${escapeHtml(h['更新者'] || '-')}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
+        <div class="desktop-only">
+          <div class="table-scroll-wrap" style="border:none;">
+            <table class="data-table">
+              <thead>
+                <tr><th>更新時間</th><th>樓層</th><th>區域</th><th>目前現況</th><th>備註</th><th>更新者</th></tr>
+              </thead>
+              <tbody>
+                ${state.historyRows.slice(0, 80).map((h) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(h['更新時間'])}</td>
+                    <td class="mono"><strong>${escapeHtml(h['樓層'])}</strong></td>
+                    <td>${escapeHtml(h['區域'])}</td>
+                    <td><span class="pill ${getLightBadgeClass(getStatusLight(h['目前現況']))}">${escapeHtml(h['目前現況'])}</span></td>
+                    <td style="font-size:0.82rem;">${escapeHtml(h['備註'] || '—')}</td>
+                    <td>${escapeHtml(h['更新者'] || '-')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+          <div class="m-card-list">
+            ${state.historyRows.slice(0, 80).map((h) => `
+              <article class="m-card m-accent-ark">
+                <div class="m-card-head">
+                  <div class="chips-row">
+                    <span class="pill pill-dark mono">${escapeHtml(h['樓層'])}</span>
+                    <strong>${escapeHtml(h['區域'])}</strong>
+                  </div>
+                  <span class="pill ${getLightBadgeClass(getStatusLight(h['目前現況']))}">${escapeHtml(h['目前現況'])}</span>
+                </div>
+                ${h['備註'] ? `<div class="m-card-rule">${escapeHtml(h['備註'])}</div>` : ''}
+                <div class="m-card-meta" style="margin-top:6px;">
+                  更新者：${escapeHtml(h['更新者'] || '-')} ｜ <span class="mono">${escapeHtml(h['更新時間'])}</span>
+                </div>
+              </article>
+            `).join('')}
+          </div>
         </div>
       </div>
     `;
@@ -518,7 +613,7 @@ export function renderBoard(container, state) {
 
   container.innerHTML = `
     <div class="tabs-bar">
-      <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 紅黃綠燈大表 (27F–1F)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
       <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
@@ -540,6 +635,11 @@ export function renderBoard(container, state) {
     document.getElementById('flt-light')?.addEventListener('change', (e) => { ui.filterLight = e.target.value; renderBoard(container, state); });
     document.getElementById('flt-photo')?.addEventListener('change', (e) => { ui.onlyWithPhoto = e.target.checked; renderBoard(container, state); });
     document.getElementById('flt-search')?.addEventListener('input', (e) => { ui.searchQuery = e.target.value; renderBoard(container, state); });
+
+    document.getElementById('btn-toggle-view')?.addEventListener('click', () => {
+      ui.viewMode = ui.viewMode === 'cards' ? 'matrix' : 'cards';
+      renderBoard(container, state);
+    });
 
     document.getElementById('btn-board-xlsx')?.addEventListener('click', () => {
       const rows = [
@@ -566,7 +666,7 @@ export function renderBoard(container, state) {
         ui.selectedKey = td.dataset.cellKey;
         ui.pendingPhotoBase64 = '';
         const targetRow = state.boardRows.find((r) => getCellKey(r) === ui.selectedKey);
-        if (window.innerWidth <= 640 && targetRow) {
+        if (window.innerWidth <= 768 && targetRow) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
             bodyHtml: renderEditorCardHtml(targetRow, state, false),
@@ -578,7 +678,7 @@ export function renderBoard(container, state) {
       });
     });
 
-    if (window.innerWidth > 640) {
+    if (window.innerWidth > 768) {
       bindEditorEvents(container, state, selectedRow, false);
     }
   } else if (ui.subTab === 'basement') {
@@ -594,9 +694,20 @@ export function renderBoard(container, state) {
       tr.addEventListener('click', () => {
         ui.selectedBasementKey = tr.dataset.basementKey;
         ui.pendingPhotoBase64 = '';
-        renderBoard(container, state);
+        const targetRow = state.basementRows.find((b) => `${b['樓層']}|${b['區域']}` === ui.selectedBasementKey);
+        if (window.innerWidth <= 768 && targetRow) {
+          openModal({
+            title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
+            bodyHtml: renderEditorCardHtml(targetRow, state, true),
+            onMount: () => bindEditorEvents(container, state, targetRow, true)
+          });
+        } else {
+          renderBoard(container, state);
+        }
       });
     });
-    bindEditorEvents(container, state, selectedBasementRow, true);
+    if (window.innerWidth > 768) {
+      bindEditorEvents(container, state, selectedBasementRow, true);
+    }
   }
 }

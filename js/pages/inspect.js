@@ -212,22 +212,44 @@ export function renderInspect(container, state) {
         <div class="card-header">
           <h3 class="card-title">📋 已建立 WIR 查驗紀錄 (${state.inspections.length})</h3>
         </div>
-        <div class="table-scroll-wrap" style="border:none;">
-          <table class="data-table">
-            <thead><tr><th>WIR 編號</th><th>樓層</th><th>查驗項目</th><th>日期</th><th>判定</th><th>操作</th></tr></thead>
-            <tbody>
-              ${state.inspections.map((i) => `
-                <tr>
-                  <td class="mono"><strong>${escapeHtml(i.wirNo)}</strong></td>
-                  <td class="mono">${escapeHtml(i.floor)}</td>
-                  <td>${escapeHtml(i.title)}</td>
-                  <td class="mono">${escapeHtml(i.date)}</td>
-                  <td><span class="pill ${/合格|OK/.test(i.result) ? 'pill-green' : 'pill-amber'}">${escapeHtml(i.result)}</span></td>
-                  <td><button type="button" class="btn btn-sm" data-open-wir="${escapeHtml(i.id)}">檢視／編輯</button></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
+        <div class="desktop-only">
+          <div class="table-scroll-wrap" style="border:none;">
+            <table class="data-table">
+              <thead><tr><th>WIR 編號</th><th>樓層</th><th>查驗項目</th><th>日期</th><th>判定</th><th>操作</th></tr></thead>
+              <tbody>
+                ${state.inspections.map((i) => `
+                  <tr>
+                    <td class="mono"><strong>${escapeHtml(i.wirNo)}</strong></td>
+                    <td class="mono">${escapeHtml(i.floor)}</td>
+                    <td>${escapeHtml(i.title)}</td>
+                    <td class="mono">${escapeHtml(i.date)}</td>
+                    <td><span class="pill ${/合格|OK/.test(i.result) ? 'pill-green' : 'pill-amber'}">${escapeHtml(i.result)}</span></td>
+                    <td><button type="button" class="btn btn-sm" data-open-wir="${escapeHtml(i.id)}">檢視／編輯</button></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="mobile-only" style="padding:10px;background:var(--bg-canvas);">
+          <div class="m-card-list">
+            ${state.inspections.map((i) => `
+              <article class="m-card m-accent-ark">
+                <div class="m-card-head">
+                  <div class="chips-row">
+                    <span class="pill pill-dark mono">${escapeHtml(i.floor)}</span>
+                    <span class="mono" style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(i.date)}</span>
+                  </div>
+                  <span class="pill ${/合格|OK/.test(i.result) ? 'pill-green' : 'pill-amber'}">${escapeHtml(i.result)}</span>
+                </div>
+                <div class="m-card-title mono">${escapeHtml(i.wirNo)}</div>
+                <div class="m-card-meta" style="margin-top:3px;">${escapeHtml(i.title)}</div>
+                <div class="m-card-actions no-print">
+                  <button type="button" class="btn btn-sm btn-primary" data-open-wir="${escapeHtml(i.id)}">📋 檢視／編輯查驗單</button>
+                </div>
+              </article>
+            `).join('')}
+          </div>
         </div>
       </div>
     `;
