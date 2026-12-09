@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yke-epc-v3.5.0';
+const CACHE_NAME = 'yke-epc-v3.5.1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,8 +6,8 @@ const APP_SHELL = [
   './assets/favicon.svg',
   './assets/icon-192.svg',
   './assets/icon-512.svg',
-  './css/design-system.css',
-  './css/components.css',
+  './css/design-system.css?v=3.5.1',
+  './css/components.css?v=3.5.1',
   './css/print.css',
   './js/config.js',
   './js/templates.js',
@@ -58,10 +58,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First for same-origin app assets so GitHub Pages updates appear immediately while offline underground work still falls back to cache
+  // Network-First with ETag revalidation so GitHub Pages 600s HTTP cache updates immediately while offline work still falls back to cache
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.status === 200) {
             const copy = res.clone();
