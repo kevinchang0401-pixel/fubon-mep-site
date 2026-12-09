@@ -24,11 +24,108 @@ const ui = {
   searchQuery: '',
   selectedKey: '27F|MEP機房|電氣室', // floor|zone|area
   selectedBasementKey: 'B1F|電盤',
+  photoFloorGroup: 'ALL', // ALL | high | mid | low | basement
+  photoFloor: 'ALL',
+  photoArea: 'ALL',
+  photoLight: 'ALL',
+  photoSearch: '',
+  photoOnlyWithImg: true,
   pendingPhotoBase64: ''
 };
 
 function getCellKey(r) {
   return `${r['樓層']}|${r['分區']}|${r['區域']}`;
+}
+
+function matchPhotoFloorGroup(floor, group) {
+  if (!group || group === 'ALL') return true;
+  const f = String(floor || '').trim().toUpperCase();
+  if (group === 'basement') return /^B\d+F$/i.test(f);
+  if (group === 'high') {
+    if (f === 'RF') return true;
+    const m = f.match(/^(\d+)F$/);
+    return Boolean(m && Number(m[1]) >= 19 && Number(m[1]) <= 27);
+  }
+  if (group === 'mid') {
+    const m = f.match(/^(\d+)F$/);
+    return Boolean(m && Number(m[1]) >= 10 && Number(m[1]) <= 18);
+  }
+  if (group === 'low') {
+    if (/戶外/.test(f)) return true;
+    const m = f.match(/^(\d+)F$/);
+    return Boolean(m && Number(m[1]) >= 1 && Number(m[1]) <= 9);
+  }
+  return true;
+}
+
+function matchPhotoArea(item, areaFilter) {
+  if (!areaFilter || areaFilter === 'ALL') return true;
+  if (areaFilter === '機房') return Boolean(item._isBasement);
+  if (areaFilter === 'AB區' || areaFilter === 'MEP機房' || areaFilter === 'C區') {
+    return !item._isBasement && item['分區'] === areaFilter;
+  }
+  return item['區域'] === areaFilter;
+}
+
+function openPhotoItemEditorModal(container, state, item) {
+  if (!item) return;
+  const isBasement = Boolean(item._isBasement);
+  if (isBasement) {
+    ui.selectedBasementKey = `${item['樓層']}|${item['區域']}`;
+  } else {
+    ui.selectedKey = getCellKey(item);
+  }
+  ui.pendingPhotoBase64 = '';
+  openModal({
+    title: `編輯 ${item['樓層']} ${item['區域']}`,
+    bodyHtml: renderEditorCardHtml(item, state, isBasement),
+    onMount: () => bindEditorEvents(container, state, item, isBasement, true)
+  });
+}
+
+function openPhotoLightboxModal(container, state, item) {
+  if (!item || !item['照片連結']) {
+    openPhotoItemEditorModal(container, state, item);
+    return;
+  }
+  const isBasement = Boolean(item._isBasement);
+  const light = getStatusLight(item['目前現況']);
+  const schedHtml = isBasement
+    ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
+    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 油漆：${escapeHtml(item['達欣油漆'] || '-')}`;
+
+  openModal({
+    title: `📷 ${item['樓層']} ${item['區域']} — 現場實況`,
+    maxWidth: '860px',
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div style="background:#0b151e;border-radius:10px;overflow:hidden;border:1px solid var(--border-strong);text-align:center;">
+          <img src="${escapeHtml(item['照片連結'])}" referrerpolicy="no-referrer" alt="${escapeHtml(item['樓層'] + ' ' + item['區域'])}" style="width:100%;max-height:62vh;object-fit:contain;margin:0 auto;" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <strong style="font-size:1rem;color:var(--brand-navy);">${escapeHtml(item['樓層'])} ${escapeHtml(item['區域'])} ${isBasement ? '（地下室／機房）' : `（${escapeHtml(item['分區'] || '')}）`}</strong>
+          <span class="pill ${getLightBadgeClass(light)}">${escapeHtml(item['目前現況'] || '未設定')}</span>
+        </div>
+        <div class="p-sched" style="font-size:0.82rem;">${schedHtml}</div>
+        <div class="p-note-box" style="font-size:0.84rem;"><strong>備註事項：</strong>${escapeHtml(item['備註'] || '尚無紀錄')}</div>
+        <div style="font-size:0.78rem;color:var(--text-muted);">
+          更新時間：<span class="mono">${escapeHtml(item['更新時間'] || '—')}</span>${item['更新者'] ? ` ｜ 更新者：${escapeHtml(item['更新者'])}` : ''}
+        </div>
+      </div>
+    `,
+    footerHtml: `
+      <a href="${escapeHtml(item['照片連結'])}" target="_blank" rel="noopener" class="btn btn-sm">🔗 開啟原圖 ↗</a>
+      <button type="button" class="btn btn-sm btn-primary" id="btn-lb-edit">✎ 編輯此區現況</button>
+      <button type="button" class="btn btn-sm" id="btn-lb-close">關閉</button>
+    `,
+    onMount: () => {
+      document.getElementById('btn-lb-close')?.addEventListener('click', closeModal);
+      document.getElementById('btn-lb-edit')?.addEventListener('click', () => {
+        closeModal();
+        openPhotoItemEditorModal(container, getCurrentStateSafe(), item);
+      });
+    }
+  });
 }
 
 function getFilteredBoardRows(state) {
@@ -139,7 +236,20 @@ function renderEditorCardHtml(row, state, isBasement = false) {
   `;
 }
 
-function bindEditorEvents(container, state, row, isBasement) {
+function bindEditorEvents(container, state, row, isBasement, isModal = false) {
+  const refreshEditorUi = () => {
+    const latestState = getCurrentStateSafe();
+    if (isModal) {
+      const modalBody = document.querySelector('#active-modal-backdrop .modal-body');
+      if (modalBody) {
+        modalBody.innerHTML = renderEditorCardHtml(row, latestState, isBasement);
+        bindEditorEvents(container, latestState, row, isBasement, true);
+        return;
+      }
+    }
+    renderBoard(container, latestState);
+  };
+
   document.getElementById('btn-insert-note-prefix')?.addEventListener('click', () => {
     const ta = document.getElementById('ed-note');
     const who = document.getElementById('ed-updater')?.value.trim() || state.settings.userName || '現場';
@@ -155,7 +265,7 @@ function bindEditorEvents(container, state, row, isBasement) {
     try {
       toast('正在壓縮現場照片...', 'info', 1400);
       ui.pendingPhotoBase64 = await compressImageFile(file, 1200, 0.78);
-      renderBoard(container, getCurrentStateSafe());
+      refreshEditorUi();
     } catch (err) {
       toast('照片處理失敗：' + err.message, 'error');
     }
@@ -167,7 +277,7 @@ function bindEditorEvents(container, state, row, isBasement) {
     } else if (state.settings.isAdminUnlocked) {
       row['照片連結'] = '';
     }
-    renderBoard(container, getCurrentStateSafe());
+    refreshEditorUi();
   });
 
   document.getElementById('btn-save-board-cell')?.addEventListener('click', async () => {
@@ -540,31 +650,153 @@ export function renderBoard(container, state) {
       </div>
     `;
   } else if (ui.subTab === 'photos') {
-    const withPhotos = [
-      ...state.boardRows.filter((r) => r['照片連結']).map((r) => ({ ...r, tag: `${r['樓層']} ${r['區域']}` })),
-      ...state.basementRows.filter((r) => r['照片連結']).map((r) => ({ ...r, tag: `${r['樓層']} ${r['區域']}` }))
+    const photoAllItems = [
+      ...state.boardRows.map((r) => ({ ...r, _isBasement: false })),
+      ...state.basementRows.map((b) => ({ ...b, _isBasement: true }))
     ];
+    const floorOrder = Array.from(new Set([
+      'RF',
+      ...BOARD_FLOORS,
+      'B1F', 'B2F', 'B3F', 'B4F', 'B5F',
+      ...photoAllItems.map((p) => p['樓層']).filter(Boolean)
+    ])).filter((fl) => photoAllItems.some((p) => p['樓層'] === fl));
+
+    const standardAreas = BOARD_COLUMNS.map((c) => c.area);
+    const basementAreas = Array.from(new Set(
+      state.basementRows.map((b) => b['區域']).filter((a) => a && !standardAreas.includes(a))
+    ));
+
+    const preLightItems = photoAllItems.filter((p) => {
+      if (ui.photoOnlyWithImg && !p['照片連結']) return false;
+      if (ui.photoFloor !== 'ALL') {
+        if (p['樓層'] !== ui.photoFloor) return false;
+      } else if (!matchPhotoFloorGroup(p['樓層'], ui.photoFloorGroup)) {
+        return false;
+      }
+      if (!matchPhotoArea(p, ui.photoArea)) return false;
+      if (ui.photoSearch) {
+        const q = ui.photoSearch.toLowerCase();
+        const hay = `${p['樓層']} ${p['分區'] || ''} ${p['區域']} ${p['目前現況']} ${p['達欣單面板'] || ''} ${p['洋基機電配管'] || ''} ${p['達欣雙面板'] || ''} ${p['達欣油漆'] || ''} ${p['土建移交時間'] || ''} ${p['備註'] || ''} ${p['更新者'] || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const pCounts = { red: 0, amber: 0, green: 0, gray: 0 };
+    preLightItems.forEach((p) => { pCounts[getStatusLight(p['目前現況'])] += 1; });
+
+    var photoFilteredItems = preLightItems.filter((p) =>
+      ui.photoLight === 'ALL' || getStatusLight(p['目前現況']) === ui.photoLight
+    );
+    const withImgCount = photoFilteredItems.filter((p) => p['照片連結']).length;
+    const isDirtyFilter = ui.photoFloorGroup !== 'ALL' || ui.photoFloor !== 'ALL' || ui.photoArea !== 'ALL' || ui.photoLight !== 'ALL' || Boolean(ui.photoSearch) || !ui.photoOnlyWithImg;
+
     tabContent = `
+      <div class="filter-toolbar">
+        <div class="chips-row scroll-strip">
+          <span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;flex-shrink:0;">樓層範圍：</span>
+          ${[
+            { id: 'ALL', label: '全部樓層' },
+            { id: 'high', label: 'RF / 19F–27F' },
+            { id: 'mid', label: '10F–18F' },
+            { id: 'low', label: '1F–9F / 戶外' },
+            { id: 'basement', label: 'B1F–B5F' }
+          ].map((g) => `
+            <button type="button" class="chip-btn ${ui.photoFloor === 'ALL' && ui.photoFloorGroup === g.id ? 'active' : ''}" data-photo-fgroup="${g.id}">${g.label}</button>
+          `).join('')}
+        </div>
+
+        <div class="filter-row">
+          <select id="photo-flt-floor" class="select" aria-label="照片牆篩選樓層">
+            <option value="ALL">樓層：全部 (${floorOrder.length} 層)</option>
+            ${floorOrder.map((fl) => `<option value="${escapeHtml(fl)}" ${ui.photoFloor === fl ? 'selected' : ''}>${escapeHtml(fl)}</option>`).join('')}
+          </select>
+
+          <select id="photo-flt-area" class="select" aria-label="照片牆篩選區域">
+            <option value="ALL">全部區域 (含機房)</option>
+            <option value="AB區" ${ui.photoArea === 'AB區' ? 'selected' : ''}>AB區 (辦公/茶水)</option>
+            <option value="MEP機房" ${ui.photoArea === 'MEP機房' ? 'selected' : ''}>MEP機房 (標準層電/弱/空)</option>
+            <option value="C區" ${ui.photoArea === 'C區' ? 'selected' : ''}>C區 (廁所)</option>
+            <option value="機房" ${ui.photoArea === '機房' ? 'selected' : ''}>機房 (B1F~B5F / 13F機房 / RF / 1F油槽)</option>
+            <optgroup label="標準層分項區域">
+              ${standardAreas.map((a) => `<option value="${escapeHtml(a)}" ${ui.photoArea === a ? 'selected' : ''}>僅看：${escapeHtml(a)}</option>`).join('')}
+            </optgroup>
+            <optgroup label="地下室／專區機房">
+              ${basementAreas.map((a) => `<option value="${escapeHtml(a)}" ${ui.photoArea === a ? 'selected' : ''}>僅看：${escapeHtml(a)}</option>`).join('')}
+            </optgroup>
+          </select>
+
+          <select id="photo-flt-light" class="select" aria-label="照片牆篩選燈號">
+            <option value="ALL">全部燈號</option>
+            <option value="red" ${ui.photoLight === 'red' ? 'selected' : ''}>🔴 紅燈卡關 (${pCounts.red})</option>
+            <option value="amber" ${ui.photoLight === 'amber' ? 'selected' : ''}>🟡 黃燈施工中 (${pCounts.amber})</option>
+            <option value="green" ${ui.photoLight === 'green' ? 'selected' : ''}>🟢 綠燈完工 (${pCounts.green})</option>
+            <option value="gray" ${ui.photoLight === 'gray' ? 'selected' : ''}>⚪ 灰燈排程待進場 (${pCounts.gray})</option>
+          </select>
+
+          <input id="photo-flt-search" class="input" style="min-width:190px;flex:1;" placeholder="搜尋樓層、區域、時程、備註..." value="${escapeHtml(ui.photoSearch)}" />
+
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="photo-flt-only" ${ui.photoOnlyWithImg ? 'checked' : ''} /> 僅看已附圖
+          </label>
+        </div>
+
+        <div class="filter-row" style="justify-content:space-between;">
+          <div class="chips-row scroll-strip">
+            <span class="pill pill-dark" id="photo-count-pill">顯示 ${photoFilteredItems.length} 筆｜📷 ${withImgCount} 張照片</span>
+            <button type="button" class="pill pill-red" data-photo-light="red" style="cursor:pointer;${ui.photoLight === 'red' ? 'outline:2px solid var(--status-red);' : ''}">🔴 ${pCounts.red}</button>
+            <button type="button" class="pill pill-amber" data-photo-light="amber" style="cursor:pointer;${ui.photoLight === 'amber' ? 'outline:2px solid var(--status-amber);' : ''}">🟡 ${pCounts.amber}</button>
+            <button type="button" class="pill pill-green" data-photo-light="green" style="cursor:pointer;${ui.photoLight === 'green' ? 'outline:2px solid var(--status-green);' : ''}">🟢 ${pCounts.green}</button>
+            <button type="button" class="pill pill-gray" data-photo-light="gray" style="cursor:pointer;${ui.photoLight === 'gray' ? 'outline:2px solid var(--status-gray);' : ''}">⚪ ${pCounts.gray}</button>
+          </div>
+          ${isDirtyFilter ? `<button type="button" class="btn btn-sm" id="btn-photo-reset">↺ 重設篩選</button>` : ''}
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">📷 現場照片牆 (${withPhotos.length} 張)</h3>
+          <h3 class="card-title">📷 現場照片牆（顯示 ${photoFilteredItems.length} 筆／含照片 ${withImgCount} 張）</h3>
+          <span style="font-size:0.78rem;color:var(--text-muted);">點擊圖片放大檢視 · 點擊「✎ 編輯」可原地更新狀態／備註／拍照</span>
         </div>
         <div class="card-body">
-          ${withPhotos.length ? `
-            <div class="photo-grid">
-              ${withPhotos.map((p) => `
-                <div class="photo-thumb-card">
-                  <a href="${escapeHtml(p['照片連結'])}" target="_blank" rel="noopener">
-                    <img src="${escapeHtml(p['照片連結'])}" referrerpolicy="no-referrer" loading="lazy" alt="${escapeHtml(p.tag)}" />
-                  </a>
-                  <div class="photo-thumb-caption">
-                    <div><strong>${escapeHtml(p.tag)}</strong> · ${escapeHtml(p['目前現況'])}</div>
-                    <div style="color:var(--text-muted);">${escapeHtml(p['更新時間'] || '')}</div>
-                  </div>
-                </div>
-              `).join('')}
+          ${photoFilteredItems.length ? `
+            <div class="photo-wall-grid">
+              ${photoFilteredItems.map((p, idx) => {
+                const light = getStatusLight(p['目前現況']);
+                const hasImg = Boolean(p['照片連結']);
+                const schedHtml = p._isBasement
+                  ? `土建移交：${escapeHtml(p['土建移交時間'] || '-')}`
+                  : `單：${escapeHtml(p['達欣單面板'] || '-')} ｜ 配：${escapeHtml(p['洋基機電配管'] || '-')}<br>雙：${escapeHtml(p['達欣雙面板'] || '-')} ｜ 漆：${escapeHtml(p['達欣油漆'] || '-')}`;
+                return `
+                  <article class="p-card light-${light}">
+                    <div class="p-img-box ${hasImg ? '' : 'no-photo'}" data-photo-zoom="${idx}" title="${hasImg ? '點擊放大照片與詳情' : '尚無照片，點擊立即拍照上傳'}">
+                      ${hasImg
+                        ? `<img src="${escapeHtml(p['照片連結'])}" referrerpolicy="no-referrer" loading="lazy" alt="${escapeHtml(p['樓層'] + ' ' + p['區域'])}" /><span class="p-img-zoom-tag">🔍 放大</span>`
+                        : `<span>📷 尚無現場照片（點擊拍照上傳）</span>`}
+                    </div>
+                    <div class="p-body">
+                      <div class="p-head">
+                        <span>${escapeHtml(p['樓層'])} ${escapeHtml(p['區域'])}</span>
+                        <span class="pill ${getLightBadgeClass(light)}" style="font-size:0.72rem;padding:2px 8px;">${escapeHtml(p['目前現況'] || '未設定')}</span>
+                      </div>
+                      <div class="p-sched">${schedHtml}</div>
+                      <div class="p-note-box"><strong>備註事項：</strong>${escapeHtml(p['備註'] || '尚無紀錄')}</div>
+                      <div class="p-foot">
+                        <span>${escapeHtml(p['更新時間'] || '—')}${p['更新者'] ? ' · ' + escapeHtml(p['更新者']) : ''}</span>
+                        <button type="button" class="btn btn-sm" style="min-height:28px;padding:2px 9px;font-size:0.75rem;" data-photo-edit="${idx}">✎ 編輯</button>
+                      </div>
+                    </div>
+                  </article>
+                `;
+              }).join('')}
             </div>
-          ` : `<p style="color:var(--text-muted);margin:0;">目前尚無現場上傳照片。請於「紅黃綠燈大表」或「地下室機房」點選格子並拍照上傳，照片將自動彙整於此照片牆。</p>`}
+          ` : `
+            <div style="text-align:center;padding:34px 16px;color:var(--text-muted);">
+              <div style="font-size:1.8rem;margin-bottom:6px;">📷</div>
+              <div>查無符合目前樓層／區域篩選條件的照片紀錄。</div>
+              ${isDirtyFilter ? `<button type="button" class="btn btn-sm btn-primary" id="btn-photo-empty-reset" style="margin-top:10px;">↺ 顯示全部照片</button>` : ''}
+            </div>
+          `}
         </div>
       </div>
     `;
@@ -678,7 +910,7 @@ export function renderBoard(container, state) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
             bodyHtml: renderEditorCardHtml(targetRow, state, false),
-            onMount: () => bindEditorEvents(container, state, targetRow, false)
+            onMount: () => bindEditorEvents(container, state, targetRow, false, true)
           });
         } else {
           renderBoard(container, state);
@@ -687,7 +919,7 @@ export function renderBoard(container, state) {
     });
 
     if (!usesModalEditor()) {
-      bindEditorEvents(container, state, selectedRow, false);
+      bindEditorEvents(container, state, selectedRow, false, false);
     }
   } else if (ui.subTab === 'basement') {
     document.getElementById('btn-basement-xlsx')?.addEventListener('click', () => {
@@ -707,7 +939,7 @@ export function renderBoard(container, state) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
             bodyHtml: renderEditorCardHtml(targetRow, state, true),
-            onMount: () => bindEditorEvents(container, state, targetRow, true)
+            onMount: () => bindEditorEvents(container, state, targetRow, true, true)
           });
         } else {
           renderBoard(container, state);
@@ -715,7 +947,80 @@ export function renderBoard(container, state) {
       });
     });
     if (!usesModalEditor()) {
-      bindEditorEvents(container, state, selectedBasementRow, true);
+      bindEditorEvents(container, state, selectedBasementRow, true, false);
     }
+  } else if (ui.subTab === 'photos') {
+    const resetPhotoFilters = () => {
+      ui.photoFloorGroup = 'ALL';
+      ui.photoFloor = 'ALL';
+      ui.photoArea = 'ALL';
+      ui.photoLight = 'ALL';
+      ui.photoSearch = '';
+      ui.photoOnlyWithImg = true;
+      renderBoard(container, state);
+    };
+
+    container.querySelectorAll('[data-photo-fgroup]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.photoFloorGroup = btn.dataset.photoFgroup;
+        ui.photoFloor = 'ALL';
+        renderBoard(container, state);
+      });
+    });
+
+    document.getElementById('photo-flt-floor')?.addEventListener('change', (e) => {
+      ui.photoFloor = e.target.value;
+      if (ui.photoFloor !== 'ALL') ui.photoFloorGroup = 'ALL';
+      renderBoard(container, state);
+    });
+    document.getElementById('photo-flt-area')?.addEventListener('change', (e) => {
+      ui.photoArea = e.target.value;
+      renderBoard(container, state);
+    });
+    document.getElementById('photo-flt-light')?.addEventListener('change', (e) => {
+      ui.photoLight = e.target.value;
+      renderBoard(container, state);
+    });
+    document.getElementById('photo-flt-only')?.addEventListener('change', (e) => {
+      ui.photoOnlyWithImg = e.target.checked;
+      renderBoard(container, state);
+    });
+    document.getElementById('photo-flt-search')?.addEventListener('input', (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      ui.photoSearch = e.target.value;
+      renderBoard(container, state);
+      const nextInp = document.getElementById('photo-flt-search');
+      if (nextInp) {
+        nextInp.focus();
+        try { nextInp.setSelectionRange(pos, pos); } catch (_) {}
+      }
+    });
+
+    container.querySelectorAll('[data-photo-light]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.photoLight;
+        ui.photoLight = ui.photoLight === next ? 'ALL' : next;
+        renderBoard(container, state);
+      });
+    });
+
+    document.getElementById('btn-photo-reset')?.addEventListener('click', resetPhotoFilters);
+    document.getElementById('btn-photo-empty-reset')?.addEventListener('click', resetPhotoFilters);
+
+    container.querySelectorAll('[data-photo-zoom]').forEach((box) => {
+      box.addEventListener('click', () => {
+        const idx = Number(box.dataset.photoZoom);
+        const item = photoFilteredItems?.[idx];
+        if (item) openPhotoLightboxModal(container, state, item);
+      });
+    });
+
+    container.querySelectorAll('[data-photo-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.photoEdit);
+        const item = photoFilteredItems?.[idx];
+        if (item) openPhotoItemEditorModal(container, state, item);
+      });
+    });
   }
 }

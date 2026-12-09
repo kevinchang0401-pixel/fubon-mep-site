@@ -512,6 +512,85 @@
 .photo-thumb-card img { width: 100%; height: 130px; object-fit: cover; cursor: zoom-in; }
 .photo-thumb-caption { padding: 6px 8px; font-size: 0.74rem; color: var(--text-secondary); }
 
+/* Classic Photo Wall (Original Style Cards with Schedules, Traffic-Light Borders & Notes) */
+.photo-wall-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 14px; }
+.p-card {
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 2.5px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.p-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.p-card.light-red   { border-color: var(--status-red);   background: #fff5f5; }
+.p-card.light-amber { border-color: var(--status-amber); background: #fffbeb; }
+.p-card.light-green { border-color: var(--status-green); background: #f0fdf4; }
+.p-card.light-gray  { border-color: #cbd5e1; background: #ffffff; }
+.p-img-box {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: #0b151e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.p-img-box.no-photo { background: #f1f5f9; color: var(--text-muted); cursor: pointer; }
+.p-img-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.p-img-zoom-tag {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(11, 21, 30, 0.78);
+  color: #f8fafc;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.p-body { padding: 11px 12px; font-size: 0.84rem; display: flex; flex-direction: column; gap: 7px; flex: 1; }
+.p-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 800; font-size: 0.94rem; color: var(--brand-navy); }
+.p-sched {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  color: #334155;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  line-height: 1.55;
+}
+.p-note-box {
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  color: #713f12;
+  line-height: 1.45;
+  white-space: pre-line;
+  word-break: break-word;
+}
+.p-foot {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
 /* Floor Plan Stage */
 .plan-stage-wrap {
   position: relative;
@@ -824,6 +903,7 @@
   .launcher-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .photo-thumb-card img { aspect-ratio: 4 / 3; height: auto; }
+  .photo-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .filter-row .select, .filter-row .input { flex: 1 1 180px; min-width: 150px; min-height: 40px; }
   .check-toggle-btn { min-width: 54px; min-height: 44px; }
   .zone-tile { padding: 11px 12px; min-height: 82px; }
@@ -862,6 +942,7 @@
   .floor-zone-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .photo-thumb-card img { aspect-ratio: 4 / 3; height: auto; }
+  .photo-wall-grid { grid-template-columns: 1fr; gap: 12px; }
 
   .check-toggle-group { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
   .check-toggle-btn { min-height: 44px; font-size: 1.05rem; min-width: 0; }
