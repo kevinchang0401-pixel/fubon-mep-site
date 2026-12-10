@@ -5,6 +5,32 @@ import { nowTimestamp } from './utils.js';
 let syncing = false;
 let cloudApiStatus = 'idle'; // 'idle' | 'connected' | 'pending_upgrade' | 'offline'
 
+const ADMIN_FALLBACK_SALT = 'yke-fubon-y2225701-admin-lock-v4';
+const ADMIN_FALLBACK_PBKDF2_HEX = '6662d00156626c529b34ff22f6f07175dc5c2b9277998606b6bce33d52e3c64f';
+
+async function verifyOfflineAdminHash(cleanPwd) {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return false;
+    const enc = new TextEncoder();
+    const keyMat = await subtle.importKey('raw', enc.encode(cleanPwd), 'PBKDF2', false, ['deriveBits']);
+    const bits = await subtle.deriveBits(
+      { name: 'PBKDF2', salt: enc.encode(ADMIN_FALLBACK_SALT), iterations: 120000, hash: 'SHA-256' },
+      keyMat,
+      256
+    );
+    const bytes = new Uint8Array(bits);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    if (hex.length !== ADMIN_FALLBACK_PBKDF2_HEX.length) return false;
+    let diff = 0;
+    for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ ADMIN_FALLBACK_PBKDF2_HEX.charCodeAt(i);
+    return diff === 0;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function isSyncing() {
   return syncing;
 }
@@ -315,8 +341,12 @@ export async function verifyEditorPassword(password) {
     return { ok: true, valid: false, error: '密碼不正確，請確認試算表「設定!B2」' };
   }
 
-  // Fallback for pre-upgrade legacy HTML deployment / offline preview
+  // Fallback for pre-upgrade legacy HTML deployment / offline preview — strict PBKDF2 verification
   if (res.pendingUpgrade || res.networkError || !navigator.onLine) {
+    const matched = await verifyOfflineAdminHash(cleanPwd);
+    if (!matched) {
+      return { ok: true, valid: false, error: '管理者密碼不正確，請確認試算表「設定!B2」密碼' };
+    }
     saveState((prev) => ({
       ...prev,
       settings: { ...prev.settings, unlockedPassword: cleanPwd, isAdminUnlocked: true }

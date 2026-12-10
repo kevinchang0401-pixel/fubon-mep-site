@@ -29,12 +29,49 @@ async function loadGasCodeText() {
 }
 
 export async function renderSettings(container, state) {
-  const stats = getStorageStats();
   const isAdmin = Boolean(state.settings.isAdminUnlocked);
-  const gasCodeText = isAdmin ? await loadGasCodeText() : '';
   const activeTplId = state.settings.activeTemplate || 'office_mep';
   const activeTplMeta = getTemplateMeta(activeTplId);
   const cloudStatus = getCloudApiStatus();
+
+  if (!isAdmin) {
+    const offlineCount = state.offlineQueue?.length || 0;
+    container.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <section class="card" style="border:2px solid var(--brand-navy);">
+          <div class="card-header" style="background:linear-gradient(90deg, #0b151e, #132333);color:#f8fafc;">
+            <h3 class="card-title" style="color:#ffffff;">🔒 主系統設置已鎖定 — 僅限管理者修改</h3>
+            <span class="pill pill-amber">現場人員唯讀保護中</span>
+          </div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+            <div style="padding:12px 14px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:0.88rem;line-height:1.6;">
+              本頁包含 <strong>EPC 專案模板切換、試算表雲端連線與 /exec 設定、Gmail 自動同步與 Drive 權限鎖定、預設人員／寄信名單、資料備份還原與重置快照</strong>，僅限專案管理者輸入密碼解鎖後檢視與修改。一般現場人員請直接使用左側選單進行現場拍照、待辦結案、日報出工、自主檢查與進料登記。
+            </div>
+            <div class="chips-row">
+              <span class="pill pill-blue">目前專案模板：${activeTplMeta.icon} ${escapeHtml(activeTplMeta.name)}</span>
+              <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : 'pill-gray'}">同步狀態：${cloudStatus === 'connected' ? '🟢 雲端雙向連線正常' : (cloudStatus === 'offline' ? '📡 本機離線模式' : '🟢 已綁定專案後端')}</span>
+              <span class="pill ${offlineCount ? 'pill-amber' : 'pill-green'}">待補傳離線紀錄：${offlineCount} 筆</span>
+            </div>
+            <div class="chips-row">
+              <button type="button" class="btn btn-primary" id="btn-set-unlock-main">🔑 管理者密碼驗證解鎖</button>
+              ${offlineCount ? `<button type="button" class="btn btn-navy" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+
+    document.getElementById('btn-set-unlock-main')?.addEventListener('click', openUnlockModal);
+    document.getElementById('btn-set-flush')?.addEventListener('click', async () => {
+      const res = await flushOfflineQueue();
+      toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+      renderSettings(container, getState());
+    });
+    return;
+  }
+
+  const stats = getStorageStats();
+  const gasCodeText = await loadGasCodeText();
   const gmailMeta = state.settings.gmailSyncMeta || {};
 
   const statusBadge = cloudStatus === 'connected'
@@ -45,6 +82,13 @@ export async function renderSettings(container, state) {
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:16px;">
+
+      <section class="card" style="border:2px solid var(--status-green);background:#ecfdf5;">
+        <div class="card-header" style="background:#d1fae5;">
+          <h3 class="card-title" style="color:#065f46;">🔓 管理者已解鎖 — 可修改主系統設置</h3>
+          <button type="button" class="btn btn-sm btn-navy" id="btn-set-relock-main">🔒 立即鎖定並返回現場人員模式</button>
+        </div>
+      </section>
 
       <section class="card">
         <div class="card-header">
@@ -275,10 +319,17 @@ export async function renderSettings(container, state) {
   `;
 
   document.getElementById('btn-set-unlock-tpl')?.addEventListener('click', openUnlockModal);
+  document.getElementById('btn-set-relock-main')?.addEventListener('click', () => {
+    saveState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, unlockedPassword: '', isAdminUnlocked: false }
+    }), 'auth');
+    toast('已鎖定主系統設置並切換回現場人員保護模式', 'info');
+  });
 
   container.querySelectorAll('[data-switch-tpl]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!state.settings.isAdminUnlocked) { openUnlockModal(); return; }
+      if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
       const nextTpl = btn.dataset.switchTpl;
       const meta = getTemplateMeta(nextTpl);
       saveState((prev) => ({
@@ -304,6 +355,7 @@ export async function renderSettings(container, state) {
 
   container.querySelectorAll('[data-audit-toggle]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
       const id = btn.dataset.auditToggle;
       let target = null;
       saveState((prev) => ({
@@ -320,6 +372,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-admin-sync-gmail')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     toast('正在從 Gmail 偵測最新寄信報告並寫入試算表...', 'info', 2500);
     const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
     if (res.ok) {
@@ -336,6 +389,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-admin-setup-trigger')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const res = await postToGas({ action: 'adminSetupDailyTrigger' }, { queueOnFailure: false });
     if (res.ok) {
       await syncFromCloud({ nocache: true });
@@ -347,6 +401,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-admin-lock-drive')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     toast('正在檢查並批次鎖定 Google Drive 圖面／規範／送審／計畫書禁止下載權限...', 'info', 3000);
     const res = await postToGas({ action: 'adminLockDriveReadOnly' }, { queueOnFailure: false });
     if (res.ok) {
@@ -357,6 +412,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-save-username')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const userName = document.getElementById('set-username').value.trim() || '現場工程師';
     saveState((prev) => ({
       ...prev,
@@ -366,6 +422,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-save-mail-defaults')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const defaultMailTo = document.getElementById('set-mail-to')?.value.trim() || '';
     const defaultMailCc = document.getElementById('set-mail-cc')?.value.trim() || '';
     saveState((prev) => ({
@@ -376,6 +433,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-save-and-test')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const userName = document.getElementById('set-username').value.trim() || '現場工程師';
     saveState((prev) => ({
       ...prev,
@@ -405,16 +463,19 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-copy-codegs')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const ok = await copyText(gasCodeText);
     toast(ok ? '已複製完整新版 Code.gs 程式碼！' : '複製失敗', ok ? 'success' : 'error');
   });
 
   document.getElementById('btn-dl-codegs')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     downloadBlob(new Blob([gasCodeText], { type: 'text/plain;charset=utf-8' }), 'Code.gs');
     toast('已下載 Code.gs', 'success');
   });
 
   document.getElementById('btn-set-export')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const policy = document.getElementById('set-bak-policy').value;
     const json = exportBackupJson(policy);
     downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `YKE_EPC_Backup_${new Date().toISOString().slice(0, 10)}.json`);
@@ -422,6 +483,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('inp-set-import')?.addEventListener('change', async (e) => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     const f = e.target.files?.[0];
     if (!f) return;
     try {
@@ -434,6 +496,7 @@ export async function renderSettings(container, state) {
   });
 
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     resetToDemoState();
     toast('已還原為初始 171 張照片與 12/10 v4.0 專案實料快照', 'info');
     renderSettings(container, getState());

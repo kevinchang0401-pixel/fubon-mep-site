@@ -72,7 +72,8 @@ function getLiveBadges(state) {
     '/docs': state.docsCatalog.length ? `${state.docsCatalog.length}` : '',
     '/submittals': pendingSub > 0 ? `${pendingSub}` : '',
     '/qa': (state.qaItems || []).length ? `${state.qaItems.length}` : '',
-    '/defects': openNcr > 0 ? `${openNcr}` : ''
+    '/defects': openNcr > 0 ? `${openNcr}` : '',
+    '/settings': state.settings.isAdminUnlocked ? '🔓' : '🔒'
   };
 }
 
@@ -165,9 +166,7 @@ function renderTopbar(activePath, state) {
       <button type="button" class="btn btn-sm ${unlocked ? 'btn-success' : ''}" id="btn-top-auth" title="管理者驗證解鎖">
         ${unlocked ? '🔓 <span class="full-label">管理者</span>' : '🔑 <span class="full-label">解鎖</span>'}
       </button>
-      <button type="button" class="btn btn-sm hide-tablet-down" id="btn-top-backup" title="匯出或還原備份">
-        💾 備份
-      </button>
+      ${unlocked ? `<button type="button" class="btn btn-sm hide-tablet-down" id="btn-top-backup" title="匯出或還原備份">💾 備份</button>` : ''}
     </div>
   `;
 
@@ -291,7 +290,7 @@ export function openUnlockModal() {
     maxWidth: '450px',
     bodyHtml: `
       <p style="margin-top:0;font-size:0.86rem;color:var(--text-secondary);">
-        一般現場人員無須管理者解鎖，即可傳照片、填出工人數、日報表、自主檢查與更新待辦。輸入試算表 <strong>「設定!B2」管理者密碼</strong> 可額外解鎖：<strong>圖面連結、設備規格、核定時程、EPC 模板切換與管理者引用校正警示</strong>。
+        一般現場人員無須管理者解鎖，即可傳照片、填出工人數、日報表、自主檢查與更新待辦。輸入試算表 <strong>「設定!B2」管理者密碼</strong> 可額外解鎖：<strong>主系統設置、EPC 模板切換、備份還原、圖面／設備規格、核定時程與管理者校正警示</strong>。
       </p>
       <div class="field" style="margin-bottom:12px;">
         <label for="unlock-username">人員姓名（記錄於後台歷史快照）</label>
@@ -317,16 +316,23 @@ export function openUnlockModal() {
         closeModal();
         toast('已切換回一般現場人員唯讀保護模式', 'info');
       });
-      document.getElementById('btn-unlock-submit')?.addEventListener('click', async () => {
+      const doUnlock = async () => {
         const userName = document.getElementById('unlock-username').value.trim() || '管理者';
         const pwd = document.getElementById('unlock-password').value.trim();
-        saveState((s) => ({ ...s, settings: { ...s.settings, userName } }), 'user');
         const res = await verifyEditorPassword(pwd);
         if (res.ok && res.valid) {
+          saveState((s) => ({ ...s, settings: { ...s.settings, userName } }), 'auth');
           closeModal();
-          toast(res.localOnly ? '已解鎖管理者權限（本機模式）' : '管理者密碼驗證通過，已開放後台編輯與校正面板！', 'success');
+          toast(res.localOnly ? '已解鎖管理者權限（本機模式）' : '管理者密碼驗證通過，已開放主系統設置與後台編輯！', 'success');
         } else {
-          toast(res.error || '密碼不正確，請確認試算表「設定」分頁', 'error');
+          toast(res.error || '密碼不正確，請確認試算表「設定!B2」', 'error');
+        }
+      };
+      document.getElementById('btn-unlock-submit')?.addEventListener('click', doUnlock);
+      document.getElementById('unlock-password')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          doUnlock();
         }
       });
     }
@@ -334,6 +340,11 @@ export function openUnlockModal() {
 }
 
 export function openQuickBackupModal() {
+  if (!getState().settings.isAdminUnlocked) {
+    toast('系統備份與還原僅限管理者操作，請先驗證密碼', 'warn');
+    openUnlockModal();
+    return;
+  }
   openModal({
     title: '💾 完整資料備份與換機還原',
     maxWidth: '500px',

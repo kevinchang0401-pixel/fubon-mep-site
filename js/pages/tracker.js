@@ -341,9 +341,9 @@ export function renderTracker(container, state) {
           <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : 'pill-blue'}">
             ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : '📑 已匯入 12/10 Gmail 完整彙報'}
           </span>
-          <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" style="font-weight:700;color:var(--brand-navy);">
-            📑 試算表：台北富邦_工地現況看板 ↗
-          </a>
+          ${isAdmin
+            ? `<a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" style="font-weight:700;color:var(--brand-navy);">📑 試算表：台北富邦_工地現況看板 ↗</a>`
+            : `<span style="font-weight:700;color:var(--brand-navy);">📑 資料庫：台北富邦_工地現況看板（已連動）</span>`}
           ${gmailMeta.lastSyncAt ? `<span class="pill pill-gray mono" style="font-size:0.74rem;">📧 寄信更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
         </div>
         <div class="chips-row no-print">

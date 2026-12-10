@@ -9,7 +9,7 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v4.1.0'
+  version: 'v4.1.3'
 };
 
 export const BOARD_COLUMNS = [
@@ -129,5 +129,5 @@ export const NAV_ROUTES = [
   { path: '/plans',      label: '平面圖巡查疊圖', short: '平面圖',   icon: '📐', section: '專業工具' },
   { path: '/calc',       label: '規範計算與測試', short: '工程計算', icon: '🧮', section: '專業工具' },
   { path: '/reports',    label: '報表產出與寄送', short: '報表寄送', icon: '📧', section: '報告與後台' },
-  { path: '/settings',   label: '後台權限與設定', short: '後台設定', icon: '⚙️', section: '報告與後台' }
+  { path: '/settings',   label: '主系統設置', short: '主系統設置', icon: '⚙️', section: '報告與後台' }
 ];

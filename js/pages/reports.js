@@ -54,10 +54,12 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
           <label for="mail-cc">副本 Email (Cc，選填)</label>
           <input id="mail-cc" class="input" value="${escapeHtml(defaultCc)}" placeholder="選填" />
         </div>
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;cursor:pointer;color:var(--brand-navy);">
-          <input type="checkbox" id="mail-save-default" checked />
-          💾 記住上方收件人／副本為本裝置預設寄送名單（僅存於本機與私人試算表）
-        </label>
+        ${getState().settings.isAdminUnlocked ? `
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;cursor:pointer;color:var(--brand-navy);">
+            <input type="checkbox" id="mail-save-default" checked />
+            💾 記住上方收件人／副本為本裝置預設寄送名單（僅存於本機與私人試算表）
+          </label>
+        ` : ''}
         <div class="field">
           <label for="mail-subject">信件主旨</label>
           <input id="mail-subject" class="input" value="${escapeHtml(subject)}" />
@@ -79,7 +81,7 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
     `,
     onMount: () => {
       const saveDefaultRecipients = (to, cc) => {
-        if (document.getElementById('mail-save-default')?.checked && (to || cc)) {
+        if (getState().settings.isAdminUnlocked && document.getElementById('mail-save-default')?.checked && (to || cc)) {
           saveState((prev) => ({
             ...prev,
             settings: { ...prev.settings, defaultMailTo: to, defaultMailCc: cc }
