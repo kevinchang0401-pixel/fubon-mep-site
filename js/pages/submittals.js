@@ -1,7 +1,7 @@
 import { getSystemMeta } from '../config.js';
 import { getState, saveState } from '../storage.js';
 import { postToGas } from '../api.js';
-import { escapeHtml, todayIso, exportWorkbook, openModal, closeModal, toast } from '../utils.js';
+import { escapeHtml, todayIso, exportWorkbook, openModal, closeModal, toast, openReadOnlyDocViewer } from '../utils.js';
 
 const ui = {
   statusCat: 'ALL', // ALL | 退件重送 | 審查中 | 待提送 | 已完成 | OVERDUE
@@ -64,7 +64,7 @@ export function renderSubmittals(container, state) {
           <button type="button" class="chip-btn ${ui.statusCat === '已完成' ? 'active' : ''}" data-sub-cat="已完成">✓ 已完成 (${doneCnt})</button>
         </div>
         <div class="chips-row no-print">
-          <a href="#/docs" class="btn btn-sm">📁 全部已送審 PDF 檔案庫</a>
+          <a href="#/docs" class="btn btn-sm">📁 全部已送審檔案庫 (唯讀)</a>
           <button type="button" class="btn btn-sm btn-success" id="btn-sub-xlsx">📊 匯出送審 Excel</button>
         </div>
       </div>
@@ -97,7 +97,7 @@ export function renderSubmittals(container, state) {
                 <div class="chips-row">
                   <span class="pill ${badgeCls}">${escapeHtml(s.statusDetail || s.statusCategory)}</span>
                   ${s.overdueDays > 0 && s.statusCategory !== '已完成' ? `<span class="pill pill-red">逾期 ${s.overdueDays} 天</span>` : ''}
-                  ${s.docUrl ? `<a href="${escapeHtml(s.docUrl)}" target="_blank" rel="noopener" class="btn btn-sm">📄 送審檔案 ↗</a>` : ''}
+                  ${s.docUrl ? `<button type="button" class="btn btn-sm" data-sub-view-doc="${escapeHtml(s.id)}">👁️ 唯讀查閱</button>` : ''}
                   <button type="button" class="btn btn-sm btn-primary no-print" data-sub-edit="${escapeHtml(s.id)}">✎ 更新狀態</button>
                 </div>
               </div>
@@ -112,6 +112,16 @@ export function renderSubmittals(container, state) {
     </div>
   `;
 
+  container.querySelectorAll('[data-sub-view-doc]').forEach((b) => b.addEventListener('click', () => {
+    const sub = subs.find((x) => x.id === b.dataset.subViewDoc);
+    if (sub && sub.docUrl) {
+      openReadOnlyDocViewer({
+        title: `${sub.srNo} ${sub.title}`,
+        url: sub.docUrl,
+        category: '送審文件'
+      });
+    }
+  }));
   container.querySelectorAll('[data-sub-cat]').forEach((b) => b.addEventListener('click', () => { ui.statusCat = b.dataset.subCat; renderSubmittals(container, state); }));
   document.getElementById('sub-owner')?.addEventListener('change', (e) => { ui.ownerFilter = e.target.value; renderSubmittals(container, state); });
   document.getElementById('sub-search')?.addEventListener('input', (e) => { ui.search = e.target.value; renderSubmittals(container, state); });

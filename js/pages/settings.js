@@ -123,6 +123,7 @@ export async function renderSettings(container, state) {
             <div class="chips-row">
               <button type="button" class="btn btn-primary" id="btn-admin-sync-gmail">📥 立即偵測最新寄信並更新試算表</button>
               <button type="button" class="btn btn-navy" id="btn-admin-setup-trigger">⚡ 啟用寄信自動更新（每 10 分鐘偵測）</button>
+              <button type="button" class="btn" id="btn-admin-lock-drive">🔒 鎖定雲端圖面／規範禁止下載</button>
             </div>
           </div>
         </section>
@@ -340,6 +341,16 @@ export async function renderSettings(container, state) {
       await syncFromCloud({ nocache: true });
       toast('已啟用寄信自動更新（每 10 分鐘偵測新報告＋每日 09:00 備援），之後寄信即自動更新試算表！', 'success', 4800);
       renderSettings(container, getState());
+    } else {
+      toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
+    }
+  });
+
+  document.getElementById('btn-admin-lock-drive')?.addEventListener('click', async () => {
+    toast('正在檢查並批次鎖定 Google Drive 圖面／規範／送審／計畫書禁止下載權限...', 'info', 3000);
+    const res = await postToGas({ action: 'adminLockDriveReadOnly' }, { queueOnFailure: false });
+    if (res.ok) {
+      toast(res.message || `已完成鎖定 ${res.locked || 0} 份檔案禁止下載／複製！`, 'success', 5200);
     } else {
       toast(res.error || '請先於 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
     }

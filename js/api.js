@@ -133,10 +133,13 @@ export async function syncFromCloud({ nocache = false } = {}) {
         next.blockers = data.blockers;
       }
       if (Array.isArray(data.docsCatalog) && data.docsCatalog.length) {
-        next.docsCatalog = data.docsCatalog.map((d) => ({
-          ...d,
-          isFolder: d.isFolder === '是' || d.isFolder === true
-        }));
+        next.docsCatalog = data.docsCatalog
+          .filter((d) => !['合約主檔'].includes(d.system) && !['對業主合約', '總目錄'].includes(d.folder))
+          .map((d) => ({
+            ...d,
+            category: d.category === '合約圖與合約' ? '合約圖' : d.category,
+            isFolder: d.isFolder === '是' || d.isFolder === true
+          }));
       }
       if (Array.isArray(data.equipSpecs) && data.equipSpecs.length) {
         next.equipSpecs = data.equipSpecs.map((s) => ({

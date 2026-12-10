@@ -58,6 +58,7 @@ function onOpen() {
       .createMenu('🏗️ YKE 工程助理')
       .addItem('📥 立即偵測近2日寄信更新（待辦＋會議＋出工＋月曆＋品管＋阻礙）', 'runManualGmailReportSyncMenu')
       .addItem('⚡ 啟用寄信自動更新（每 10 分鐘偵測）', 'runSetupAutoEmailSyncMenu')
+      .addItem('🔒 鎖定雲端圖面／規範／送審／計畫書「禁止下載」', 'runLockDriveFilesReadOnlyMenu')
       .addItem('🔍 查看目前自動同步狀態', 'showGmailSyncStatusMenu')
       .addToUi();
   } catch (err) {}
@@ -439,7 +440,8 @@ function doPost(e) {
       action === 'adminSaveFloorEquip' ||
       action === 'adminSaveAudit' ||
       action === 'adminSyncGmailReports' ||
-      action === 'adminSetupDailyTrigger'
+      action === 'adminSetupDailyTrigger' ||
+      action === 'adminLockDriveReadOnly'
     ) {
       if (!adminValid) {
         return jsonOut_({ ok: false, error: '此項目僅限管理者修改，請先於右上角驗證管理者密碼' });
@@ -475,6 +477,10 @@ function doPost(e) {
       }
       if (action === 'adminSetupDailyTrigger') {
         const res = setupDailyGeminiSyncTrigger();
+        return jsonOut_(res);
+      }
+      if (action === 'adminLockDriveReadOnly') {
+        const res = lockProtectedDriveFilesReadOnly(actor);
         return jsonOut_(res);
       }
     }
@@ -1767,3 +1773,176 @@ function setupAutoReportEmailSync() {
 function setupDailyGeminiSyncTrigger() {
   return setupAutoReportEmailSync();
 }
+
+const PROTECTED_DRIVE_FOLDER_IDS = [
+  '1LVTLlBg7cPKm5K25X9X_uEvMAUSfI4Ql', // 11. 最終版合約圖 & 規範（略過對業主合約）
+  '1pbw_cjhjUAi6Vf_0zTJEXRrQB76RSMhb', // 9-施工圖
+  '1VEi9sHVJPgLIJAbHubXLLXD93THtKM0F', // 24-已送審文件
+  '1YuovDsBYK0AGgUVuFA9gy6tOzIHXafPB', // 12. 廠驗計畫
+  '1GPeyppcRtYbDnY-wc-wab-Txt2YOnrRo', // LEED
+  '15DyiNOtZ5vnKyLPDOrFQCYzFBWgvNF9s', // 消防檢查check list
+  '1Ntv1UCbkqXYpjC44XKd9WDHQLv_FnDJw', // 工程週報
+  '1xpEEzrCcTz2mJArM4kN5c3ecLNW2ejUd', // 教育訓練／計畫資料夾 1
+  '1wOaOe9MtzM8SssoCgXiAvuQMTeu6c7o_', // 教育訓練／計畫資料夾 2
+  '1qVVso5AQmBUdhJ30W8EWKTZuZ9BcLt58', // 教育訓練／計畫資料夾 3
+  '1-Y8IINXv1M1_dOFj5te7ySL2S10yQCXV', // 教育訓練／計畫資料夾 4
+  '1UnQOVD_r_DFmTkZU2Wzv3F-4RSZmqpNO'  // 教育訓練／計畫資料夾 5
+];
+
+const EXCLUDED_CONTRACT_FOLDER_IDS = [
+  '1tZANg_RJd9mTkkffBkCVtvNQz5cZ7EQK'  // 6. 廠商合約單價
+];
+
+function extractDriveFileIdFromUrl_(url) {
+  const s = String(url || '').trim();
+  if (!s || /\/folders\//.test(s)) return '';
+  let m = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  m = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  m = s.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : '';
+}
+
+function runLockDriveFilesReadOnlyMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const res = lockProtectedDriveFilesReadOnly('試算表管理者選單');
+  ui.alert(res.completed ? '🔒 已完成雲端圖面／規範／送審「禁止下載」權限鎖定' : '⏳ 已完成部分檔案鎖定（請再執行一次續傳）', res.message || JSON.stringify(res), ui.ButtonSet.OK);
+}
+
+function lockProtectedDriveFilesReadOnly(actor) {
+  const startMs = Date.now();
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const who = String(actor || '管理者').trim() || '管理者';
+  const props = PropertiesService.getScriptProperties();
+
+  // Touch DriveApp so the project requests https://www.googleapis.com/auth/drive scope
+  try { DriveApp.getRootFolder().getName(); } catch (e) {}
+  const token = ScriptApp.getOAuthToken();
+  const headers = { Authorization: 'Bearer ' + token };
+  const excludedRe = /對業主合約|廠商合約單價|合約主檔|合約報價|OS-28614/;
+
+  let cursor = { sheetOffset: 0, lockedAcc: 0, skippedAcc: 0 };
+  try {
+    const rawCur = props.getProperty('YKE_DRIVE_LOCK_CURSOR');
+    if (rawCur) {
+      const parsed = JSON.parse(rawCur);
+      if (parsed && typeof parsed === 'object') cursor = parsed;
+    }
+  } catch (e) {}
+
+  const visitedFolders = {};
+  const queue = PROTECTED_DRIVE_FOLDER_IDS.slice();
+  const folderFiles = [];
+  const seenFileIds = {};
+  let alreadyLocked = 0;
+
+  while (queue.length > 0) {
+    if (Date.now() - startMs > 120000) break;
+    const folderId = queue.shift();
+    if (!folderId || visitedFolders[folderId] || EXCLUDED_CONTRACT_FOLDER_IDS.indexOf(folderId) >= 0) continue;
+    visitedFolders[folderId] = true;
+
+    let pageToken = '';
+    do {
+      const q = "'" + folderId + "' in parents and trashed = false";
+      const listUrl = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q)
+        + '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,copyRequiresWriterPermission,writersCanShare)')
+        + '&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true'
+        + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+      const resp = UrlFetchApp.fetch(listUrl, { method: 'get', headers: headers, muteHttpExceptions: true });
+      if (resp.getResponseCode() !== 200) break;
+      const body = JSON.parse(resp.getContentText() || '{}');
+      const files = body.files || [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const fName = String(f.name || '');
+        if (excludedRe.test(fName) || EXCLUDED_CONTRACT_FOLDER_IDS.indexOf(f.id) >= 0) continue;
+        if (f.mimeType === 'application/vnd.google-apps.folder') {
+          if (!visitedFolders[f.id]) queue.push(f.id);
+        } else if (!seenFileIds[f.id]) {
+          seenFileIds[f.id] = true;
+          if (f.copyRequiresWriterPermission === true && f.writersCanShare === false) {
+            alreadyLocked++;
+          } else {
+            folderFiles.push({ id: f.id, source: 'folder' });
+          }
+        }
+      }
+      pageToken = body.nextPageToken || '';
+    } while (pageToken && (Date.now() - startMs < 120000));
+  }
+
+  // Merge non-folder document links from 圖面規範連結 that were not covered by folder scan
+  const sheetOnlyIds = [];
+  const docSheet = ss.getSheetByName('圖面規範連結');
+  if (docSheet && docSheet.getLastRow() > 1) {
+    const rows = docSheet.getRange(2, 1, docSheet.getLastRow() - 1, Math.min(8, docSheet.getLastColumn())).getValues();
+    for (let r = 0; r < rows.length; r++) {
+      const cat = String(rows[r][0] || '');
+      const title = String(rows[r][4] || '');
+      const isFolderVal = rows[r][5] === true || String(rows[r][5] || '').toUpperCase() === 'TRUE';
+      const url = String(rows[r][7] || '');
+      if (isFolderVal || excludedRe.test(cat) || excludedRe.test(title)) continue;
+      const fid = extractDriveFileIdFromUrl_(url);
+      if (fid && !seenFileIds[fid]) {
+        seenFileIds[fid] = true;
+        sheetOnlyIds.push(fid);
+      }
+    }
+  }
+  sheetOnlyIds.sort();
+
+  const startSheetOff = Math.min(Number(cursor.sheetOffset || 0), sheetOnlyIds.length);
+  const workList = folderFiles.concat(sheetOnlyIds.slice(startSheetOff).map(function (id, idx) {
+    return { id: id, source: 'sheet', sheetIndex: startSheetOff + idx };
+  }));
+
+  let lockedNow = 0;
+  let skippedNow = 0;
+  let lastSheetOffset = startSheetOff;
+  let interrupted = false;
+
+  for (let i = 0; i < workList.length; i++) {
+    if (Date.now() - startMs > 235000) {
+      interrupted = true;
+      break;
+    }
+    const item = workList[i];
+    const patchUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(item.id) + '?supportsAllDrives=true&fields=id';
+    const resp = UrlFetchApp.fetch(patchUrl, {
+      method: 'patch',
+      contentType: 'application/json',
+      headers: headers,
+      payload: JSON.stringify({ copyRequiresWriterPermission: true, writersCanShare: false }),
+      muteHttpExceptions: true
+    });
+    const code = resp.getResponseCode();
+    if (code >= 200 && code < 300) lockedNow++;
+    else skippedNow++;
+    if (item.source === 'sheet') lastSheetOffset = item.sheetIndex + 1;
+    if ((i + 1) % 25 === 0) Utilities.sleep(100);
+  }
+
+  const totalLocked = Number(cursor.lockedAcc || 0) + lockedNow;
+  const totalSkipped = Number(cursor.skippedAcc || 0) + skippedNow;
+  const remaining = interrupted ? Math.max(1, workList.length - (lockedNow + skippedNow)) : 0;
+
+  if (interrupted) {
+    props.setProperty('YKE_DRIVE_LOCK_CURSOR', JSON.stringify({
+      sheetOffset: lastSheetOffset,
+      lockedAcc: totalLocked,
+      skippedAcc: totalSkipped,
+      updatedAt: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss')
+    }));
+    const partialMsg = '本次已鎖定 ' + lockedNow + ' 份檔案禁止下載／複製（累計 ' + totalLocked + ' 份，尚餘約 ' + remaining + ' 份），請再次點擊按鈕／選單繼續完成剩餘檔案。';
+    appendAuditBackup_(ss, '圖面規範連結', 'DRIVE_READONLY_LOCK', '分段鎖定禁止下載', '管理者', who, '續傳游標', partialMsg);
+    return { ok: true, completed: false, locked: totalLocked, alreadyLocked: alreadyLocked, skipped: totalSkipped, remaining: remaining, message: partialMsg };
+  }
+
+  props.deleteProperty('YKE_DRIVE_LOCK_CURSOR');
+  const doneMsg = '已完成全部受保護圖面／規範／送審／計畫書權限檢查（新鎖定 ' + totalLocked + ' 份、原本已鎖定 ' + alreadyLocked + ' 份、無權限略過 ' + totalSkipped + ' 份；已略過對業主合約與廠商合約單價）。';
+  appendAuditBackup_(ss, '圖面規範連結', 'DRIVE_READONLY_LOCK', '鎖定禁止下載與複製', '管理者', who, '待檢查', doneMsg);
+  return { ok: true, completed: true, locked: totalLocked, alreadyLocked: alreadyLocked, skipped: totalSkipped, remaining: 0, message: doneMsg };
+}
+

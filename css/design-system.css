@@ -185,9 +185,10 @@ a:hover {
   background: rgba(255, 255, 255, 0.03);
 }
 .sidebar-brand img {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 8px;
   flex-shrink: 0;
 }
 .sidebar-brand-title {
@@ -331,9 +332,10 @@ body.sidebar-collapsed .main-wrap {
   color: var(--text-primary);
 }
 .mobile-brand-link img {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 6px;
 }
 
 .page-title-block {

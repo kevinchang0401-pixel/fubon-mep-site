@@ -1,7 +1,7 @@
 import { MEP_SYSTEMS, getSystemMeta, BOARD_FLOORS } from '../config.js';
 import { getState, saveState, idbGet, idbSet } from '../storage.js';
 import {
-  escapeHtml, toast, compressImageFile, openModal, closeModal, downloadBlob, todayIso
+  escapeHtml, toast, compressImageFile, openModal, closeModal, downloadBlob, todayIso, openReadOnlyDocViewer
 } from '../utils.js';
 
 const ui = {
@@ -35,7 +35,7 @@ function getRealPlanCatalog(state) {
   return (state.docsCatalog || []).filter((d) => {
     if (d.isFolder) return false;
     const fid = extractDriveFileId(d.url);
-    return Boolean(fid && (d.category === '施工圖' || d.category === '合約圖與合約'));
+    return Boolean(fid && (d.category === '施工圖' || d.category === '合約圖'));
   }).map((d) => {
     const fid = extractDriveFileId(d.url);
     const urls = getDriveImageUrls(fid);
@@ -210,15 +210,17 @@ export async function renderPlans(container, state) {
                 ? (getState().planNotes || []).map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === ui.selectedPlanId ? 'selected' : ''}>${escapeHtml(p.floor)} · ${escapeHtml(p.title)} (${(p.pins || []).length}點 / ${(p.strokes || []).length}筆)</option>`).join('')
                 : '<option value="">尚未建立巡查平面圖</option>'}
             </select>
-            ${curPlan?.driveUrl ? `<a href="${escapeHtml(curPlan.driveUrl)}" target="_blank" rel="noopener" class="btn btn-sm">📄 原 PDF ↗</a>` : ''}
+            ${curPlan?.driveUrl ? `<button type="button" class="btn btn-sm" id="btn-plan-view-pdf">👁️ 唯讀檢視原圖</button>` : ''}
           </div>
           ${curPlan ? `
             <div class="chips-row">
               <button type="button" class="btn btn-sm" id="btn-plan-zoom-out">🔍−</button>
               <span class="mono" style="font-size:0.82rem;">${Math.round(ui.zoom * 100)}%</span>
               <button type="button" class="btn btn-sm" id="btn-plan-zoom-in">🔍＋</button>
-              <button type="button" class="btn btn-sm btn-success" id="btn-plan-export-png">⬇ 匯出標註</button>
-              <button type="button" class="btn btn-sm" id="btn-plan-print">🖨 列印圖面</button>
+              ${(!curPlan.driveUrl || state.settings.isAdminUnlocked) ? `
+                <button type="button" class="btn btn-sm btn-success" id="btn-plan-export-png">⬇ 匯出標註</button>
+                <button type="button" class="btn btn-sm" id="btn-plan-print">🖨 列印圖面</button>
+              ` : `<span class="pill pill-gray" style="font-size:0.74rem;">🔒 圖面僅供巡查繪製・禁止下載</span>`}
             </div>
           ` : ''}
         </div>
@@ -265,7 +267,8 @@ export async function renderPlans(container, state) {
           <div class="plan-stage-wrap">
             <div class="plan-canvas-box" id="plan-stage-box" style="width:${ui.zoom === 1 ? 'min(100%, 920px)' : `${Math.round(920 * ui.zoom)}px`};">
               <img src="${escapeHtml(planImg)}" referrerpolicy="no-referrer" id="plan-base-img" alt="${escapeHtml(curPlan.title)}"
-                style="width:100%;height:auto;display:block;border-radius:4px;" />
+                draggable="false" oncontextmenu="return false"
+                style="width:100%;height:auto;display:block;border-radius:4px;user-select:none;-webkit-user-drag:none;" />
               <canvas id="plan-draw-canvas" class="plan-draw-overlay"
                 style="pointer-events:${ui.drawTool === 'pin' ? 'none' : 'auto'};cursor:${ui.drawTool === 'pin' ? 'crosshair' : 'crosshair'};"></canvas>
               ${visiblePins.map((pin) => {
@@ -598,6 +601,11 @@ export async function renderPlans(container, state) {
       });
     });
 
+    document.getElementById('btn-plan-view-pdf')?.addEventListener('click', () => {
+      if (curPlan?.driveUrl) {
+        openReadOnlyDocViewer({ title: curPlan.title, url: curPlan.driveUrl, category: '施工平面圖' });
+      }
+    });
     document.getElementById('btn-plan-print')?.addEventListener('click', () => window.print());
     document.getElementById('btn-plan-export-png')?.addEventListener('click', () => {
       const imgEl = document.getElementById('plan-base-img');

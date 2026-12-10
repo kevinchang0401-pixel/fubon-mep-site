@@ -1,10 +1,10 @@
 import { PROJECT } from '../config.js';
 import { getState, saveState } from '../storage.js';
 import { postToGas } from '../api.js';
-import { escapeHtml, toast, openModal, closeModal } from '../utils.js';
+import { escapeHtml, toast, openModal, closeModal, openReadOnlyDocViewer } from '../utils.js';
 
 const ui = {
-  cat: 'ALL', // ALL | 工程週報 | 合約圖與合約 | 施工圖 | 已送審設備 | 計畫書與教育訓練 | 合約規範
+  cat: 'ALL', // ALL | 工程週報 | 合約圖 | 施工圖 | 已送審設備 | 計畫書與教育訓練 | 合約規範
   floor: 'ALL',
   system: 'ALL',
   search: ''
@@ -33,8 +33,11 @@ export function matchDocFloor(doc, targetFloor) {
 }
 
 export function renderDocs(container, state) {
-  const docs = state.docsCatalog || [];
-  const categories = ['ALL', '工程週報', '施工圖', '合約圖與合約', '已送審設備', '計畫書與教育訓練', '合約規範'];
+  const docs = (state.docsCatalog || []).map((d) => ({
+    ...d,
+    category: d.category === '合約圖與合約' ? '合約圖' : d.category
+  }));
+  const categories = ['ALL', '工程週報', '施工圖', '合約圖', '已送審設備', '計畫書與教育訓練', '合約規範'];
   const floors = [
     'ALL', '全區', 'BF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F',
     '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '8F-11F', '9F', '10F',
@@ -84,7 +87,7 @@ export function renderDocs(container, state) {
           <input id="doc-search" class="input" style="min-width:240px;" placeholder="搜尋圖號、BF、CSD、週報日期、SR編號..." value="${escapeHtml(ui.search)}" />
         </div>
         <div class="chips-row">
-          <a href="${PROJECT.driveRootUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-navy">📁 Google Drive 總資料夾 ↗</a>
+          <span class="pill pill-dark">🔒 線上唯讀模式（禁止下載）</span>
           ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-doc-add">＋ 新增圖面／週報連結</button>` : `<span class="pill pill-gray">🔒 圖面連結僅管理者可編輯</span>`}
         </div>
       </div>
@@ -92,14 +95,14 @@ export function renderDocs(container, state) {
 
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">📁 工程圖面、規範與週報清冊（符合 ${filtered.length} 筆${filtered.length > 120 ? '，顯示前 120 筆，請搭配篩選縮小範圍' : ''}）</h3>
+        <h3 class="card-title">📁 工程圖面、規範、送審與計畫書清冊（符合 ${filtered.length} 筆${filtered.length > 120 ? '，顯示前 120 筆，請搭配篩選縮小範圍' : ''}）</h3>
       </div>
 
       <div class="desktop-only">
         <div class="table-scroll-wrap" style="border:none;">
           <table class="data-table">
             <thead>
-              <tr><th>分類</th><th>樓層</th><th>系統別</th><th>文件／圖面名稱</th><th>雲端連結（全員免受限檢視）</th></tr>
+              <tr><th>分類</th><th>樓層</th><th>系統別</th><th>文件／圖面名稱</th><th>線上唯讀查閱（禁止下載）</th></tr>
             </thead>
             <tbody>
               ${shown.length ? shown.map((d) => `
@@ -112,7 +115,7 @@ export function renderDocs(container, state) {
                     ${d.folder ? `<div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.folder)}</div>` : ''}
                   </td>
                   <td>
-                    <a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">開啟查閱 ↗</a>
+                    <button type="button" class="btn btn-sm btn-primary" data-doc-view="${escapeHtml(d.id)}">👁️ 線上唯讀檢視</button>
                   </td>
                 </tr>
               `).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">查無符合條件的工程文件</td></tr>`}
@@ -135,7 +138,7 @@ export function renderDocs(container, state) {
               <div class="m-card-title">${d.isFolder ? '📁 ' : '📄 '}${escapeHtml(d.title)}</div>
               ${d.folder ? `<div class="m-card-meta" style="margin-top:3px;">資料夾：${escapeHtml(d.folder)}</div>` : ''}
               <div class="m-card-actions">
-                <a href="${escapeHtml(d.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">🔗 開啟雲端檔案 ↗</a>
+                <button type="button" class="btn btn-sm btn-primary" data-doc-view="${escapeHtml(d.id)}">👁️ 線上唯讀檢視</button>
               </div>
             </article>
           `).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:20px;">查無符合條件的工程文件</div>`}
@@ -143,6 +146,24 @@ export function renderDocs(container, state) {
       </div>
     </div>
   `;
+
+  container.querySelectorAll('[data-doc-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const doc = docs.find((x) => x.id === btn.dataset.docView);
+      if (!doc) return;
+      const folderKey = String(doc.folder || '').trim();
+      const childDocs = doc.isFolder && folderKey
+        ? docs.filter((x) => !x.isFolder && (x.folder === folderKey || String(x.folder || '').startsWith(folderKey + '/') || (doc.category === x.category && doc.system === x.system)))
+        : [];
+      openReadOnlyDocViewer({
+        title: doc.title,
+        url: doc.url,
+        category: doc.category,
+        isFolder: doc.isFolder,
+        childDocs
+      });
+    });
+  });
 
   container.querySelectorAll('[data-doc-cat]').forEach((b) => b.addEventListener('click', () => {
     ui.cat = b.dataset.docCat;

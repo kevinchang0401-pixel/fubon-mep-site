@@ -1,7 +1,7 @@
 import { PROJECT } from '../config.js';
 import { getState, saveState } from '../storage.js';
 import { postToGas, syncFromCloud, getCloudApiStatus } from '../api.js';
-import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso } from '../utils.js';
+import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso, openReadOnlyDocViewer } from '../utils.js';
 
 const ui = {
   tab: 'todos', // todos | meetings | groups
@@ -107,7 +107,7 @@ export function renderTracker(container, state) {
                 </div>
                 <div class="chips-row">
                   <span class="pill pill-blue">全列 ${totalTopicCnt} 項討論與追蹤議題</span>
-                  ${m.docUrl ? `<a href="${escapeHtml(m.docUrl)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">📊 開啟工程週報簡報 ↗</a>` : ''}
+                  ${m.docUrl ? `<button type="button" class="btn btn-sm btn-primary" data-mtg-view-doc="${escapeHtml(m.id)}">👁️ 線上唯讀檢視週報</button>` : ''}
                 </div>
               </div>
               <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
@@ -393,6 +393,12 @@ export function renderTracker(container, state) {
   if (ui.tab === 'meetings') {
     container.querySelectorAll('[data-mtg-pick]').forEach((b) => {
       b.addEventListener('click', () => { ui.selectedMeetingId = b.dataset.mtgPick; renderTracker(container, getState()); });
+    });
+    container.querySelectorAll('[data-mtg-view-doc]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const m = (state.meetings || []).find((x) => x.id === b.dataset.mtgViewDoc);
+        if (m?.docUrl) openReadOnlyDocViewer({ title: m.title, url: m.docUrl, category: '工程週報' });
+      });
     });
     document.getElementById('mtg-select')?.addEventListener('change', (e) => { ui.selectedMeetingId = e.target.value; renderTracker(container, getState()); });
     document.getElementById('mtg-search')?.addEventListener('input', (e) => { ui.mtgSearch = e.target.value; renderTracker(container, getState()); });

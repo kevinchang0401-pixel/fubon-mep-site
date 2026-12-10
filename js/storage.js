@@ -3,7 +3,7 @@ import { buildSeedState } from './seed-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
-const SNAPSHOT_VERSION = '2026-12-10-v4.0';
+const SNAPSHOT_VERSION = '2026-12-10-v4.1';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 

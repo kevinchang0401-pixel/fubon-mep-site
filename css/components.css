@@ -1119,3 +1119,33 @@
     display: none;
   }
 }
+
+/* ====== v4.1 Read-Only Doc Viewer ====== */
+.ro-viewer-banner {
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #0b151e;
+  color: #6ee7b7;
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-left: 4px solid var(--brand-ark);
+}
+.ro-viewer-wrap {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #111827;
+  user-select: none;
+}
+.ro-viewer-shield {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 76px;
+  height: 64px;
+  z-index: 10;
+  background: transparent;
+  cursor: not-allowed;
+}

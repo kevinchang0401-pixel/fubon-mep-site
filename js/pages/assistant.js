@@ -1,7 +1,7 @@
 import { getStatusLight } from '../config.js';
 import { SPEC_REFERENCE } from '../seed-data.js';
 import { getTemplateMeta, templateIncludes } from '../templates.js';
-import { escapeHtml } from '../utils.js';
+import { escapeHtml, openReadOnlyDocViewer } from '../utils.js';
 
 const CATEGORY_META = [
   { id: 'ALL',        label: '全部結果' },
@@ -502,16 +502,21 @@ export function renderAssistant(container, state) {
                       </div>
                     </div>
                     <div style="padding:8px 12px;display:flex;flex-direction:column;gap:8px;">
-                      ${shownItems.map((it) => `
+                      ${shownItems.map((it) => {
+                        const isReadOnlyDrive = it.url && sec.catKey !== 'board' && /drive\.google\.com\/(file\/d|folders|drive\/folders)/.test(it.url);
+                        return `
                         <div style="background:#ffffff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
                           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                             <strong style="font-size:0.85rem;">${escapeHtml(it.title)}</strong>
                             ${it.tag ? `<span class="pill pill-blue" style="font-size:0.72rem;">${escapeHtml(it.tag)}</span>` : ''}
                           </div>
                           ${it.desc ? `<div style="font-size:0.8rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(it.desc)}</div>` : ''}
-                          ${it.url ? `<div style="margin-top:5px;"><a href="${escapeHtml(it.url)}" target="_blank" rel="noopener" class="btn btn-sm" style="min-height:28px;padding:2px 10px;font-size:0.76rem;">🔗 開啟檔案／照片 ↗</a></div>` : ''}
+                          ${isReadOnlyDrive
+                            ? `<div style="margin-top:5px;"><button type="button" class="btn btn-sm btn-primary" data-ai-view-url="${escapeHtml(it.url)}" data-ai-view-title="${escapeHtml(it.title)}" data-ai-view-cat="${escapeHtml(sec.heading)}" style="min-height:28px;padding:2px 10px;font-size:0.76rem;">👁️ 線上唯讀檢視</button></div>`
+                            : (it.url ? `<div style="margin-top:5px;"><a href="${escapeHtml(it.url)}" target="_blank" rel="noopener" class="btn btn-sm" style="min-height:28px;padding:2px 10px;font-size:0.76rem;">🔗 查看現場照片 ↗</a></div>` : '')}
                         </div>
-                      `).join('')}
+                      `;
+                      }).join('')}
                     </div>
                   </div>
                 `;
@@ -582,5 +587,23 @@ export function renderAssistant(container, state) {
   document.getElementById('btn-ai-clear')?.addEventListener('click', () => {
     chatHistory.splice(1);
     renderAssistant(container, state);
+  });
+
+  container.querySelectorAll('[data-ai-view-url]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const url = b.dataset.aiViewUrl || '';
+      const title = b.dataset.aiViewTitle || '雲端資料';
+      const category = b.dataset.aiViewCat || '資料查詢';
+      const allDocs = state.docsCatalog || [];
+      const matched = allDocs.find((d) => d.url === url);
+      const isFolder = Boolean(matched?.isFolder || /drive\.google\.com\/(?:drive\/)?folders\//.test(url));
+      const childDocs = isFolder
+        ? allDocs.filter((d) => !d.isFolder && (
+            (matched && (d.folder === matched.title || (matched.folder && d.folder === matched.folder && d.category === matched.category))) ||
+            (!matched && d.folder && title.includes(d.folder))
+          ))
+        : [];
+      openReadOnlyDocViewer({ title, url, category, isFolder, childDocs });
+    });
   });
 }

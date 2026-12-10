@@ -106,7 +106,7 @@ function renderSidebar(activePath, state) {
   sidebar.innerHTML = `
     <div class="sidebar-brand">
       <a href="#/" style="display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;flex:1;min-width:0;">
-        <img src="./assets/icon-192.svg" alt="YKE ARK" />
+        <img src="./assets/yke-ark-logo.png?v=4.1.0" alt="洋基工程方舟籃球隊 YKE ARK" />
         <div>
           <div class="sidebar-brand-title">${PROJECT.brandName}</div>
           <div class="sidebar-brand-sub">洋基工程 × YKE ARK</div>
@@ -149,7 +149,7 @@ function renderTopbar(activePath, state) {
       <button type="button" class="btn btn-sm sidebar-toggle-btn desktop-collapse-btn" id="btn-sidebar-collapse" aria-label="收合或展開側邊選單" title="收合／展開側邊選單">☰</button>
       <button type="button" class="btn btn-sm sidebar-toggle-btn tablet-drawer-btn" id="btn-tablet-drawer" aria-label="開啟全模組選單" title="開啟全模組選單">☰</button>
       <a href="#/" class="mobile-brand-link" aria-label="回首頁">
-        <img src="./assets/icon-192.svg" alt="YKE" />
+        <img src="./assets/yke-ark-logo.png?v=4.1.0" alt="YKE ARK" />
       </a>
       <div class="page-title-block">
         <h1 class="page-title">${meta.icon} ${escapeHtml(meta.label)}</h1>

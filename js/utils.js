@@ -69,9 +69,116 @@ export function openModal({ title, bodyHtml, footerHtml = '', maxWidth = '720px'
   if (typeof onMount === 'function') onMount(root);
 }
 
+let activeModalCleanup = null;
+
 export function closeModal() {
+  if (typeof activeModalCleanup === 'function') {
+    try { activeModalCleanup(); } catch (_) {}
+    activeModalCleanup = null;
+  }
   const root = document.getElementById('modal-root');
   if (root) root.innerHTML = '';
+}
+
+export function extractDriveId(url) {
+  const s = String(url || '').trim();
+  const fileM = s.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
+  if (fileM) return { kind: 'file', id: fileM[1] };
+  const folderM = s.match(/\/folders\/([A-Za-z0-9_-]+)/);
+  if (folderM) return { kind: 'folder', id: folderM[1] };
+  const qM = s.match(/[?&]id=([A-Za-z0-9_-]+)/);
+  if (qM) return { kind: s.includes('folder') ? 'folder' : 'file', id: qM[1] };
+  return { kind: '', id: '' };
+}
+
+export function openReadOnlyDocViewer({
+  title = '線上唯讀文件',
+  url = '',
+  category = '',
+  isFolder = false,
+  childDocs = []
+} = {}) {
+  const info = extractDriveId(url);
+  const folderMode = Boolean(isFolder || info.kind === 'folder');
+  const usableChildren = (childDocs || []).filter((c) => !c.isFolder && extractDriveId(c.url).id);
+
+  let viewerHtml = '';
+  if (folderMode && usableChildren.length) {
+    viewerHtml = `
+      <div class="ro-viewer-banner">📁 資料夾內含 ${usableChildren.length} 份文件 — 點選任一項目於線上唯讀查閱（禁止下載）</div>
+      <div style="max-height:66vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+        ${usableChildren.slice(0, 120).map((c, idx) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;background:#ffffff;border:1px solid var(--border);border-radius:8px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:0.88rem;color:var(--brand-navy);">📄 ${escapeHtml(c.title)}</div>
+              <div style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(c.system || '')}${c.floor ? ` · ${escapeHtml(c.floor)}` : ''}</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" data-ro-child="${idx}">👁️ 線上唯讀檢視</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else if (folderMode && info.id) {
+    viewerHtml = `
+      <div class="ro-viewer-banner">📁 僅供檢視資料夾清單（已封鎖下載與外連權限）</div>
+      <div class="ro-viewer-wrap" oncontextmenu="return false">
+        <iframe src="https://drive.google.com/embeddedfolderview?id=${escapeHtml(info.id)}#list"
+          sandbox="allow-scripts allow-same-origin"
+          referrerpolicy="no-referrer"
+          style="width:100%;height:70vh;border:0;background:#ffffff;"
+          title="${escapeHtml(title)}"></iframe>
+      </div>
+    `;
+  } else if (info.id) {
+    viewerHtml = `
+      <div class="ro-viewer-banner">🔒 唯讀查閱模式 — 本文件僅供線上檢視，禁止下載、列印或另存</div>
+      <div class="ro-viewer-wrap" oncontextmenu="return false">
+        <div class="ro-viewer-shield" title="禁止另開視窗或下載"></div>
+        <iframe src="https://drive.google.com/file/d/${escapeHtml(info.id)}/preview"
+          sandbox="allow-scripts allow-same-origin"
+          referrerpolicy="no-referrer"
+          style="width:100%;height:74vh;border:0;background:#111827;"
+          title="${escapeHtml(title)}"></iframe>
+      </div>
+    `;
+  } else {
+    viewerHtml = `
+      <div class="ro-viewer-banner">🔒 唯讀查閱模式 — 未提供可預覽之雲端檔案（禁止下載）</div>
+      <div style="padding:28px;text-align:center;color:var(--text-muted);">目前無可預覽文件內容。</div>
+    `;
+  }
+
+  openModal({
+    title: `${category ? `[${category}] ` : ''}${title}`,
+    maxWidth: '1080px',
+    bodyHtml: viewerHtml,
+    footerHtml: `<span style="font-size:0.78rem;color:var(--text-muted);margin-right:auto;">已停用右鍵、另存與外連下載</span><button type="button" class="btn btn-navy" id="btn-ro-close">關閉檢視</button>`,
+    onMount: () => {
+      const keyGuard = (e) => {
+        if ((e.ctrlKey || e.metaKey) && ['s', 'p'].includes(String(e.key || '').toLowerCase())) {
+          e.preventDefault();
+          toast('唯讀文件禁止儲存或列印', 'warn', 2200);
+        }
+      };
+      window.addEventListener('keydown', keyGuard);
+      activeModalCleanup = () => window.removeEventListener('keydown', keyGuard);
+
+      document.getElementById('btn-ro-close')?.addEventListener('click', closeModal);
+      document.querySelectorAll('[data-ro-child]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const picked = usableChildren[Number(btn.dataset.roChild)];
+          if (picked) {
+            openReadOnlyDocViewer({
+              title: picked.title,
+              url: picked.url,
+              category: picked.category || category,
+              isFolder: false
+            });
+          }
+        });
+      });
+    }
+  });
 }
 
 export function compressImageFile(file, maxEdge = 1280, quality = 0.78) {
