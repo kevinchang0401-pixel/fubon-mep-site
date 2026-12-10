@@ -1879,11 +1879,13 @@ function lockProtectedDriveFilesReadOnly(actor) {
   if (docSheet && docSheet.getLastRow() > 1) {
     const rows = docSheet.getRange(2, 1, docSheet.getLastRow() - 1, Math.min(8, docSheet.getLastColumn())).getValues();
     for (let r = 0; r < rows.length; r++) {
-      const cat = String(rows[r][0] || '');
+      const cat = String(rows[r][1] || '');
+      const sys = String(rows[r][2] || '');
       const title = String(rows[r][4] || '');
-      const isFolderVal = rows[r][5] === true || String(rows[r][5] || '').toUpperCase() === 'TRUE';
+      const isFolderVal = rows[r][5] === true || String(rows[r][5] || '').toUpperCase() === 'TRUE' || String(rows[r][5] || '').trim() === '是';
+      const folderName = String(rows[r][6] || '');
       const url = String(rows[r][7] || '');
-      if (isFolderVal || excludedRe.test(cat) || excludedRe.test(title)) continue;
+      if (isFolderVal || excludedRe.test(cat) || excludedRe.test(sys) || excludedRe.test(title) || excludedRe.test(folderName)) continue;
       const fid = extractDriveFileIdFromUrl_(url);
       if (fid && !seenFileIds[fid]) {
         seenFileIds[fid] = true;

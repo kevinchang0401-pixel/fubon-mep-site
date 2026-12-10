@@ -133,7 +133,7 @@ export function openReadOnlyDocViewer({
     viewerHtml = `
       <div class="ro-viewer-banner">🔒 唯讀查閱模式 — 本文件僅供線上檢視，禁止下載、列印或另存</div>
       <div class="ro-viewer-wrap" oncontextmenu="return false">
-        <div class="ro-viewer-shield" title="禁止另開視窗或下載"></div>
+        <div class="ro-viewer-shield" title="禁止另開視窗或下載">🔒 唯讀</div>
         <iframe src="https://drive.google.com/file/d/${escapeHtml(info.id)}/preview"
           sandbox="allow-scripts allow-same-origin"
           referrerpolicy="no-referrer"
@@ -152,7 +152,7 @@ export function openReadOnlyDocViewer({
     title: `${category ? `[${category}] ` : ''}${title}`,
     maxWidth: '1080px',
     bodyHtml: viewerHtml,
-    footerHtml: `<span style="font-size:0.78rem;color:var(--text-muted);margin-right:auto;">已停用右鍵、另存與外連下載</span><button type="button" class="btn btn-navy" id="btn-ro-close">關閉檢視</button>`,
+    footerHtml: `<span style="font-size:0.78rem;color:var(--text-muted);margin-right:auto;">已停用右鍵、另存與外連下載（若單檔逾 100MB 無法於瀏覽器預覽請洽管理者）</span><button type="button" class="btn btn-navy" id="btn-ro-close">關閉檢視</button>`,
     onMount: () => {
       const keyGuard = (e) => {
         if ((e.ctrlKey || e.metaKey) && ['s', 'p'].includes(String(e.key || '').toLowerCase())) {
