@@ -1,14 +1,14 @@
-const CACHE_NAME = 'yke-epc-y2225701-v4.1.1';
+const CACHE_NAME = 'yke-epc-y2225701-v4.1.2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './assets/yke-ark-logo.png',
+  './assets/yke-logo.png',
   './assets/favicon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './css/design-system.css?v=4.1.1',
-  './css/components.css?v=4.1.1',
+  './css/design-system.css?v=4.1.2',
+  './css/components.css?v=4.1.2',
   './css/print.css',
   './js/config.js',
   './js/templates.js',
