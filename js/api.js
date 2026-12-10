@@ -95,7 +95,8 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (Array.isArray(data.meetings) && data.meetings.length) {
         next.meetings = mergeSheetRecords(prev.meetings, data.meetings, [
           ['topicsJson', 'topics', []],
-          ['blockersJson', 'blockers', []]
+          ['blockersJson', 'blockers', []],
+          ['itemsJson', 'items', []]
         ]);
       }
       if (Array.isArray(data.todos) && data.todos.length) {
@@ -106,6 +107,30 @@ export async function syncFromCloud({ nocache = false } = {}) {
       }
       if (Array.isArray(data.todayHighlights) && data.todayHighlights.length) {
         next.todayHighlights = data.todayHighlights;
+      }
+      if (Array.isArray(data.calendarEvents) && data.calendarEvents.length) {
+        next.calendarEvents = mergeSheetRecords(prev.calendarEvents || [], data.calendarEvents, []);
+      }
+      if (Array.isArray(data.vendorLaborLogs) && data.vendorLaborLogs.length) {
+        next.vendorLaborLogs = data.vendorLaborLogs.map((l) => ({
+          ...l,
+          planned: Number(l.planned || 0),
+          actual: Number(l.actual || 0),
+          diff: Number(l.diff || 0)
+        }));
+      }
+      if (Array.isArray(data.submittals) && data.submittals.length) {
+        next.submittals = data.submittals.map((s) => ({ ...s, overdueDays: Number(s.overdueDays || 0) }));
+      }
+      if (Array.isArray(data.qaItems) && data.qaItems.length) {
+        next.qaItems = data.qaItems.map((q) => ({
+          ...q,
+          overdueDays: Number(q.overdueDays || 0),
+          items: safeJsonParse(q.itemsJson || q.items, [])
+        }));
+      }
+      if (Array.isArray(data.blockers) && data.blockers.length) {
+        next.blockers = data.blockers;
       }
       if (Array.isArray(data.docsCatalog) && data.docsCatalog.length) {
         next.docsCatalog = data.docsCatalog.map((d) => ({
@@ -135,11 +160,16 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (Array.isArray(data.auditLogs)) next.auditLogs = data.auditLogs;
 
       if (Array.isArray(data.diaries) && data.diaries.length) {
-        next.diaries = mergeSheetRecords(prev.diaries, data.diaries, [
+        const cloudDiaries = mergeSheetRecords(prev.diaries, data.diaries, [
           ['workforceJson', 'workforce', {}],
           ['machineryJson', 'machinery', []],
           ['photosJson', 'photos', []]
         ]);
+        const seedById = new Map((prev.diaries || []).map((d) => [d.id, d]));
+        next.diaries = cloudDiaries.map((d) => {
+          const prevD = seedById.get(d.id);
+          return (!d.vendorEntries && prevD?.vendorEntries) ? { ...d, vendorEntries: prevD.vendorEntries } : d;
+        });
       }
       if (Array.isArray(data.selfChecks) && data.selfChecks.length) {
         next.selfChecks = mergeSheetRecords(prev.selfChecks, data.selfChecks, [

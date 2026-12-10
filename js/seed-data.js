@@ -372,31 +372,25 @@ export function buildSeedState() {
     });
   });
 
-  const diaries = [
-    {
-      id: 'DIARY-2026-12-09',
-      date: '2026-12-09',
-      weatherAM: '多雲',
-      weatherPM: '晴',
-      workStatus: '正常施工',
-      workforce: {
-        '電力配管配線工': 21,
-        '空調冰水管工': 6,
-        '風管組立工': 0,
-        '保溫工': 4,
-        '消防撒水/栓管工': 8,
-        '給排水配管工': 3,
-        '弱電/監控技師': 1
-      },
-      machinery: ['電動高空作業車 (剪刀車)', '管道電動試壓泵', '滾溝機 / 套牙機'],
-      workDone: '1. 宏旺出工 21 人施作 3–19F 隔間配管、20F 查管拉線、B5F 筏基接地。\n2. 樺憶出工 6 人推進 26F 空調平面配管；騰駿進場 10F 空調水保溫。\n3. 旭恩出工 3 人施作 24–27F 空調基座排水與 9F 廁所試水查驗。\n4. 西門子 1 人施作 23–24F 弱電控制拉線。',
-      issues: '1. 今日 14:00 達欣實體會議討論 15/16F 內裝機空消釋疑與全棟茶水櫃 3F~18F 點位問題。\n2. B1F 電盤室滲水影響 Busway，持續追蹤達欣止水進度。\n3. 8F 滿水試驗須補足 3.3 米高度，台信 12/10 須進場趕工 27F 風管。',
-      tomorrowPlan: '1. 12/10 RF 冷卻水塔吊裝及 27F 風管進場完成期限。\n2. 13F–16F 消防水平管靜水壓試壓 (14.5 kgf/cm²) 查驗。\n3. 持續收尾 21F–22F AB 區配管配合輕隔間雙封。',
-      reporter: '現場工程部',
-      photos: [],
-      updatedAt: '2026/12/09 20:30'
-    }
-  ];
+  const diaries = (Array.isArray(LIVE_SNAPSHOT.diariesFromGmail) && LIVE_SNAPSHOT.diariesFromGmail.length)
+    ? LIVE_SNAPSHOT.diariesFromGmail
+    : [
+      {
+        id: 'DIARY-2026-12-10',
+        date: '2026-12-10',
+        weatherAM: '多雲',
+        weatherPM: '晴',
+        workStatus: '正常施工',
+        workforce: {},
+        machinery: ['電動高空作業車 (剪刀車)', '管道電動試壓泵'],
+        workDone: '由 Gmail YKE出工比對匯入每日廠商出工明細。',
+        issues: '',
+        tomorrowPlan: '',
+        reporter: 'Gmail YKE出工比對 自動匯入',
+        photos: [],
+        updatedAt: '2026/12/10 09:45'
+      }
+    ];
 
   const selfChecks = [
     {
@@ -410,7 +404,8 @@ export function buildSeedState() {
       vendor: '樺憶空調',
       subVendor: '洋基工程',
       date: '2026-12-09',
-      stage: ['施工中', '施工完成'],
+      stage: ['施工完成'],
+      createdBy: '孫開明',
       items: SELF_CHECK_TEMPLATES[5].items.map((it) => ({
         ...it,
         result: '✓',
@@ -446,7 +441,7 @@ export function buildSeedState() {
     }
   ];
 
-  const defects = [
+  const demoDefects = [
     {
       id: 'NCR-1150331-01',
       ncrNo: '喻富缺字第 1150331-01 號',
@@ -500,6 +495,11 @@ export function buildSeedState() {
     }
   ];
 
+  const defects = [
+    ...(LIVE_SNAPSHOT.realNcrDefects || []),
+    ...demoDefects
+  ];
+
   const recipients = [
     { '群組': '專案負責', '單位/系統': '專案總負責人', '姓名': '張瑋哲', 'Email': '', '預設副本': '否' },
     { '群組': '施工主辦', '單位/系統': '空調/給排水/虹吸/排煙/保溫', '姓名': '張之謙', 'Email': '', '預設副本': '否' },
@@ -522,20 +522,25 @@ export function buildSeedState() {
     todos: LIVE_SNAPSHOT.todos,
     groupUpdates: LIVE_SNAPSHOT.groupUpdates,
     todayHighlights: LIVE_SNAPSHOT.todayHighlights,
+    calendarEvents: LIVE_SNAPSHOT.calendarEvents || [],
+    vendorLaborLogs: LIVE_SNAPSHOT.vendorLaborLogs || [],
+    submittals: LIVE_SNAPSHOT.submittals || [],
+    qaItems: LIVE_SNAPSHOT.qaItems || [],
+    blockers: LIVE_SNAPSHOT.blockers || [],
     docsCatalog: LIVE_SNAPSHOT.docsCatalog,
     equipSpecs: LIVE_SNAPSHOT.equipSpecs,
     floorEquipment: LIVE_SNAPSHOT.floorEquipment || [],
     adminAuditItems: LIVE_SNAPSHOT.adminAuditItems,
     auditLogs: [
       {
-        備份時間: '2026/12/09 20:40',
+        備份時間: '2026/12/10 09:50',
         工作表: '系統初始化',
-        鍵值: 'Y2225701',
-        動作: '無痛匯入既有 171 張現場照片與 12/09 最新會議待辦',
+        鍵值: 'Y2225701-v4.0',
+        動作: '全面匯入 12/10 Gmail 415 筆主辦待辦、27 日廠商出工、月曆、品管與阻礙提醒',
         操作角色: '管理者',
         操作者: '系統建置',
-        變更前舊值: '原看板 162+22 列',
-        變更後新值: '啟用 YKE 工程助理分級權限與歷史快照'
+        變更前舊值: 'v3.5.1 快照',
+        變更後新值: 'v4.0.0 全模組與近2日寄信自動同步就緒'
       }
     ],
     diaries,

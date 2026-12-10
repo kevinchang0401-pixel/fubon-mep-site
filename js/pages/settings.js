@@ -102,12 +102,12 @@ export async function renderSettings(container, state) {
 
         <section class="card" style="border:1px solid var(--brand-ark);">
           <div class="card-header" style="background:var(--brand-ark-soft);">
-            <h3 class="card-title">🤖 管理者專屬｜試算表擁有者寄信自動更新（會議紀錄＋待辦事項＋群組重點）</h3>
-            <span class="pill pill-blue">每 10 分鐘自動偵測新報告信件</span>
+            <h3 class="card-title">🤖 管理者專屬｜試算表擁有者寄信自動更新（近 2 日 8 類報告全自動解析）</h3>
+            <span class="pill pill-blue">每 10 分鐘自動偵測近 2 日報告</span>
           </div>
           <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
             <p style="margin:0;font-size:0.85rem;color:var(--text-secondary);">
-              當試算表擁有者寄出彙整報告信件時，系統每 10 分鐘自動偵測最新信件並更新試算表（含每日 09:00 定時檢查備援），同時支援 <code>【富邦會議與送審彙整】</code>、<code>【富邦待辦事項】</code>、<code>【台北富邦-每日彙報】</code> 與綜合報告信件；<strong>已在手機標記「已結案」或手動更新的待辦會自動保留，不會被覆蓋</strong>。
+              當試算表擁有者寄出彙整報告信件時，系統每 10 分鐘自動偵測近 2 日報告信件並更新試算表（含每日 09:00 備援），完整解析 <code>2A/2B 全員待辦</code>、<code>會議與週報追蹤</code>、<code>送審紀錄</code>、<code>YKE 每日廠商出工比對</code>、<code>進料與設備月曆</code>、<code>品管管制 (NCR/WIR)</code> 與 <code>14 日阻礙與催料</code>；<strong>手機標記「已結案」或誤開自檢刪除均自動保留</strong>。
             </p>
             ${(gmailMeta.lastSyncAt || gmailMeta.triggerEnabledAt) ? `
               <div style="padding:9px 12px;border-radius:8px;background:var(--bg-muted);border:1px solid var(--border);font-size:0.8rem;display:flex;flex-direction:column;gap:3px;">
@@ -219,7 +219,32 @@ export async function renderSettings(container, state) {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
             <span class="pill ${state.offlineQueue.length ? 'pill-amber' : 'pill-green'}">待補傳離線寫入：${state.offlineQueue.length} 筆</span>
             ${state.offlineQueue.length ? `<button type="button" class="btn btn-sm btn-primary" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
-            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建最新實料快照 (171圖 + 37樓設備庫)')}</span>
+            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建 12/10 v4.0 實料快照 (171圖 + 415待辦 + 37樓設備)')}</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h3 class="card-title">📧 個人本機預設寄信設定（免公開個資）</h3>
+          <span class="pill pill-gray">僅存於本裝置與私人試算表</span>
+        </div>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+          <p style="margin:0;font-size:0.82rem;color:var(--text-secondary);">
+            公開版網頁不預載個人 Email；可在此設定您常用的預設收件／副本信箱（亦會讀取私人試算表「寄件名單」分頁）。點擊「本機預設信箱寄出」時，會直接喚起您手機或電腦已登入的預設郵件程式寄信。
+          </p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="set-mail-to">預設收件人 Email (To，多位以逗號分隔)</label>
+              <input id="set-mail-to" class="input" value="${escapeHtml(state.settings.defaultMailTo || '')}" placeholder="請輸入預設收件信箱（例如公司信箱或專案主收件信箱）" />
+            </div>
+            <div class="field">
+              <label for="set-mail-cc">預設副本 Email (Cc，選填)</label>
+              <input id="set-mail-cc" class="input" value="${escapeHtml(state.settings.defaultMailCc || '')}" placeholder="選填（可留空或填個人備份信箱）" />
+            </div>
+          </div>
+          <div>
+            <button type="button" class="btn btn-navy" id="btn-save-mail-defaults">💾 儲存本機預設寄信名單</button>
           </div>
         </div>
       </section>
@@ -329,6 +354,16 @@ export async function renderSettings(container, state) {
     toast(`已更新預設人員姓名為「${userName}」`, 'success');
   });
 
+  document.getElementById('btn-save-mail-defaults')?.addEventListener('click', () => {
+    const defaultMailTo = document.getElementById('set-mail-to')?.value.trim() || '';
+    const defaultMailCc = document.getElementById('set-mail-cc')?.value.trim() || '';
+    saveState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, defaultMailTo, defaultMailCc }
+    }), 'mail-defaults');
+    toast('已儲存本機預設寄件名單（僅存本機）', 'success');
+  });
+
   document.getElementById('btn-save-and-test')?.addEventListener('click', async () => {
     const userName = document.getElementById('set-username').value.trim() || '現場工程師';
     saveState((prev) => ({
@@ -345,7 +380,7 @@ export async function renderSettings(container, state) {
       }
       renderSettings(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('已載入內建 12/09 最新實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
+      toast('已載入內建 12/10 v4.0 實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
       renderSettings(container, getState());
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error', 4200);
@@ -389,7 +424,7 @@ export async function renderSettings(container, state) {
 
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
     resetToDemoState();
-    toast('已還原為初始 171 張照片與 12/09 專案實料快照', 'info');
+    toast('已還原為初始 171 張照片與 12/10 v4.0 專案實料快照', 'info');
     renderSettings(container, getState());
   });
 }

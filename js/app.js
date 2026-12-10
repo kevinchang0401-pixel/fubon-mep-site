@@ -18,16 +18,24 @@ import { renderPlans } from './pages/plans.js';
 import { renderCalc } from './pages/calc.js';
 import { renderReports } from './pages/reports.js';
 import { renderSettings } from './pages/settings.js';
+import { renderCalendar } from './pages/calendar.js';
+import { renderQa } from './pages/qa.js';
+import { renderSubmittals } from './pages/submittals.js';
+import { renderBlockers } from './pages/blockers.js';
 
 const ROUTE_HANDLERS = {
   '/': renderHome,
   '/assistant': renderAssistant,
+  '/blockers': renderBlockers,
   '/board': renderBoard,
   '/tracker': renderTracker,
+  '/calendar': renderCalendar,
   '/docs': renderDocs,
   '/specs': renderSpecs,
+  '/submittals': renderSubmittals,
   '/diary': renderDiary,
   '/self-check': renderSelfCheck,
+  '/qa': renderQa,
   '/inspect': renderInspect,
   '/defects': renderDefects,
   '/plans': renderPlans,
@@ -54,10 +62,16 @@ function getLiveBadges(state) {
   const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
+  const urgentBlk = (state.blockers || []).filter((b) => b.severity === '高').length;
+  const pendingSub = (state.submittals || []).filter((s) => s.statusCategory !== '已完成').length;
   return {
+    '/blockers': urgentBlk > 0 ? `🔥 ${urgentBlk}` : '',
     '/board': redCount > 0 ? `🔴 ${redCount}` : '',
     '/tracker': activeTodos > 0 ? `${activeTodos}` : '',
+    '/calendar': (state.calendarEvents || []).length ? `${state.calendarEvents.length}` : '',
     '/docs': state.docsCatalog.length ? `${state.docsCatalog.length}` : '',
+    '/submittals': pendingSub > 0 ? `${pendingSub}` : '',
+    '/qa': (state.qaItems || []).length ? `${state.qaItems.length}` : '',
     '/defects': openNcr > 0 ? `${openNcr}` : ''
   };
 }

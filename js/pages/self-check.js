@@ -8,19 +8,31 @@ import {
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
 
+const CHECK_STAGES = ['進料檢查', '施工完成', '運轉測試'];
+
 const ui = {
   view: 'templates', // templates | records | fill
   filterSystem: 'ALL',
   search: '',
-  editingRecord: null
+  editingRecord: null,
+  editingIsNew: false
 };
 
 let sigInspector = null;
 let sigReviewer = null;
 
+function canDeleteRecord(rec, state) {
+  if (!rec) return false;
+  if (state.settings.isAdminUnlocked) return true;
+  const user = String(state.settings.userName || '').trim();
+  const creator = String(rec.createdBy || rec.inspector || '').trim();
+  if (!creator || !user) return true;
+  return creator === user;
+}
+
 function createSpecItemFromObj(spec) {
   return {
-    id: Date.now() % 10000,
+    id: Date.now() % 100000,
     text: `【核定規格檢核】${spec.name}`,
     standard: spec.acceptanceRule || '符合 100R2 核定規格與設計圖說',
     hold: true,
@@ -46,6 +58,7 @@ export function queueSpecForSelfCheck(spec) {
 }
 
 function startFillFromTemplate(tpl, state) {
+  ui.editingIsNew = true;
   ui.editingRecord = {
     id: `SC-${Date.now()}`,
     code: tpl.code,
@@ -57,7 +70,8 @@ function startFillFromTemplate(tpl, state) {
     vendor: '',
     subVendor: '洋基工程',
     date: todayIso(),
-    stage: ['施工中'],
+    stage: ['施工完成'],
+    createdBy: state.settings.userName || '現場品管人員',
     boundSpecName: '',
     items: (tpl.items || []).map((it) => ({
       ...it,
@@ -99,14 +113,52 @@ function buildSelfCheckEmailHtml(rec) {
   `).join('');
   return `
     <h2>洋基工程 YKE｜台北富邦 (Y2225701) — ${escapeHtml(rec.title)}</h2>
-    <p><strong>表單編號：</strong>${escapeHtml(rec.code)} ｜ <strong>系統別：</strong>${escapeHtml(rec.system)} ｜ <strong>樓層位置：</strong>${escapeHtml(rec.floor)} ${escapeHtml(rec.location)}</p>
-    <p><strong>檢查日期：</strong>${escapeHtml(rec.date)} ｜ <strong>協力廠商：</strong>${escapeHtml(rec.vendor || '-')} ｜ <strong>判定結果：</strong>${escapeHtml(rec.status || '')}</p>
+    <p><strong>表單編號：</strong>${escapeHtml(rec.code)} ｜ <strong>系統別：</strong>${escapeHtml(rec.system)} ｜ <strong>檢查時機：</strong>${escapeHtml((rec.stage || []).join('、'))}</p>
+    <p><strong>樓層位置：</strong>${escapeHtml(rec.floor)} ${escapeHtml(rec.location)} ｜ <strong>檢查日期：</strong>${escapeHtml(rec.date)} ｜ <strong>協力廠商：</strong>${escapeHtml(rec.vendor || '-')} ｜ <strong>判定結果：</strong>${escapeHtml(rec.status || '')}</p>
     <table>
       <thead><tr><th>項次</th><th>檢查項目</th><th>管理標準</th><th>判定</th><th>實測數值／說明</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <p>檢查人員：${escapeHtml(rec.inspector)} ｜ 複核人員：${escapeHtml(rec.reviewer || '-')}</p>
   `;
+}
+
+async function confirmAndDeleteSelfCheck(container, rec) {
+  const state = getState();
+  if (!canDeleteRecord(rec, state)) {
+    toast(`僅限原開啟／檢查人員（${rec.createdBy || rec.inspector}）或管理者可刪除此表單`, 'error', 4000);
+    return;
+  }
+  openModal({
+    title: '🗑 確認刪除誤開之自主檢查表',
+    maxWidth: '440px',
+    bodyHtml: `
+      <p style="margin-top:0;font-size:0.9rem;">
+        確定要刪除以下誤開之檢查紀錄嗎？刪除後將從本機與試算表移除（並保留刪除軌跡於後台歷史快照）。
+      </p>
+      <div style="padding:10px 12px;background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;font-size:0.84rem;">
+        <strong>${escapeHtml(rec.floor)} · ${escapeHtml(rec.title)}</strong><br>
+        <span style="color:var(--text-muted);">日期：${escapeHtml(rec.date)} ｜ 開啟者：${escapeHtml(rec.createdBy || rec.inspector)}</span>
+      </div>
+    `,
+    footerHtml: `<button type="button" class="btn" id="sc-del-cancel">取消</button><button type="button" class="btn btn-danger" id="sc-del-ok">🗑 確定刪除</button>`,
+    onMount: () => {
+      document.getElementById('sc-del-cancel')?.addEventListener('click', closeModal);
+      document.getElementById('sc-del-ok')?.addEventListener('click', async () => {
+        saveState((prev) => ({
+          ...prev,
+          selfChecks: prev.selfChecks.filter((c) => c.id !== rec.id)
+        }), 'selfcheck-delete');
+        ui.editingRecord = null;
+        ui.editingIsNew = false;
+        ui.view = 'records';
+        closeModal();
+        renderSelfCheck(container, getState());
+        await postToGas({ action: 'deleteSelfCheck', id: rec.id, createdBy: rec.createdBy || rec.inspector || '' });
+        toast('已刪除該筆自主檢查紀錄！', 'success');
+      });
+    }
+  });
 }
 
 export function renderSelfCheck(container, state) {
@@ -121,19 +173,27 @@ export function renderSelfCheck(container, state) {
   if (ui.view === 'fill' && ui.editingRecord) {
     const rec = ui.editingRecord;
     const failCount = (rec.items || []).filter((i) => i.result === '✗').length;
-    const matchingSpecs = (state.equipSpecs || []).filter((s) => templateIncludes(activeTplId, s.template));
+    // Strictly filter 100R2 specs matching THIS self-check's system!
+    const matchingSpecs = (state.equipSpecs || []).filter((s) =>
+      templateIncludes(activeTplId, s.template) &&
+      (s.system === rec.system || (rec.system === '消防系統' && /消防/.test(s.system)) || (rec.system === '弱電監控' && /弱電/.test(s.system)) || (rec.system === '防火填塞' && /防火/.test(s.system)))
+    );
+    const allowDelete = canDeleteRecord(rec, state);
 
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
           <div>
-            <div style="font-size:0.76rem;color:var(--text-muted);" class="mono">${escapeHtml(rec.code)} · ★ 代表停留點 Hold Point · 支援 ✓ / ✗ 與定量數值自動判讀</div>
+            <div style="font-size:0.76rem;color:var(--text-muted);" class="mono">${escapeHtml(rec.code)} · ★ 停留點 · 僅載入「${escapeHtml(rec.system)}」相關項目（不適用項可單筆移除）</div>
             <h3 class="card-title">${escapeHtml(rec.title)}</h3>
           </div>
           <div class="chips-row no-print">
             <button type="button" class="btn btn-sm" id="btn-sc-back">← 返回清單</button>
+            ${ui.editingIsNew
+              ? `<button type="button" class="btn btn-sm btn-danger" id="btn-sc-discard">🗑 放棄誤開</button>`
+              : (allowDelete ? `<button type="button" class="btn btn-sm btn-danger" id="btn-sc-del-rec">🗑 刪除此紀錄</button>` : '')}
             <button type="button" class="btn btn-sm" id="btn-sc-print">🖨 列印 A4</button>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-sc-email">📧 寄出檢查表</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-sc-email">📧 寄出</button>
           </div>
         </div>
 
@@ -141,11 +201,11 @@ export function renderSelfCheck(container, state) {
           <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-muted);" class="no-print">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
               <label for="sc-spec-binder" style="font-size:0.82rem;font-weight:700;color:var(--brand-navy);">
-                🔗 帶入 100R2 核定設備／管材規格標準（防誤用基準）：
+                🔗 帶入 100R2「${escapeHtml(rec.system)}」專屬核定規格標準：
               </label>
               <div style="display:flex;gap:8px;flex:1;min-width:240px;">
                 <select id="sc-spec-binder" class="select" style="min-height:34px;font-size:0.82rem;">
-                  <option value="">-- 選擇要帶入本表檢驗的設備／管材規格 --</option>
+                  <option value="">-- 選擇 ${escapeHtml(rec.system)} 設備／管材規格 (${matchingSpecs.length} 項) --</option>
                   ${matchingSpecs.slice(0, 60).map((s) => `<option value="${escapeHtml(s.id)}">[${escapeHtml(s.system)}] ${escapeHtml(s.name)}</option>`).join('')}
                 </select>
                 <button type="button" class="btn btn-sm btn-navy" id="btn-sc-bind-spec">＋ 帶入標準</button>
@@ -158,16 +218,16 @@ export function renderSelfCheck(container, state) {
             <div class="field">
               <label for="sc-floor">檢查樓層</label>
               <select id="sc-floor" class="select">
-                ${['RF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F', ...BOARD_FLOORS].map((f) => `<option value="${f}" ${rec.floor === f ? 'selected' : ''}>${f}</option>`).join('')}
+                ${['BF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F', 'RF', ...BOARD_FLOORS].map((f) => `<option value="${f}" ${rec.floor === f ? 'selected' : ''}>${f}</option>`).join('')}
               </select>
             </div>
             <div class="field"><label for="sc-location">詳細位置／機房區</label><input id="sc-location" class="input" value="${escapeHtml(rec.location)}" placeholder="例：AB區辦公區 / 空調機房" /></div>
             <div class="field"><label for="sc-vendor">協力廠商</label><input id="sc-vendor" class="input" value="${escapeHtml(rec.vendor)}" placeholder="例：森築 / 樺憶 / 海達" /></div>
             <div class="field"><label for="sc-date">檢查日期</label><input id="sc-date" type="date" class="input mono" value="${escapeHtml(rec.date)}" /></div>
             <div class="field">
-              <label>檢查時機</label>
+              <label>檢查時機（限進料檢查／施工完成／運轉測試）</label>
               <div class="chips-row">
-                ${['施工前', '施工中', '施工完成'].map((st) => `
+                ${CHECK_STAGES.map((st) => `
                   <button type="button" class="chip-btn ${(rec.stage || []).includes(st) ? 'active' : ''}" data-sc-stage="${st}">${st}</button>
                 `).join('')}
               </div>
@@ -176,7 +236,7 @@ export function renderSelfCheck(container, state) {
 
           <div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-              <strong>📋 檢查項目明細（共 ${(rec.items || []).length} 項）</strong>
+              <strong>📋 ${escapeHtml(rec.system)} 檢查項目明細（共 ${(rec.items || []).length} 項）</strong>
               <div class="chips-row">
                 <span id="sc-fail-pill" class="pill ${failCount > 0 ? 'pill-red' : 'pill-green'}">
                   ${failCount > 0 ? `✗ 不合格 ${failCount} 項` : '✓ 全數合格／待確認'}
@@ -201,10 +261,13 @@ export function renderSelfCheck(container, state) {
                         ${it.hasMeasure ? `<span class="pill pill-blue" style="margin-left:6px;padding:1px 7px;font-size:0.72rem;">定量基準：${it.minVal} ~ ${it.maxVal} ${escapeHtml(it.measureUnit || '')}</span>` : ''}
                       </div>
                     </div>
-                    <div class="check-toggle-group no-print" role="group" aria-label="判定">
-                      <button type="button" class="check-toggle-btn ${it.result === '✓' ? 'active-pass' : ''}" data-item-idx="${idx}" data-res="✓" title="打V合格">✓</button>
-                      <button type="button" class="check-toggle-btn ${it.result === '✗' ? 'active-fail' : ''}" data-item-idx="${idx}" data-res="✗" title="打X不合格">✗</button>
-                      <button type="button" class="check-toggle-btn ${it.result === 'N/A' ? 'active-na' : ''}" data-item-idx="${idx}" data-res="N/A" title="免檢">N/A</button>
+                    <div class="chips-row no-print" style="align-items:center;">
+                      <div class="check-toggle-group" role="group" aria-label="判定">
+                        <button type="button" class="check-toggle-btn ${it.result === '✓' ? 'active-pass' : ''}" data-item-idx="${idx}" data-res="✓" title="打V合格">✓</button>
+                        <button type="button" class="check-toggle-btn ${it.result === '✗' ? 'active-fail' : ''}" data-item-idx="${idx}" data-res="✗" title="打X不合格">✗</button>
+                        <button type="button" class="check-toggle-btn ${it.result === 'N/A' ? 'active-na' : ''}" data-item-idx="${idx}" data-res="N/A" title="免檢">N/A</button>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-ghost" style="color:var(--status-red);padding:4px 8px;min-height:34px;" data-del-item-idx="${idx}" title="移除不適用此系統的檢查項目">✕ 移除</button>
                     </div>
                   </div>
 
@@ -234,17 +297,23 @@ export function renderSelfCheck(container, state) {
 
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">
             <div class="field">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                 <label for="sc-inspector">現場檢查人員簽名</label>
-                <button type="button" class="btn btn-sm btn-ghost no-print" id="btn-clear-sig1">清除重簽</button>
+                <div class="chips-row no-print">
+                  <button type="button" class="btn btn-sm" id="btn-undo-sig1" style="min-height:28px;padding:2px 9px;font-size:0.76rem;">↺ 一鍵復原</button>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-sig1" style="min-height:28px;padding:2px 8px;font-size:0.76rem;">🗑 清除重簽</button>
+                </div>
               </div>
               <input id="sc-inspector" class="input" style="margin-bottom:6px;" value="${escapeHtml(rec.inspector || '')}" placeholder="檢查人員姓名" />
               <div class="sig-box"><canvas id="sig-canvas-1" class="sig-canvas"></canvas></div>
             </div>
             <div class="field">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                 <label for="sc-reviewer">工地主任／品管複核簽名</label>
-                <button type="button" class="btn btn-sm btn-ghost no-print" id="btn-clear-sig2">清除重簽</button>
+                <div class="chips-row no-print">
+                  <button type="button" class="btn btn-sm" id="btn-undo-sig2" style="min-height:28px;padding:2px 9px;font-size:0.76rem;">↺ 一鍵復原</button>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-sig2" style="min-height:28px;padding:2px 8px;font-size:0.76rem;">🗑 清除重簽</button>
+                </div>
               </div>
               <input id="sc-reviewer" class="input" style="margin-bottom:6px;" value="${escapeHtml(rec.reviewer || '')}" placeholder="複核人員姓名" />
               <div class="sig-box"><canvas id="sig-canvas-2" class="sig-canvas"></canvas></div>
@@ -262,8 +331,12 @@ export function renderSelfCheck(container, state) {
       </div>
     `;
 
-    sigInspector = initSignaturePad(document.getElementById('sig-canvas-1'), rec.inspectorSig);
-    sigReviewer = initSignaturePad(document.getElementById('sig-canvas-2'), rec.reviewerSig);
+    sigInspector = initSignaturePad(document.getElementById('sig-canvas-1'), rec.inspectorSig, {
+      onChange: () => { rec.inspectorSig = sigInspector?.getDataUrl() || ''; }
+    });
+    sigReviewer = initSignaturePad(document.getElementById('sig-canvas-2'), rec.reviewerSig, {
+      onChange: () => { rec.reviewerSig = sigReviewer?.getDataUrl() || ''; }
+    });
 
     const syncForm = () => {
       rec.floor = document.getElementById('sc-floor')?.value || rec.floor;
@@ -273,8 +346,8 @@ export function renderSelfCheck(container, state) {
       rec.inspector = document.getElementById('sc-inspector')?.value || '';
       rec.reviewer = document.getElementById('sc-reviewer')?.value || '';
       rec.autoCreateNcr = Boolean(document.getElementById('sc-auto-ncr')?.checked);
-      if (sigInspector && !sigInspector.isEmpty()) rec.inspectorSig = sigInspector.getDataUrl();
-      if (sigReviewer && !sigReviewer.isEmpty()) rec.reviewerSig = sigReviewer.getDataUrl();
+      if (sigInspector) rec.inspectorSig = sigInspector.isEmpty() ? '' : sigInspector.getDataUrl();
+      if (sigReviewer) rec.reviewerSig = sigReviewer.isEmpty() ? '' : sigReviewer.getDataUrl();
     };
 
     const refreshRowVisual = (idx) => {
@@ -299,15 +372,49 @@ export function renderSelfCheck(container, state) {
       syncForm();
       const spId = document.getElementById('sc-spec-binder')?.value;
       const spec = matchingSpecs.find((s) => s.id === spId);
-      if (!spec) { toast('請先選擇設備或管材規格', 'warn'); return; }
+      if (!spec) { toast(`請先選擇「${rec.system}」設備或管材規格`, 'warn'); return; }
       rec.items.unshift(createSpecItemFromObj(spec));
       renderSelfCheck(container, getState());
       toast(`已帶入規格標準：${spec.name}`, 'success');
     });
 
-    document.getElementById('btn-clear-sig1')?.addEventListener('click', () => { sigInspector?.clear(); rec.inspectorSig = ''; });
-    document.getElementById('btn-clear-sig2')?.addEventListener('click', () => { sigReviewer?.clear(); rec.reviewerSig = ''; });
+    document.getElementById('btn-undo-sig1')?.addEventListener('click', () => {
+      if (sigInspector?.undo()) {
+        rec.inspectorSig = sigInspector.getDataUrl();
+        toast('已復原檢查人員上一筆簽名', 'info', 1800);
+      } else {
+        toast('已無可復原之簽名筆畫', 'warn', 1800);
+      }
+    });
+    document.getElementById('btn-undo-sig2')?.addEventListener('click', () => {
+      if (sigReviewer?.undo()) {
+        rec.reviewerSig = sigReviewer.getDataUrl();
+        toast('已復原複核人員上一筆簽名', 'info', 1800);
+      } else {
+        toast('已無可復原之簽名筆畫', 'warn', 1800);
+      }
+    });
+    document.getElementById('btn-clear-sig1')?.addEventListener('click', () => {
+      sigInspector?.clear();
+      rec.inspectorSig = '';
+      toast('已清除簽名（若誤按可點「↺ 一鍵復原」）', 'info', 2200);
+    });
+    document.getElementById('btn-clear-sig2')?.addEventListener('click', () => {
+      sigReviewer?.clear();
+      rec.reviewerSig = '';
+      toast('已清除複核簽名（若誤按可點「↺ 一鍵復原」）', 'info', 2200);
+    });
+
     document.getElementById('btn-sc-back')?.addEventListener('click', () => { ui.view = 'records'; renderSelfCheck(container, getState()); });
+    document.getElementById('btn-sc-discard')?.addEventListener('click', () => {
+      ui.editingRecord = null;
+      ui.editingIsNew = false;
+      ui.view = 'templates';
+      renderSelfCheck(container, getState());
+      toast('已放棄未儲存之誤開檢查表', 'info');
+    });
+    document.getElementById('btn-sc-del-rec')?.addEventListener('click', () => confirmAndDeleteSelfCheck(container, rec));
+
     document.getElementById('btn-sc-print')?.addEventListener('click', () => window.print());
     document.getElementById('btn-sc-email')?.addEventListener('click', () => {
       syncForm();
@@ -323,8 +430,12 @@ export function renderSelfCheck(container, state) {
       b.addEventListener('click', () => {
         syncForm();
         const s = b.dataset.scStage;
-        const set = new Set(rec.stage || []);
-        if (set.has(s)) set.delete(s); else set.add(s);
+        const set = new Set((rec.stage || []).filter((x) => CHECK_STAGES.includes(x)));
+        if (set.has(s)) {
+          if (set.size > 1) set.delete(s);
+        } else {
+          set.add(s);
+        }
         rec.stage = Array.from(set);
         renderSelfCheck(container, getState());
       });
@@ -335,6 +446,20 @@ export function renderSelfCheck(container, state) {
         const idx = Number(b.dataset.itemIdx);
         rec.items[idx].result = b.dataset.res;
         refreshRowVisual(idx);
+      });
+    });
+
+    container.querySelectorAll('[data-del-item-idx]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if ((rec.items || []).length <= 1) {
+          toast('至少須保留 1 項檢查項目', 'warn');
+          return;
+        }
+        syncForm();
+        const idx = Number(b.dataset.delItemIdx);
+        rec.items = rec.items.filter((_, i) => i !== idx);
+        renderSelfCheck(container, getState());
+        toast('已移除該檢查項目', 'info', 1800);
       });
     });
 
@@ -380,7 +505,7 @@ export function renderSelfCheck(container, state) {
 
     document.getElementById('btn-sc-add-row')?.addEventListener('click', () => {
       syncForm();
-      rec.items.push({ id: rec.items.length + 1, text: '其他定量檢查項目（自訂）', standard: '符合圖說與規範要求', hold: false, hasMeasure: true, minVal: 0, maxVal: 99999, measureUnit: '單位', measuredValue: '', result: '✓', actual: '', photo: '' });
+      rec.items.push({ id: Date.now() % 100000, text: `【${rec.system}】自訂檢查項目`, standard: '符合圖說與規範要求', hold: false, hasMeasure: true, minVal: 0, maxVal: 99999, measureUnit: '單位', measuredValue: '', result: '✓', actual: '', photo: '' });
       renderSelfCheck(container, getState());
     });
 
@@ -390,6 +515,8 @@ export function renderSelfCheck(container, state) {
       rec.failCount = fails.length;
       rec.status = fails.length > 0 ? `有缺失 (${fails.length})` : '合格';
       rec.updatedAt = nowTimestamp();
+      rec.createdBy = rec.createdBy || rec.inspector || state.settings.userName || '現場人員';
+      if (!rec.stage || !rec.stage.length) rec.stage = ['施工完成'];
 
       const savedCopy = JSON.parse(JSON.stringify(rec));
       let createdNcrs = [];
@@ -450,7 +577,8 @@ export function renderSelfCheck(container, state) {
           failCount: savedCopy.failCount,
           status: savedCopy.status,
           inspector: savedCopy.inspector,
-          reviewer: savedCopy.reviewer
+          reviewer: savedCopy.reviewer,
+          createdBy: savedCopy.createdBy
         }
       });
 
@@ -458,6 +586,7 @@ export function renderSelfCheck(container, state) {
         await postToGas({ action: 'saveRecord', sheetName: '缺失改善', record: ncr });
       }
 
+      ui.editingIsNew = false;
       ui.view = 'records';
       renderSelfCheck(container, getState());
       toast(
@@ -490,7 +619,7 @@ export function renderSelfCheck(container, state) {
     ${ui.view === 'templates' ? `
       <div class="filter-toolbar">
         <div class="filter-row" style="justify-content:space-between;">
-          <div class="chips-row">
+          <div class="chips-row scroll-strip">
             ${categories.map((cat) => `
               <button type="button" class="chip-btn ${ui.filterSystem === cat ? 'active' : ''}" data-sc-cat="${cat}">
                 ${cat === 'ALL' ? `全部 (${allTemplates.length})` : cat}
@@ -530,22 +659,28 @@ export function renderSelfCheck(container, state) {
         <div class="table-scroll-wrap" style="border:none;">
           <table class="data-table">
             <thead>
-              <tr><th>日期</th><th>樓層／位置</th><th>檢查表名稱</th><th>判定</th><th>檢查人員</th><th>操作</th></tr>
+              <tr><th>日期</th><th>時機</th><th>樓層／位置</th><th>檢查表名稱</th><th>判定</th><th>開啟／檢查人</th><th>操作</th></tr>
             </thead>
             <tbody>
               ${state.selfChecks.length ? state.selfChecks.map((r) => `
                 <tr>
                   <td class="mono">${escapeHtml(r.date)}</td>
+                  <td><span class="pill pill-gray" style="font-size:0.72rem;">${escapeHtml((r.stage || ['施工完成']).join('、'))}</span></td>
                   <td><strong>${escapeHtml(r.floor)}</strong> <span style="color:var(--text-muted);">${escapeHtml(r.location)}</span></td>
                   <td>
                     <span class="sys-tag ${getSystemMeta(r.system).tagClass}">${escapeHtml(r.system)}</span>
                     <strong style="margin-left:6px;">${escapeHtml(r.title)}</strong>
                   </td>
                   <td><span class="pill ${r.failCount > 0 ? 'pill-red' : 'pill-green'}">${escapeHtml(r.status || '合格')}</span></td>
-                  <td>${escapeHtml(r.inspector || '-')}</td>
-                  <td><button type="button" class="btn btn-sm" data-open-rec="${escapeHtml(r.id)}">檢視／編輯</button></td>
+                  <td>${escapeHtml(r.createdBy || r.inspector || '-')}</td>
+                  <td>
+                    <div class="chips-row">
+                      <button type="button" class="btn btn-sm" data-open-rec="${escapeHtml(r.id)}">檢視／編輯</button>
+                      ${canDeleteRecord(r, state) ? `<button type="button" class="btn btn-sm btn-danger" data-del-rec="${escapeHtml(r.id)}">🗑 刪除</button>` : ''}
+                    </div>
+                  </td>
                 </tr>
-              `).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">尚無已填寫紀錄</td></tr>`}
+              `).join('') : `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-muted);">尚無已填寫紀錄</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -568,10 +703,18 @@ export function renderSelfCheck(container, state) {
     b.addEventListener('click', () => {
       const rec = state.selfChecks.find((r) => r.id === b.dataset.openRec);
       if (rec) {
+        ui.editingIsNew = false;
         ui.editingRecord = JSON.parse(JSON.stringify(rec));
         ui.view = 'fill';
         renderSelfCheck(container, state);
       }
+    });
+  });
+
+  container.querySelectorAll('[data-del-rec]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const rec = state.selfChecks.find((r) => r.id === b.dataset.delRec);
+      if (rec) confirmAndDeleteSelfCheck(container, rec);
     });
   });
 

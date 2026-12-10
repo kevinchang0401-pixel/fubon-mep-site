@@ -11,7 +11,14 @@ export function renderHome(container, state) {
   const photoCount = state.boardRows.filter((r) => r['照片連結']).length + state.basementRows.filter((b) => b['照片連結']).length;
   const mepProgress = Math.round((state.boardRows.filter((r) => /已完工|待查驗|油漆/.test(r['目前現況'] || '')).length / totalBoard) * 100);
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
+  const todoOwnersCount = new Set((state.todos || []).map((t) => t.owner).filter(Boolean)).size;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
+  const blockerCount = (state.blockers || []).length;
+  const calCount = (state.calendarEvents || []).length;
+  const subCount = (state.submittals || []).length;
+  const qaCount = (state.qaItems || []).length;
+  const laborDays = new Set((state.vendorLaborLogs || []).map((l) => l.date).filter(Boolean)).size;
+  const weeklyCount = (state.docsCatalog || []).filter((d) => d.category === '工程週報').length;
   const specCount = (state.equipSpecs || []).filter((s) => templateIncludes(state.settings.activeTemplate, s.template)).length;
   const floorKbCount = (state.floorEquipment || []).length;
 
@@ -21,32 +28,72 @@ export function renderHome(container, state) {
       icon: '🤖',
       bg: '#d1fae5',
       title: 'YKE 專案全能助理',
-      desc: '直接提問查詢樓層現況、主辦待辦、會議結論、各樓層設備數量或雲端施工圖連結。',
-      meta: '全案資料秒查 • 直連 Drive 圖面'
+      desc: '支援「10樓／BF」精準分類篩選（圖面、週報、待辦、阻礙、會議、送審、品管、月曆、設備），直覺一秒查。',
+      meta: '分類精準篩選 • 直連 Drive 圖面與規範'
     },
     {
       href: '#/board',
       icon: '📊',
       bg: '#e0f2fe',
       title: '工地現況看板 (27F–B5F)',
-      desc: '無痛匯入既有 171 張現場照片與紅黃綠燈大表，手機現場更新現況、備註與拍照。',
+      desc: '手機預設直達現場照片牆，無痛保留既有 171 張照片與紅黃綠燈大表，即時回報現場進度。',
       meta: `${state.boardRows.length}+22 區 • 📷 ${photoCount} 張實況照片`
     },
     {
       href: '#/tracker',
       icon: '📌',
       bg: '#fef3c7',
-      title: '會議記錄 & 主辦待辦事項',
-      desc: '自動同步每日信箱 Gemini 報告：分會議列主題、分主辦追蹤，手機直接更新結案。',
-      meta: `${state.meetings.length} 場會議 • 待追蹤 ${activeTodos} 項`
+      title: '會議記錄 & 全員待辦追蹤',
+      desc: '近 2 日信箱報告全量匯入：分會議檢視全部追蹤主題（含工程週報），提供主辦／系統統計總表與手機結案。',
+      meta: `${state.meetings.length} 場會議 • ${state.todos.length} 筆待辦 (${todoOwnersCount} 位主辦)`
+    },
+    {
+      href: '#/calendar',
+      icon: '📅',
+      bg: '#dbeafe',
+      title: '進料・設備與施工月曆',
+      desc: '參考工程週報進料計畫，登記現場預定進料／設備吊裝時程，自動偵測同日同區排程衝突並預警。',
+      meta: `${calCount} 筆進料與查驗時程 • 衝突預警`
+    },
+    {
+      href: '#/qa',
+      icon: '🛡️',
+      bg: '#fef9c3',
+      title: '品管管制中心 (NCR / 缺失 / 查驗)',
+      desc: '集中管制業主／監造 NCR、開出缺失、待查驗 WIR 與自主檢查表，進度狀態一頁總覽。',
+      meta: `${qaCount} 筆品管管制 • ${openNcr} 件待改善缺失`
+    },
+    {
+      href: '#/submittals',
+      icon: '📑',
+      bg: '#e0e7ff',
+      title: '送審追蹤與歷程紀錄',
+      desc: '列出 Procore / SR 送審案件完整送審歷程、意見往返與核定狀態，雲端送審書直連。',
+      meta: `${subCount} 件送審追蹤 • 含歷程時間軸`
+    },
+    {
+      href: '#/blockers',
+      icon: '🚨',
+      bg: '#fee2e2',
+      title: '阻礙與時程預警總表',
+      desc: '依 Mail 日報自動彙整 W1–W3 緊急提醒、BF–RF 14 日卡關阻礙、廠商障礙與 P1–P8 逾期請購追蹤。',
+      meta: `${blockerCount} 項阻礙預警 • 自動同步`
+    },
+    {
+      href: '#/diary',
+      icon: '👷',
+      bg: '#dcfce7',
+      title: '施工日報 & 廠商累計出工',
+      desc: '自動從 Gmail 帶入每日分廠商／分工作項預計與實際人數，每日累積並統計各廠商出工總表。',
+      meta: `已彙整 ${laborDays} 日出工 • 本機/雲端寄送`
     },
     {
       href: '#/docs',
       icon: '📁',
       bg: '#ede9fe',
-      title: '合約圖・施工圖・規範・送審',
-      desc: '依 B5F–RF 樓層與電力/空調/消防/給排水/弱電分類，一鍵開啟 Google Drive 檔案。',
-      meta: `共 ${state.docsCatalog.length} 份圖面與規範連結`
+      title: '圖面・規範・工程週報',
+      desc: '修正 BF 筏基精準篩選，分類呈現合約圖、CSD/施工圖、規範書與 53 份歷次工程週報，一鍵開檔。',
+      meta: `${weeklyCount} 份週報＋全棟圖說 共 ${state.docsCatalog.length} 份`
     },
     {
       href: '#/specs',
@@ -54,47 +101,31 @@ export function renderHome(container, state) {
       bg: '#ccfbf1',
       title: '分樓層 × 分系統設備知識庫',
       desc: '依 100R2 成本數量表統整 B5F–R3F 全 37 層設備規格、數量與驗收基準，唯讀防誤用。',
-      meta: `${tplMeta.name} • ${floorKbCount} 項分層設備清冊`
+      meta: `${tplMeta.name} • ${floorKbCount} 項設備 (${specCount} 規範)`
     },
     {
       href: '#/self-check',
       icon: '✅',
       bg: '#dcfce7',
       title: '定量自主檢查表 (✓/✗/數值)',
-      desc: '支援打 ✓、打 ✗ 與數值容許範圍自動判讀、雙人簽名與 ✗ 自動轉立 NCR 缺失。',
-      meta: `含辦公/無塵室/土建模板 • 已存 ${state.selfChecks.length} 份`
-    },
-    {
-      href: '#/inspect',
-      icon: '📋',
-      bg: '#fef9c3',
-      title: 'WIR 施工查驗 & 全棟試壓矩陣',
-      desc: '7 種 WIR 查驗表單與 B5F–27F 水平/立管試水試壓矩陣，實測進度一目了然。',
-      meta: `查驗單 ${state.inspections.length} 份 • 全棟試壓追蹤`
-    },
-    {
-      href: '#/defects',
-      icon: '⚠️',
-      bg: '#fee2e2',
-      title: '缺失改善追蹤 NCR',
-      desc: '追蹤業主/監造 NCR 與自主檢查 ✗ 轉立缺失，比較改善前後照片並產出通知單。',
-      meta: `待改善 ${openNcr} 件 • 總計 ${state.defects.length} 件`
+      desc: '嚴格對應所選系統項目並可手動移除、限定三段檢查時機，簽名支援「↺ 一鍵復原」與誤開刪除。',
+      meta: `進料檢查/施工完成/運轉測試 • 已存 ${state.selfChecks.length} 份`
     },
     {
       href: '#/plans',
       icon: '📐',
       bg: '#e2e8f0',
-      title: '平面圖巡查 & 機電疊圖比對',
-      desc: 'PDF/圖面釘選系統標註點位，並可進行電力、空調、消防多圖層透明度疊圖衝突檢核。',
-      meta: `圖面巡查 ${state.planNotes.length} 份 • 疊圖 ${state.overlayProjects.length} 組`
+      title: '實圖平面巡查 & 機電疊圖',
+      desc: '直接選取 Google Drive 現場實際平面施工圖，於圖面手繪標註、框選與釘選缺失座標點位。',
+      meta: `實圖巡查 ${state.planNotes.length} 份 • 疊圖 ${state.overlayProjects.length} 組`
     },
     {
       href: '#/reports',
       icon: '📧',
       bg: '#e6faf5',
-      title: '報表產出與雲端一鍵寄送',
-      desc: '6 種標準報表即時預覽，匯出 A4 PDF、Excel、LINE 摘要、.eml 或一鍵寄送給專案團隊。',
-      meta: `通訊錄 ${state.recipients.length} 位主辦 • 雲端寄信`
+      title: '報表產出與一鍵寄送',
+      desc: '彙整日報（含分廠商出工）、看板異常、試壓與 NCR，支援本機預設信箱寄出或雲端寄發 PDF。',
+      meta: `支援個人預設寄信名單 • Excel / PDF`
     }
   ];
 
@@ -102,7 +133,7 @@ export function renderHome(container, state) {
     <section class="hero-banner">
       <div>
         <div class="ark-pillars">
-          <span>YKE ARK</span>
+          <span>YKE ARK v4.0</span>
           <span>•</span>
           <span>ACTIVE 積極主動</span>
           <span>•</span>
@@ -112,12 +143,13 @@ export function renderHome(container, state) {
         </div>
         <h2 class="hero-title">${PROJECT.brandName} — ${escapeHtml(PROJECT.name)}</h2>
         <p class="hero-sub">
-          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（${escapeHtml(tplMeta.tagline)}）。已固定連動原官方試算表引擎（無痛保留 171 張照片與每日信箱同步），並彙整 B5F–R3F 全 37 層設備規格知識庫與嚴格唯讀權限防護。
+          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（12/10 彙報全面同步）。已連動官方 Google 試算表與近 2 日 Mail 報告，新增月曆衝突預警、品管管制、送審追蹤、阻礙看板、廠商累計出工與實圖繪製。
         </p>
       </div>
       <div class="hero-cta-row">
         <a href="#/assistant" class="btn btn-primary">🤖 問 YKE 助理</a>
-        <a href="#/specs" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📚 樓層設備知識庫</a>
+        <a href="#/board" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📷 現場照片牆</a>
+        <a href="#/calendar" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">📅 進料月曆</a>
       </div>
     </section>
 
@@ -125,30 +157,33 @@ export function renderHome(container, state) {
       <div class="kpi-card" style="border-top:3px solid var(--brand-ark);">
         <span class="kpi-label">⚡ 全棟工程現況進度</span>
         <span class="kpi-value" style="color:var(--brand-ark-dark);">${mepProgress}%</span>
-        <span class="kpi-foot">🟢 ${greenCount} 區完工 ｜ 🔴 ${redCount} 區卡關</span>
-      </div>
-      <div class="kpi-card" style="border-top:3px solid #0284c7;">
-        <span class="kpi-label">📷 無痛匯入現場照片</span>
-        <span class="kpi-value" style="color:#0284c7;">${photoCount} 張</span>
-        <span class="kpi-foot">地上層 + 地下室/機房現況直連</span>
+        <span class="kpi-foot">🟢 ${greenCount} 區完工 ｜ 📷 ${photoCount} 張實況照片</span>
       </div>
       <div class="kpi-card" style="border-top:3px solid var(--status-amber);">
-        <span class="kpi-label">📌 會議與待辦追蹤</span>
+        <span class="kpi-label">📌 全員待辦 (${state.todos.length}) & 阻礙</span>
         <span class="kpi-value" style="color:var(--status-amber);">${activeTodos} 項</span>
-        <span class="kpi-foot">${state.meetings.length} 場會議 ｜ 每日自動同步更新</span>
+        <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${blockerCount} 項阻礙 ｜ ${state.meetings.length} 場會議</span>
+      </div>
+      <div class="kpi-card" style="border-top:3px solid #0284c7;">
+        <span class="kpi-label">👷 廠商出工 & 進料月曆</span>
+        <span class="kpi-value" style="color:#0284c7;">${laborDays} 日</span>
+        <span class="kpi-foot">${(state.vendorLaborLogs || []).length} 筆分廠商出工 ｜ 📅 ${calCount} 筆排程</span>
       </div>
       <div class="kpi-card" style="border-top:3px solid var(--brand-navy);">
-        <span class="kpi-label">📚 樓層設備與圖面庫</span>
-        <span class="kpi-value" style="color:var(--brand-navy);">${floorKbCount}</span>
-        <span class="kpi-foot">37層規格數量 ｜ ${state.docsCatalog.length} 份雲端圖說</span>
+        <span class="kpi-label">📁 圖面・週報 & 設備知識庫</span>
+        <span class="kpi-value" style="color:var(--brand-navy);">${state.docsCatalog.length}</span>
+        <span class="kpi-foot">${weeklyCount} 份週報＋BF 圖面 ｜ ${floorKbCount} 項設備</span>
       </div>
     </section>
 
     ${(state.todayHighlights || []).length ? `
       <section class="card" style="margin-bottom:16px;border-left:4px solid var(--brand-ark);">
         <div class="card-header">
-          <h3 class="card-title">⚡ 今日現場戰術重點快報 (12/09 彙整)</h3>
-          <a href="#/tracker" class="btn btn-sm btn-primary">查看待辦與會議詳情 →</a>
+          <h3 class="card-title">⚡ 今日現場戰術重點快報 (12/10 彙整)</h3>
+          <div class="chips-row">
+            <a href="#/blockers" class="btn btn-sm btn-danger">🚨 阻礙提醒 (${blockerCount})</a>
+            <a href="#/tracker" class="btn btn-sm btn-primary">📌 查看待辦與會議 →</a>
+          </div>
         </div>
         <div class="card-body">
           <ul style="margin:0;padding-left:18px;font-size:0.86rem;display:flex;flex-direction:column;gap:6px;">

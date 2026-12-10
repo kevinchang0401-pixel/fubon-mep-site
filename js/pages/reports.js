@@ -11,12 +11,14 @@ const ui = {
   targetDate: ''
 };
 
-export function openEmailDispatchModal({ reportType = '工地綜合報表', subject = '', htmlBody = '' }) {
+export function openEmailDispatchModal({ reportType = '工地綜合報表', subject = '', htmlBody = '', plainTextBody = '' }) {
   const state = getState();
   const recipients = state.recipients || [];
   const hasGas = Boolean(state.settings.gasApiUrl);
-  const defaultTo = recipients.filter((r) => r['預設副本'] !== '是' && r.Email && !r.Email.includes('example.com')).map((r) => r.Email).join(', ');
-  const defaultCc = recipients.filter((r) => r['預設副本'] === '是' && r.Email && !r.Email.includes('example.com')).map((r) => r.Email).join(', ');
+  const sheetTo = recipients.filter((r) => r['預設副本'] !== '是' && r.Email && !r.Email.includes('example.com')).map((r) => r.Email).join(', ');
+  const sheetCc = recipients.filter((r) => r['預設副本'] === '是' && r.Email && !r.Email.includes('example.com')).map((r) => r.Email).join(', ');
+  const defaultTo = (state.settings.defaultMailTo || '').trim() || sheetTo;
+  const defaultCc = (state.settings.defaultMailCc || '').trim() || sheetCc;
 
   openModal({
     title: `📧 寄出報表 — ${reportType}`,
@@ -25,19 +27,19 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div style="padding:10px 12px;border-radius:8px;background:${hasGas ? '#dcfce7' : '#fef3c7'};color:${hasGas ? '#166534' : '#92400e'};font-size:0.84rem;">
           ${hasGas
-            ? '🟢 <strong>已固定綁定官方試算表寄信引擎</strong>：可直接透過 Google MailApp 寄送 HTML 報表並自動附加 A4 PDF 檔案。'
-            : '🟡 <strong>離線模式</strong>：請下載 <code>.eml</code> 郵件草稿檔於本機寄出。'}
+            ? '🟢 <strong>支援雙模式寄送</strong>：可用 Google 雲端 MailApp 直接寄出（附 PDF），或點「✉️ 本機預設信箱寄出」以您的手機／電腦郵件 App（已設定帳戶）直接寄信！'
+            : '🟡 <strong>離線／本機寄信模式</strong>：可使用本機預設郵件程式寄出或下載 <code>.eml</code> 草稿。'}
         </div>
 
         ${recipients.length ? `
           <div>
             <div style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">
-              快速勾選試算表「寄件名單」通訊錄（點選加入收件人／副本）：
+              快速點選試算表「寄件名單」通訊錄（私人試算表讀取）：
             </div>
             <div class="chips-row" style="max-height:110px;overflow-y:auto;">
-              ${recipients.map((r, i) => `
+              ${recipients.map((r) => `
                 <button type="button" class="chip-btn" data-pick-email="${escapeHtml(r.Email || '')}" data-pick-cc="${r['預設副本'] === '是' ? '1' : '0'}" title="${escapeHtml(r['單位/系統'] || '')}">
-                  ＋ ${escapeHtml(r['姓名'] || r.Email)} (${escapeHtml(r['單位/系統'] || r['群組'] || '')})
+                  ＋ ${escapeHtml(r['姓名'] || r.Email)}${r.Email ? '' : ' (待填)'}
                 </button>
               `).join('')}
             </div>
@@ -46,12 +48,16 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
 
         <div class="field">
           <label for="mail-to">收件人 Email (To，多位請以逗號分隔)</label>
-          <input id="mail-to" class="input" value="${escapeHtml(defaultTo)}" placeholder="例：pm@example.com, engineer@example.com" />
+          <input id="mail-to" class="input" value="${escapeHtml(defaultTo)}" placeholder="未設定時可從試算表寄件名單帶入，或輸入預設收件信箱" />
         </div>
         <div class="field">
           <label for="mail-cc">副本 Email (Cc，選填)</label>
           <input id="mail-cc" class="input" value="${escapeHtml(defaultCc)}" placeholder="選填" />
         </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;cursor:pointer;color:var(--brand-navy);">
+          <input type="checkbox" id="mail-save-default" checked />
+          💾 記住上方收件人／副本為本裝置預設寄送名單（僅存於本機與私人試算表）
+        </label>
         <div class="field">
           <label for="mail-subject">信件主旨</label>
           <input id="mail-subject" class="input" value="${escapeHtml(subject)}" />
@@ -62,20 +68,32 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
         </div>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.85rem;font-weight:600;cursor:pointer;">
           <input type="checkbox" id="mail-attach-pdf" checked />
-          雲端寄送時自動轉檔夾帶 A4 PDF 附件
+          Google 雲端寄送時自動轉檔夾帶 A4 PDF 附件
         </label>
       </div>
     `,
     footerHtml: `
-      <button type="button" class="btn btn-sm" id="btn-mail-eml">💾 下載 .eml 郵件草稿</button>
-      <button type="button" class="btn btn-sm" id="btn-mail-mailto">✉️ 喚起本機郵件程式</button>
-      <button type="button" class="btn btn-primary" id="btn-mail-send-gas">🚀 透過 Google 雲端一鍵寄出</button>
+      <button type="button" class="btn btn-sm" id="btn-mail-eml">💾 下載 .eml 草稿</button>
+      <button type="button" class="btn btn-sm btn-navy" id="btn-mail-mailto">✉️ 本機預設信箱寄出</button>
+      <button type="button" class="btn btn-primary" id="btn-mail-send-gas">🚀 Google 雲端一鍵寄出</button>
     `,
     onMount: () => {
+      const saveDefaultRecipients = (to, cc) => {
+        if (document.getElementById('mail-save-default')?.checked && (to || cc)) {
+          saveState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, defaultMailTo: to, defaultMailCc: cc }
+          }), 'mail-defaults');
+        }
+      };
+
       document.querySelectorAll('[data-pick-email]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const email = btn.dataset.pickEmail;
-          if (!email) return;
+          if (!email) {
+            toast('此聯絡人尚未於私人試算表「寄件名單」填入 Email，可手動輸入或先至試算表填寫', 'info', 3000);
+            return;
+          }
           const targetId = btn.dataset.pickCc === '1' ? 'mail-cc' : 'mail-to';
           const inp = document.getElementById(targetId);
           const list = inp.value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -101,6 +119,7 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
         const to = document.getElementById('mail-to').value.trim();
         const cc = document.getElementById('mail-cc').value.trim();
         const subj = document.getElementById('mail-subject').value.trim();
+        saveDefaultRecipients(to, cc);
         downloadEmlDraft({
           to, cc, subject: subj,
           htmlBody: composeFullHtml(),
@@ -114,13 +133,15 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
         const cc = document.getElementById('mail-cc').value.trim();
         const subj = document.getElementById('mail-subject').value.trim();
         const intro = document.getElementById('mail-intro').value.trim();
-        const url = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(intro + '\n\n（詳細圖表請使用 PDF / Excel 附件或雲端一鍵寄信）')}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`;
+        saveDefaultRecipients(to, cc);
+        const bodyContent = plainTextBody ? `${intro}\n\n${plainTextBody}` : `${intro}\n\n（詳細圖表可同步下載 PDF / Excel 附件或改由雲端一鍵寄出）`;
+        const url = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(bodyContent)}${cc ? `&cc=${encodeURIComponent(cc)}` : ''}`;
         window.location.href = url;
       });
 
       document.getElementById('btn-mail-send-gas')?.addEventListener('click', async () => {
         if (!hasGas) {
-          toast('目前處於離線狀態，請改為下載 .eml 草稿。', 'warn', 4200);
+          toast('目前處於離線狀態，請改用本機預設信箱寄出或下載 .eml 草稿。', 'warn', 4200);
           return;
         }
         const to = document.getElementById('mail-to').value.trim();
@@ -128,9 +149,10 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
         const subj = document.getElementById('mail-subject').value.trim();
         const attachPdf = Boolean(document.getElementById('mail-attach-pdf')?.checked);
         if (!to) {
-          toast('請至少填寫一位收件人 Email', 'error');
+          toast('請至少填寫一位收件人 Email（或先點擊「後台設定」存入預設信箱）', 'error');
           return;
         }
+        saveDefaultRecipients(to, cc);
         const btn = document.getElementById('btn-mail-send-gas');
         btn.disabled = true;
         btn.textContent = '⏳ 正在透過 Google 寄出...';
@@ -145,7 +167,7 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
           senderName: state.settings.userName || '現場專案團隊'
         }, { queueOnFailure: false });
         btn.disabled = false;
-        btn.textContent = '🚀 透過 Google 雲端一鍵寄出';
+        btn.textContent = '🚀 Google 雲端一鍵寄出';
 
         if (res.ok) {
           saveState((prev) => ({
@@ -174,11 +196,19 @@ function generateReportArtifact(type, state) {
   const latestDiary = [...state.diaries].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
 
   if (type === 'daily' && latestDiary) {
-    const men = Object.values(latestDiary.workforce || {}).reduce((a, b) => a + Number(b || 0), 0);
+    const men = (latestDiary.vendorEntries || []).length
+      ? latestDiary.vendorEntries.reduce((a, v) => a + Number(v.actual || 0), 0)
+      : Object.values(latestDiary.workforce || {}).reduce((a, b) => a + Number(b || 0), 0);
+    const vHtml = (latestDiary.vendorEntries || []).length
+      ? `<table><thead><tr><th>主辦</th><th>廠商</th><th>系統</th><th>施作工項</th><th>預計</th><th>實際</th></tr></thead><tbody>${latestDiary.vendorEntries.filter((v) => v.actual > 0 || v.planned > 0).map((v) => `<tr><td>${escapeHtml(v.owner)}</td><td><strong>${escapeHtml(v.vendor)}</strong></td><td>${escapeHtml(v.system)}</td><td>${escapeHtml(v.workItem)}</td><td>${v.planned || 0}</td><td><strong>${v.actual || 0}</strong></td></tr>`).join('')}</tbody></table>`
+      : '';
+    const vText = (latestDiary.vendorEntries || []).filter((v) => v.actual > 0 || v.planned > 0)
+      .map((v) => `• ${v.vendor} (${v.system}/${v.workItem}): 預計${v.planned || 0}/實際${v.actual || 0}人`)
+      .join('\n');
     return {
       title: `機電每日施工日報 (${latestDiary.date})`,
       subject: `【Y2225701 台北富邦機電】施工日報 (${latestDiary.date})`,
-      lineText: `【台北富邦 Y2225701 機電日報 ${latestDiary.date}】\n天候：${latestDiary.weatherAM}/${latestDiary.weatherPM}｜出工：${men}人\n■ 今日施作：\n${latestDiary.workDone}\n■ 介面異常：\n${latestDiary.issues || '無'}\n■ 明日預定：\n${latestDiary.tomorrowPlan || '無'}`,
+      lineText: `【台北富邦 Y2225701 機電日報 ${latestDiary.date}】\n天候：${latestDiary.weatherAM}/${latestDiary.weatherPM}｜出工：${men}人${vText ? `\n■ 廠商出工：\n${vText}` : ''}\n■ 今日施作：\n${latestDiary.workDone}\n■ 介面異常：\n${latestDiary.issues || '無'}\n■ 明日預定：\n${latestDiary.tomorrowPlan || '無'}`,
       excelSheets: [{
         name: '施工日報',
         rows: [
@@ -188,11 +218,13 @@ function generateReportArtifact(type, state) {
       }],
       htmlBody: `
         <p><strong>施工日期：</strong>${escapeHtml(latestDiary.date)} ｜ <strong>天候：</strong>上午 ${escapeHtml(latestDiary.weatherAM)} ／ 下午 ${escapeHtml(latestDiary.weatherPM)} ｜ <strong>總出工：</strong>${men} 人</p>
-        <h4>一、今日機電施作項目</h4>
+        <h4>一、分廠商與工項出工明細</h4>
+        ${vHtml || '<p style="color:#64748b;">尚無分廠商明細（可於施工日報頁從 Gmail 自動匯入或手動登記）。</p>'}
+        <h4>二、今日機電施作項目</h4>
         <p style="white-space:pre-wrap;">${escapeHtml(latestDiary.workDone || '-')}</p>
-        <h4>二、介面異常與待土建配合事項</h4>
+        <h4>三、介面異常與待土建配合事項</h4>
         <p style="white-space:pre-wrap;">${escapeHtml(latestDiary.issues || '無')}</p>
-        <h4>三、明日預定進場與查驗</h4>
+        <h4>四、明日預定進場與查驗</h4>
         <p style="white-space:pre-wrap;">${escapeHtml(latestDiary.tomorrowPlan || '無')}</p>
       `
     };
@@ -378,7 +410,8 @@ export function renderReports(container, state) {
     openEmailDispatchModal({
       reportType: art.title,
       subject: art.subject,
-      htmlBody: art.htmlBody
+      htmlBody: art.htmlBody,
+      plainTextBody: art.lineText
     });
   });
 }

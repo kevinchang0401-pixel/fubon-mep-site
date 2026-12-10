@@ -11,10 +11,12 @@ import {
 import { openEmailDispatchModal } from './reports.js';
 
 const isCompactView = () => typeof window !== 'undefined' && window.innerWidth <= 1023;
+const isPhoneView = () => typeof window !== 'undefined' && window.innerWidth <= 640;
 const usesModalEditor = () => typeof window !== 'undefined' && window.innerWidth <= 1120;
 
 const ui = {
-  subTab: 'matrix', // matrix | basement | photos | history
+  subTab: isPhoneView() ? 'photos' : 'matrix', // photos | matrix | basement | history
+  userPickedTab: false,
   viewMode: isCompactView() ? 'cards' : 'matrix', // cards | matrix
   userToggledView: false,
   filterFloor: 'ALL',
@@ -423,6 +425,9 @@ function buildBoardReportHtml(state) {
 }
 
 export function renderBoard(container, state) {
+  if (isPhoneView() && (!ui.userPickedTab || ui.subTab === 'basement')) {
+    ui.subTab = 'photos';
+  }
   if (!ui.userToggledView) {
     ui.viewMode = isCompactView() ? 'cards' : 'matrix';
   }
@@ -850,12 +855,22 @@ export function renderBoard(container, state) {
     `;
   }
 
-  container.innerHTML = `
-    <div class="tabs-bar">
+  const tabsMarkup = isPhoneView()
+    ? `
+      <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度(大表)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
+    `
+    : `
+      <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
       <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
+    `;
+
+  container.innerHTML = `
+    <div class="tabs-bar">
+      ${tabsMarkup}
     </div>
     ${tabContent}
   `;
@@ -863,6 +878,7 @@ export function renderBoard(container, state) {
   container.querySelectorAll('[data-subtab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.subTab = btn.dataset.subtab;
+      ui.userPickedTab = true;
       ui.pendingPhotoBase64 = '';
       renderBoard(container, state);
     });

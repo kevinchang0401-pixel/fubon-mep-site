@@ -180,8 +180,16 @@ export async function copyText(text) {
   }
 }
 
-export function initSignaturePad(canvas, initialDataUrl = '') {
-  if (!canvas) return { getDataUrl: () => '', clear: () => {}, isEmpty: () => true };
+export function initSignaturePad(canvas, initialDataUrl = '', { onChange = null } = {}) {
+  if (!canvas) {
+    return {
+      getDataUrl: () => '',
+      clear: () => {},
+      undo: () => false,
+      canUndo: () => false,
+      isEmpty: () => true
+    };
+  }
   const ctx = canvas.getContext('2d');
   const ratio = Math.max(window.devicePixelRatio || 1, 1);
   const rect = canvas.getBoundingClientRect();
@@ -199,12 +207,37 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
 
   let drawing = false;
   let dirty = false;
+  const undoStack = [];
+
+  const pushSnapshot = () => {
+    try {
+      undoStack.push({ dataUrl: canvas.toDataURL('image/png'), dirty });
+      if (undoStack.length > 25) undoStack.shift();
+    } catch (_) {}
+  };
+
+  const restoreDataUrl = (url, targetDirty) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    dirty = Boolean(targetDirty);
+    if (url && url.startsWith('data:image')) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, w, h);
+        if (typeof onChange === 'function') onChange();
+      };
+      img.src = url;
+    } else if (typeof onChange === 'function') {
+      onChange();
+    }
+  };
 
   if (initialDataUrl && initialDataUrl.startsWith('data:image')) {
     const img = new Image();
     img.onload = () => {
       ctx.drawImage(img, 0, 0, w, h);
       dirty = true;
+      if (typeof onChange === 'function') onChange();
     };
     img.src = initialDataUrl;
   }
@@ -218,6 +251,7 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
 
   const start = (e) => {
     e.preventDefault();
+    pushSnapshot();
     try { canvas.setPointerCapture?.(e.pointerId); } catch (_) {}
     drawing = true;
     const p = getPos(e);
@@ -236,6 +270,7 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
     ctx.stroke();
   };
   const stop = (e) => {
+    if (drawing && typeof onChange === 'function') onChange();
     drawing = false;
     try {
       if (e && e.pointerId !== undefined && canvas.hasPointerCapture?.(e.pointerId)) {
@@ -252,10 +287,19 @@ export function initSignaturePad(canvas, initialDataUrl = '') {
 
   return {
     isEmpty: () => !dirty,
+    canUndo: () => undoStack.length > 0,
+    undo: () => {
+      if (!undoStack.length) return false;
+      const snap = undoStack.pop();
+      restoreDataUrl(snap.dataUrl, snap.dirty);
+      return true;
+    },
     clear: () => {
+      if (dirty) pushSnapshot();
       dirty = false;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
+      if (typeof onChange === 'function') onChange();
     },
     getDataUrl: () => (dirty ? canvas.toDataURL('image/png') : '')
   };

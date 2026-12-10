@@ -4,16 +4,48 @@ import { postToGas, syncFromCloud, getCloudApiStatus } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso } from '../utils.js';
 
 const ui = {
-  tab: 'todos', // meetings | todos | groups
+  tab: 'todos', // todos | meetings | groups
   deptFilter: 'ALL',
   ownerFilter: 'ALL',
+  systemFilter: 'ALL',
   statusFilter: 'ACTIVE', // ACTIVE | OVERDUE | CLOSED | ALL
-  search: ''
+  search: '',
+  statsMode: 'owner', // owner | system | hidden
+  visibleLimit: 40,
+  selectedMeetingId: 'ALL',
+  mtgSearch: '',
+  expandAllMtgItems: true
 };
 
 export function renderTracker(container, state) {
   const todos = state.todos || [];
-  const owners = Array.from(new Set(todos.map((t) => t.owner).filter(Boolean)));
+  const depts = Array.from(new Set(todos.map((t) => t.dept).filter(Boolean)));
+  const ownerCounts = new Map();
+  const sysCounts = new Map();
+  todos.forEach((t) => {
+    const o = t.owner || '待指派';
+    if (!ownerCounts.has(o)) ownerCounts.set(o, { name: o, dept: t.dept || '', total: 0, active: 0, overdue: 0, closed: 0 });
+    const oc = ownerCounts.get(o);
+    oc.total += 1;
+    if (t.status === '已結案') oc.closed += 1;
+    else {
+      oc.active += 1;
+      if (Number(t.overdueDays || 0) > 0) oc.overdue += 1;
+    }
+
+    const sg = t.systemGroup || '綜合';
+    if (!sysCounts.has(sg)) sysCounts.set(sg, { name: sg, total: 0, active: 0, overdue: 0, closed: 0 });
+    const sc = sysCounts.get(sg);
+    sc.total += 1;
+    if (t.status === '已結案') sc.closed += 1;
+    else {
+      sc.active += 1;
+      if (Number(t.overdueDays || 0) > 0) sc.overdue += 1;
+    }
+  });
+
+  const ownerList = Array.from(ownerCounts.values()).sort((a, b) => b.total - a.total);
+  const sysList = Array.from(sysCounts.values()).sort((a, b) => b.total - a.total);
   const activeCount = todos.filter((t) => t.status !== '已結案').length;
   const overdueCount = todos.filter((t) => t.status !== '已結案' && Number(t.overdueDays || 0) > 0).length;
   const closedCount = todos.filter((t) => t.status === '已結案').length;
@@ -21,31 +53,106 @@ export function renderTracker(container, state) {
   let bodyHtml = '';
 
   if (ui.tab === 'meetings') {
+    const meetings = state.meetings || [];
+    const filteredMtgs = meetings.filter((m) => {
+      if (ui.selectedMeetingId !== 'ALL' && m.id !== ui.selectedMeetingId) return false;
+      if (ui.mtgSearch) {
+        const q = ui.mtgSearch.toLowerCase();
+        const hay = `${m.title} ${m.host} ${m.summary} ${(m.topics || []).join(' ')} ${(m.items || []).map((i) => `${i.owner} ${i.title} ${i.latestUpdate}`).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
     bodyHtml = `
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        ${(state.meetings || []).map((m) => `
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div style="font-size:0.75rem;color:var(--text-muted);" class="mono">${escapeHtml(m.date)} · 主辦單位：${escapeHtml(m.host)}</div>
-                <h3 class="card-title">🗓 ${escapeHtml(m.title)}</h3>
-              </div>
-              <span class="pill pill-blue">${(m.topics || []).length + (m.blockers || []).length} 項討論重點</span>
-            </div>
-            <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-              ${(m.topics || []).map((tp) => `
-                <div style="padding:8px 10px;background:var(--bg-muted);border-left:3px solid var(--brand-ark);border-radius:6px;font-size:0.86rem;">
-                  ${escapeHtml(tp)}
-                </div>
-              `).join('')}
-              ${(m.blockers || []).map((bk) => `
-                <div style="padding:8px 10px;background:#fef2f2;border-left:3px solid var(--status-red);border-radius:6px;font-size:0.86rem;color:#991b1b;">
-                  <strong>⚠ ${escapeHtml(bk)}</strong>
-                </div>
-              `).join('')}
-            </div>
+      <div class="filter-toolbar">
+        <div class="filter-row" style="justify-content:space-between;">
+          <div class="chips-row scroll-strip">
+            <button type="button" class="chip-btn ${ui.selectedMeetingId === 'ALL' ? 'active' : ''}" data-mtg-pick="ALL">全部會議 (${meetings.length} 場)</button>
+            ${meetings.map((m) => {
+              const cnt = (m.items || []).length || (m.topics || []).length;
+              const shortLabel = m.title.length > 18 ? m.title.slice(0, 18) + '…' : m.title;
+              return `
+                <button type="button" class="chip-btn ${ui.selectedMeetingId === m.id ? 'active' : ''}" data-mtg-pick="${escapeHtml(m.id)}">
+                  ${m.id.includes('WEEKLY') ? '📊 ' : ''}${escapeHtml(shortLabel)} (${cnt})
+                </button>
+              `;
+            }).join('')}
           </div>
-        `).join('')}
+        </div>
+        <div class="filter-row" style="justify-content:space-between;">
+          <div class="chips-row" style="flex:1;">
+            <select id="mtg-select" class="select" style="max-width:340px;">
+              <option value="ALL">切換檢視特定會議（目前：全部 ${meetings.length} 場）</option>
+              ${meetings.map((m) => `<option value="${escapeHtml(m.id)}" ${ui.selectedMeetingId === m.id ? 'selected' : ''}>${escapeHtml(m.date)} · ${escapeHtml(m.title)}</option>`).join('')}
+            </select>
+            <input id="mtg-search" class="input" style="min-width:220px;max-width:300px;" placeholder="搜尋會議討論議題、主辦、內容..." value="${escapeHtml(ui.mtgSearch)}" />
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-mtg-toggle-expand">
+            ${ui.expandAllMtgItems ? '▼ 收合詳細歷程' : '▶ 展開全部歷程'}
+          </button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        ${filteredMtgs.length ? filteredMtgs.map((m) => {
+          const fullItems = Array.isArray(m.items) && m.items.length ? m.items : [];
+          const totalTopicCnt = fullItems.length || (m.topics || []).length;
+          return `
+            <div class="card" style="${m.id.includes('WEEKLY') ? 'border-left:4px solid var(--brand-ark);' : ''}">
+              <div class="card-header">
+                <div>
+                  <div style="font-size:0.75rem;color:var(--text-muted);" class="mono">${escapeHtml(m.date)} · 主辦單位：${escapeHtml(m.host)}</div>
+                  <h3 class="card-title">🗓 ${escapeHtml(m.title)}</h3>
+                </div>
+                <div class="chips-row">
+                  <span class="pill pill-blue">全列 ${totalTopicCnt} 項討論與追蹤議題</span>
+                  ${m.docUrl ? `<a href="${escapeHtml(m.docUrl)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">📊 開啟工程週報簡報 ↗</a>` : ''}
+                </div>
+              </div>
+              <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+                ${(m.topics || []).slice(0, fullItems.length ? 1 : 20).map((tp) => `
+                  <div style="padding:8px 10px;background:var(--bg-muted);border-left:3px solid var(--brand-ark);border-radius:6px;font-size:0.86rem;">
+                    ${escapeHtml(tp)}
+                  </div>
+                `).join('')}
+                ${(m.blockers || []).map((bk) => `
+                  <div style="padding:8px 10px;background:#fef2f2;border-left:3px solid var(--status-red);border-radius:6px;font-size:0.86rem;color:#991b1b;">
+                    <strong>⚠ ${escapeHtml(bk)}</strong>
+                  </div>
+                `).join('')}
+
+                ${fullItems.length ? `
+                  <div style="margin-top:4px;display:flex;flex-direction:column;gap:8px;">
+                    ${fullItems.map((it, idx) => `
+                      <div style="border:1px solid var(--border);border-radius:9px;padding:10px 12px;background:#ffffff;">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+                          <div style="font-weight:800;font-size:0.9rem;color:var(--brand-navy);">
+                            <span class="mono" style="color:var(--brand-ark-dark);">#${idx + 1}</span>
+                            <span class="pill pill-dark" style="margin:0 4px;">${escapeHtml(it.owner)}</span>
+                            ${escapeHtml(it.title)}
+                          </div>
+                          <div class="chips-row">
+                            <span class="mono" style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(it.date)}</span>
+                            <span class="pill ${/逾期|已過|不合規|卡點/.test(it.status) ? 'pill-red' : 'pill-blue'}">${escapeHtml(it.status || '追蹤中')}</span>
+                          </div>
+                        </div>
+                        ${ui.expandAllMtgItems && it.process && it.process !== it.title ? `
+                          <div style="font-size:0.81rem;color:var(--text-secondary);margin-top:6px;">${escapeHtml(it.process)}</div>
+                        ` : ''}
+                        ${it.latestUpdate ? `
+                          <div style="font-size:0.82rem;background:var(--bg-muted);padding:6px 9px;border-radius:6px;margin-top:6px;">
+                            <strong>➔ 最新狀態／應對：</strong>${escapeHtml(it.latestUpdate)}
+                          </div>
+                        ` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('') : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);">查無符合篩選條件之會議紀錄</div></div>`}
       </div>
     `;
   } else if (ui.tab === 'groups') {
@@ -83,42 +190,106 @@ export function renderTracker(container, state) {
       if (ui.statusFilter === 'CLOSED' && t.status !== '已結案') return false;
       if (ui.deptFilter !== 'ALL' && t.dept !== ui.deptFilter) return false;
       if (ui.ownerFilter !== 'ALL' && t.owner !== ui.ownerFilter) return false;
+      if (ui.systemFilter !== 'ALL' && t.systemGroup !== ui.systemFilter) return false;
       if (ui.search) {
         const q = ui.search.toLowerCase();
-        if (!`${t.owner} ${t.systemGroup} ${t.vendor} ${t.title} ${t.latestUpdate}`.toLowerCase().includes(q)) return false;
+        if (!`${t.owner} ${t.dept} ${t.systemGroup} ${t.vendor} ${t.title} ${t.latestUpdate} ${t.process}`.toLowerCase().includes(q)) return false;
       }
       return true;
     });
 
+    const shownTodos = filtered.slice(0, ui.visibleLimit);
+    const statRows = ui.statsMode === 'system' ? sysList : ownerList;
+
     bodyHtml = `
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <h3 class="card-title">📊 待辦統計總表（共 ${todos.length} 項｜${ownerList.length} 位主辦｜逾期 ${overdueCount} 項）</h3>
+          <div class="chips-row no-print">
+            <button type="button" class="chip-btn ${ui.statsMode === 'owner' ? 'active' : ''}" data-stat-mode="owner">👤 依主辦 (${ownerList.length})</button>
+            <button type="button" class="chip-btn ${ui.statsMode === 'system' ? 'active' : ''}" data-stat-mode="system">🧩 依系統群組 (${sysList.length})</button>
+            <button type="button" class="btn btn-sm" id="btn-stat-toggle">${ui.statsMode === 'hidden' ? '展開統計表' : '收合'}</button>
+          </div>
+        </div>
+        ${ui.statsMode !== 'hidden' ? `
+          <div class="table-scroll-wrap" style="max-height:270px;border:none;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>${ui.statsMode === 'system' ? '系統群組' : '主辦人／單位'}</th>
+                  ${ui.statsMode === 'owner' ? '<th>分類</th>' : ''}
+                  <th>總項數</th>
+                  <th>追蹤中</th>
+                  <th>逾期</th>
+                  <th>已結案</th>
+                  <th>完成率</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${statRows.map((row) => {
+                  const pct = row.total ? Math.round((row.closed / row.total) * 100) : 0;
+                  const isSel = ui.statsMode === 'system' ? (ui.systemFilter === row.name) : (ui.ownerFilter === row.name);
+                  return `
+                    <tr data-stat-pick="${ui.statsMode}:${escapeHtml(row.name)}" style="cursor:pointer;${isSel ? 'background:var(--brand-ark-soft);' : ''}">
+                      <td><strong>${escapeHtml(row.name)}</strong></td>
+                      ${ui.statsMode === 'owner' ? `<td style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(row.dept)}</td>` : ''}
+                      <td class="mono"><strong>${row.total}</strong></td>
+                      <td class="mono">${row.active}</td>
+                      <td class="mono">${row.overdue > 0 ? `<span class="pill pill-red">${row.overdue}</span>` : '0'}</td>
+                      <td class="mono">${row.closed}</td>
+                      <td style="min-width:105px;">
+                        <div style="display:flex;align-items:center;gap:6px;">
+                          <div style="flex:1;height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                            <div style="width:${pct}%;height:100%;background:var(--brand-ark-dark);"></div>
+                          </div>
+                          <span class="mono" style="font-size:0.73rem;">${pct}%</span>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+
       <div class="filter-toolbar">
         <div class="filter-row" style="justify-content:space-between;">
-          <div class="chips-row">
+          <div class="chips-row scroll-strip">
             <button type="button" class="chip-btn ${ui.statusFilter === 'ACTIVE' ? 'active' : ''}" data-td-st="ACTIVE">追蹤中 (${activeCount})</button>
             <button type="button" class="chip-btn ${ui.statusFilter === 'OVERDUE' ? 'active' : ''}" data-td-st="OVERDUE">⏰ 逾期事項 (${overdueCount})</button>
             <button type="button" class="chip-btn ${ui.statusFilter === 'CLOSED' ? 'active' : ''}" data-td-st="CLOSED">✓ 已結案 (${closedCount})</button>
             <button type="button" class="chip-btn ${ui.statusFilter === 'ALL' ? 'active' : ''}" data-td-st="ALL">全部 (${todos.length})</button>
+            ${(ui.ownerFilter !== 'ALL' || ui.systemFilter !== 'ALL' || ui.deptFilter !== 'ALL' || ui.search) ? `<button type="button" class="btn btn-sm" id="btn-td-reset">↺ 重設篩選</button>` : ''}
           </div>
           <div class="chips-row no-print">
-            <button type="button" class="btn btn-sm btn-success" id="btn-td-xlsx">📊 匯出待辦 Excel</button>
+            <button type="button" class="btn btn-sm btn-success" id="btn-td-xlsx">📊 匯出待辦 Excel (${filtered.length}筆)</button>
           </div>
         </div>
         <div class="filter-row">
           <select id="td-dept" class="select">
-            <option value="ALL">全部部門</option>
-            <option value="工程部（施工與品管）" ${ui.deptFilter === '工程部（施工與品管）' ? 'selected' : ''}>工程部（施工與品管）</option>
-            <option value="設計部" ${ui.deptFilter === '設計部' ? 'selected' : ''}>設計部</option>
+            <option value="ALL">全部單位類別 (${todos.length})</option>
+            ${depts.map((dp) => `<option value="${escapeHtml(dp)}" ${ui.deptFilter === dp ? 'selected' : ''}>${escapeHtml(dp)}</option>`).join('')}
           </select>
           <select id="td-owner" class="select">
-            <option value="ALL">全部單一主辦 (${owners.length} 位)</option>
-            ${owners.map((o) => `<option value="${escapeHtml(o)}" ${ui.ownerFilter === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+            <option value="ALL">全部主辦 (${ownerList.length} 位)</option>
+            ${ownerList.map((o) => `<option value="${escapeHtml(o.name)}" ${ui.ownerFilter === o.name ? 'selected' : ''}>${escapeHtml(o.name)} (${o.total} 項${o.overdue ? ` / 逾${o.overdue}` : ''})</option>`).join('')}
           </select>
-          <input id="td-search" class="input" style="min-width:240px;flex:1;max-width:340px;" placeholder="搜尋議題、廠商、樓層或關鍵字..." value="${escapeHtml(ui.search)}" />
+          <select id="td-sys" class="select">
+            <option value="ALL">全部系統群組 (${sysList.length})</option>
+            ${sysList.map((s) => `<option value="${escapeHtml(s.name)}" ${ui.systemFilter === s.name ? 'selected' : ''}>${escapeHtml(s.name)} (${s.total})</option>`).join('')}
+          </select>
+          <input id="td-search" class="input" style="min-width:220px;flex:1;" placeholder="搜尋議題、廠商、樓層、進度..." value="${escapeHtml(ui.search)}" />
         </div>
       </div>
 
+      <div style="margin-bottom:8px;font-size:0.82rem;color:var(--text-secondary);">
+        目前顯示 <strong>${shownTodos.length}</strong> / 共符合 <strong>${filtered.length}</strong> 筆待辦事項
+      </div>
+
       <div style="display:flex;flex-direction:column;gap:10px;">
-        ${filtered.length ? filtered.map((t) => {
+        ${shownTodos.length ? shownTodos.map((t) => {
           const isClosed = t.status === '已結案';
           const pillCls = isClosed ? 'pill-green' : Number(t.overdueDays || 0) > 0 ? 'pill-red' : 'pill-amber';
           return `
@@ -150,6 +321,11 @@ export function renderTracker(container, state) {
             </div>
           `;
         }).join('') : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);">查無符合篩選條件的待辦事項</div></div>`}
+        ${filtered.length > shownTodos.length ? `
+          <button type="button" class="btn btn-navy" id="btn-td-more" style="align-self:center;min-width:240px;">
+            載入更多待辦（還有 ${filtered.length - shownTodos.length} 筆）
+          </button>
+        ` : ''}
       </div>
     `;
   }
@@ -163,24 +339,23 @@ export function renderTracker(container, state) {
       <div class="card-body" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.82rem;">
           <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : 'pill-blue'}">
-            ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : '📑 已指定官方試算表（內建快照）'}
+            ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : '📑 已匯入 12/10 Gmail 完整彙報'}
           </span>
           <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" style="font-weight:700;color:var(--brand-navy);">
             📑 試算表：台北富邦_工地現況看板 ↗
           </a>
-          ${gmailMeta.lastSyncAt ? `<span class="pill pill-gray mono" style="font-size:0.74rem;">📧 寄信自動更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
-          ${gmailMeta.triggerEnabledAt ? `<span class="pill pill-green" style="font-size:0.74rem;">⚡ 每10分鐘自動偵測中</span>` : ''}
+          ${gmailMeta.lastSyncAt ? `<span class="pill pill-gray mono" style="font-size:0.74rem;">📧 寄信更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
         </div>
         <div class="chips-row no-print">
           <button type="button" class="btn btn-sm" id="btn-tk-sync">↻ 同步試算表</button>
-          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-gmail-sync">📥 偵測新寄信</button>` : ''}
+          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-gmail-sync">📥 偵測近2日新寄信</button>` : ''}
         </div>
       </div>
     </div>
 
     <div class="tabs-bar">
-      <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦事項（分主辦/分群組）</button>
-      <button type="button" class="tab-btn ${ui.tab === 'meetings' ? 'active' : ''}" data-tk-tab="meetings">🗓 會議內容記錄（分會議列主題）</button>
+      <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦總表 (${todos.length}項/${ownerList.length}人)</button>
+      <button type="button" class="tab-btn ${ui.tab === 'meetings' ? 'active' : ''}" data-tk-tab="meetings">🗓 會議記錄與週報 (${(state.meetings || []).length}場)</button>
       <button type="button" class="tab-btn ${ui.tab === 'groups' ? 'active' : ''}" data-tk-tab="groups">💬 每日群組動態與叫料</button>
     </div>
     ${bodyHtml}
@@ -193,25 +368,21 @@ export function renderTracker(container, state) {
       toast(`已同步試算表 (${res.syncedAt})`, 'success');
       renderTracker(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('Apps Script 尚未原地更新新版 Code.gs，目前顯示內建最新快照。', 'info', 4200);
+      toast('Apps Script 尚未原地更新新版 Code.gs，目前顯示內建 12/10 最新實料快照。', 'info', 4200);
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error');
     }
   });
 
   document.getElementById('btn-tk-gmail-sync')?.addEventListener('click', async () => {
-    toast('正在偵測最新寄信報告並更新試算表...', 'info', 2400);
+    toast('正在偵測近 2 日最新寄信報告並更新試算表...', 'info', 2400);
     const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
     if (res.ok) {
       await syncFromCloud({ nocache: true });
-      toast(
-        `已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、群組 ${res.groupRowsUpdated || 0} 筆）`,
-        'success',
-        4200
-      );
+      toast(`已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、出工 ${res.laborUpdated || 0} 筆）`, 'success', 4200);
       renderTracker(container, getState());
     } else {
-      toast(res.error || '請先於試算表 Apps Script 原地更新新版 Code.gs', 'warn', 4200);
+      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.0 Code.gs', 'warn', 4200);
     }
   });
 
@@ -219,11 +390,40 @@ export function renderTracker(container, state) {
     b.addEventListener('click', () => { ui.tab = b.dataset.tkTab; renderTracker(container, getState()); });
   });
 
+  if (ui.tab === 'meetings') {
+    container.querySelectorAll('[data-mtg-pick]').forEach((b) => {
+      b.addEventListener('click', () => { ui.selectedMeetingId = b.dataset.mtgPick; renderTracker(container, getState()); });
+    });
+    document.getElementById('mtg-select')?.addEventListener('change', (e) => { ui.selectedMeetingId = e.target.value; renderTracker(container, getState()); });
+    document.getElementById('mtg-search')?.addEventListener('input', (e) => { ui.mtgSearch = e.target.value; renderTracker(container, getState()); });
+    document.getElementById('btn-mtg-toggle-expand')?.addEventListener('click', () => { ui.expandAllMtgItems = !ui.expandAllMtgItems; renderTracker(container, getState()); });
+    return;
+  }
+
   if (ui.tab === 'todos') {
-    container.querySelectorAll('[data-td-st]').forEach((b) => b.addEventListener('click', () => { ui.statusFilter = b.dataset.tdSt; renderTracker(container, getState()); }));
-    document.getElementById('td-dept')?.addEventListener('change', (e) => { ui.deptFilter = e.target.value; renderTracker(container, getState()); });
-    document.getElementById('td-owner')?.addEventListener('change', (e) => { ui.ownerFilter = e.target.value; renderTracker(container, getState()); });
-    document.getElementById('td-search')?.addEventListener('input', (e) => { ui.search = e.target.value; renderTracker(container, getState()); });
+    container.querySelectorAll('[data-stat-mode]').forEach((b) => b.addEventListener('click', () => { ui.statsMode = b.dataset.statMode; renderTracker(container, getState()); }));
+    document.getElementById('btn-stat-toggle')?.addEventListener('click', () => { ui.statsMode = ui.statsMode === 'hidden' ? 'owner' : 'hidden'; renderTracker(container, getState()); });
+    container.querySelectorAll('[data-stat-pick]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        const [mode, val] = tr.dataset.statPick.split(':');
+        if (mode === 'system') ui.systemFilter = ui.systemFilter === val ? 'ALL' : val;
+        else ui.ownerFilter = ui.ownerFilter === val ? 'ALL' : val;
+        ui.statusFilter = 'ALL';
+        ui.visibleLimit = 60;
+        renderTracker(container, getState());
+      });
+    });
+
+    container.querySelectorAll('[data-td-st]').forEach((b) => b.addEventListener('click', () => { ui.statusFilter = b.dataset.tdSt; ui.visibleLimit = 40; renderTracker(container, getState()); }));
+    document.getElementById('td-dept')?.addEventListener('change', (e) => { ui.deptFilter = e.target.value; ui.visibleLimit = 40; renderTracker(container, getState()); });
+    document.getElementById('td-owner')?.addEventListener('change', (e) => { ui.ownerFilter = e.target.value; ui.visibleLimit = 40; renderTracker(container, getState()); });
+    document.getElementById('td-sys')?.addEventListener('change', (e) => { ui.systemFilter = e.target.value; ui.visibleLimit = 40; renderTracker(container, getState()); });
+    document.getElementById('td-search')?.addEventListener('input', (e) => { ui.search = e.target.value; ui.visibleLimit = 40; renderTracker(container, getState()); });
+    document.getElementById('btn-td-reset')?.addEventListener('click', () => {
+      ui.deptFilter = 'ALL'; ui.ownerFilter = 'ALL'; ui.systemFilter = 'ALL'; ui.search = ''; ui.visibleLimit = 40;
+      renderTracker(container, getState());
+    });
+    document.getElementById('btn-td-more')?.addEventListener('click', () => { ui.visibleLimit += 60; renderTracker(container, getState()); });
 
     document.getElementById('btn-td-xlsx')?.addEventListener('click', () => {
       const rows = [

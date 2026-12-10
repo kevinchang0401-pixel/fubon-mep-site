@@ -4,22 +4,51 @@ import { postToGas } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal } from '../utils.js';
 
 const ui = {
-  cat: 'ALL', // ALL | 合約圖與合約 | 施工圖 | 已送審設備 | 計畫書與教育訓練 | 合約規範
+  cat: 'ALL', // ALL | 工程週報 | 合約圖與合約 | 施工圖 | 已送審設備 | 計畫書與教育訓練 | 合約規範
   floor: 'ALL',
   system: 'ALL',
   search: ''
 };
 
+export function matchDocFloor(doc, targetFloor) {
+  if (!targetFloor || targetFloor === 'ALL') return true;
+  const df = String(doc.floor || '').toUpperCase().trim();
+  const textAll = `${df} ${doc.title || ''} ${doc.folder || ''}`.toUpperCase();
+  if (targetFloor === 'BF') {
+    return df === 'BF' || df === 'BF 筏基' || df === 'BF/B5F' || /\bBF\b|筏基|基礎/.test(textAll);
+  }
+  if (targetFloor === 'RF') {
+    return /^R[1-3]?F$/.test(df) || /\bRF\b|屋突|屋頂/.test(textAll);
+  }
+  if (targetFloor === '8F-11F') {
+    return df === '8F-11F' || ['8F', '9F', '10F', '11F'].includes(df);
+  }
+  if (/^([89]|1[01])F$/.test(targetFloor) && df === '8F-11F') {
+    return true;
+  }
+  if (targetFloor === 'B5F' && df === 'BF/B5F') {
+    return true;
+  }
+  return df === targetFloor.toUpperCase();
+}
+
 export function renderDocs(container, state) {
   const docs = state.docsCatalog || [];
-  const categories = ['ALL', '合約圖與合約', '施工圖', '已送審設備', '計畫書與教育訓練', '合約規範'];
-  const floors = ['ALL', '全區', 'BF/B5F', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', '11F', '12F', '13F', '14F', '15F', '16F', '17F', '18F', '19F', '20F', '21F', '22F', '23F', '24F', '25F', '26F', '27F', 'R1F', 'R2F', 'R3F'];
-  const systems = Array.from(new Set(docs.map((d) => d.system).filter(Boolean)));
+  const categories = ['ALL', '工程週報', '施工圖', '合約圖與合約', '已送審設備', '計畫書與教育訓練', '合約規範'];
+  const floors = [
+    'ALL', '全區', 'BF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F',
+    '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '8F-11F', '9F', '10F',
+    '11F', '12F', '13F', '14F', '15F', '16F', '17F', '18F', '19F', '20F',
+    '21F', '22F', '23F', '24F', '25F', '26F', '27F', 'RF', 'R1F', 'R2F', 'R3F'
+  ];
+
+  const catScoped = ui.cat === 'ALL' ? docs : docs.filter((d) => d.category === ui.cat);
+  const systems = Array.from(new Set(catScoped.map((d) => d.system).filter(Boolean)));
   const isAdmin = Boolean(state.settings.isAdminUnlocked);
 
   const filtered = docs.filter((d) => {
     if (ui.cat !== 'ALL' && d.category !== ui.cat) return false;
-    if (ui.floor !== 'ALL' && d.floor !== ui.floor) return false;
+    if (!matchDocFloor(d, ui.floor)) return false;
     if (ui.system !== 'ALL' && d.system !== ui.system) return false;
     if (ui.search) {
       const q = ui.search.toLowerCase();
@@ -34,7 +63,7 @@ export function renderDocs(container, state) {
     <div class="tabs-bar">
       ${categories.map((c) => `
         <button type="button" class="tab-btn ${ui.cat === c ? 'active' : ''}" data-doc-cat="${c}">
-          ${c === 'ALL' ? `全部文件 (${docs.length})` : `${c} (${docs.filter((d) => d.category === c).length})`}
+          ${c === 'ALL' ? `全部文件 (${docs.length})` : `${c === '工程週報' ? '📊 ' : ''}${c} (${docs.filter((d) => d.category === c).length})`}
         </button>
       `).join('')}
     </div>
@@ -43,24 +72,27 @@ export function renderDocs(container, state) {
       <div class="filter-row" style="justify-content:space-between;">
         <div class="chips-row">
           <select id="doc-flt-floor" class="select">
-            ${floors.map((f) => `<option value="${f}" ${ui.floor === f ? 'selected' : ''}>${f === 'ALL' ? '全部樓層 (B5F–RF)' : f}</option>`).join('')}
+            ${floors.map((f) => {
+              const lbl = f === 'ALL' ? '全部樓層 (BF–RF)' : (f === 'BF' ? 'BF (筏基／基礎層)' : f);
+              return `<option value="${f}" ${ui.floor === f ? 'selected' : ''}>${lbl}</option>`;
+            }).join('')}
           </select>
           <select id="doc-flt-sys" class="select">
-            <option value="ALL">全部系統別</option>
+            <option value="ALL">全部系統別 (${systems.length})</option>
             ${systems.map((s) => `<option value="${escapeHtml(s)}" ${ui.system === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
           </select>
-          <input id="doc-search" class="input" style="min-width:240px;" placeholder="搜尋圖號、CSD、SR送審編號、規範章節..." value="${escapeHtml(ui.search)}" />
+          <input id="doc-search" class="input" style="min-width:240px;" placeholder="搜尋圖號、BF、CSD、週報日期、SR編號..." value="${escapeHtml(ui.search)}" />
         </div>
         <div class="chips-row">
-          <a href="${PROJECT.driveRootUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-navy">📁 開啟 Google Drive 總資料夾 ↗</a>
-          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-doc-add">＋ 新增圖面／文件連結</button>` : `<span class="pill pill-gray">🔒 圖面連結僅管理者可編輯</span>`}
+          <a href="${PROJECT.driveRootUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-navy">📁 Google Drive 總資料夾 ↗</a>
+          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-doc-add">＋ 新增圖面／週報連結</button>` : `<span class="pill pill-gray">🔒 圖面連結僅管理者可編輯</span>`}
         </div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">📁 工程圖面、規範、計畫書與送審文件清冊（符合 ${filtered.length} 筆${filtered.length > 120 ? '，顯示前 120 筆，請搭配篩選縮小範圍' : ''}）</h3>
+        <h3 class="card-title">📁 工程圖面、規範與週報清冊（符合 ${filtered.length} 筆${filtered.length > 120 ? '，顯示前 120 筆，請搭配篩選縮小範圍' : ''}）</h3>
       </div>
 
       <div class="desktop-only">
@@ -72,11 +104,11 @@ export function renderDocs(container, state) {
             <tbody>
               ${shown.length ? shown.map((d) => `
                 <tr>
-                  <td><span class="pill pill-gray">${escapeHtml(d.category)}</span></td>
+                  <td><span class="pill ${d.category === '工程週報' ? 'pill-blue' : 'pill-gray'}">${escapeHtml(d.category)}</span></td>
                   <td class="mono"><strong>${escapeHtml(d.floor || '全區')}</strong></td>
                   <td><span class="pill pill-blue">${escapeHtml(d.system)}</span></td>
                   <td>
-                    <strong>${d.isFolder ? '📁 ' : '📄 '}${escapeHtml(d.title)}</strong>
+                    <strong>${d.isFolder ? '📁 ' : (d.category === '工程週報' ? '📊 ' : '📄 ')}${escapeHtml(d.title)}</strong>
                     ${d.folder ? `<div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(d.folder)}</div>` : ''}
                   </td>
                   <td>
@@ -112,14 +144,18 @@ export function renderDocs(container, state) {
     </div>
   `;
 
-  container.querySelectorAll('[data-doc-cat]').forEach((b) => b.addEventListener('click', () => { ui.cat = b.dataset.docCat; renderDocs(container, state); }));
+  container.querySelectorAll('[data-doc-cat]').forEach((b) => b.addEventListener('click', () => {
+    ui.cat = b.dataset.docCat;
+    ui.system = 'ALL';
+    renderDocs(container, state);
+  }));
   document.getElementById('doc-flt-floor')?.addEventListener('change', (e) => { ui.floor = e.target.value; renderDocs(container, state); });
   document.getElementById('doc-flt-sys')?.addEventListener('change', (e) => { ui.system = e.target.value; renderDocs(container, state); });
   document.getElementById('doc-search')?.addEventListener('input', (e) => { ui.search = e.target.value; renderDocs(container, state); });
 
   document.getElementById('btn-doc-add')?.addEventListener('click', () => {
     openModal({
-      title: '➕ 新增圖面／規範／送審文件連結（管理者）',
+      title: '➕ 新增圖面／規範／週報連結（管理者）',
       maxWidth: '500px',
       bodyHtml: `
         <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-bottom:10px;">

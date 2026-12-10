@@ -3,6 +3,7 @@ import { buildSeedState } from './seed-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
+const SNAPSHOT_VERSION = '2026-12-10-v4.0';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
@@ -80,9 +81,33 @@ export function notifyStateChange(reason = 'update') {
   });
 }
 
+function mergeUpgradedTodos(seedTodos, oldTodos) {
+  if (!Array.isArray(oldTodos) || !oldTodos.length) return seedTodos;
+  const closedByKey = new Map();
+  const seenSeed = new Set();
+  oldTodos.forEach((t) => {
+    if (t && (t.status === '已結案' || (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整'))) {
+      closedByKey.set(`${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, ''), t);
+    }
+  });
+  if (!closedByKey.size) return seedTodos;
+  const merged = seedTodos.map((st) => {
+    const k = `${st.owner || ''}|${st.title || ''}`.replace(/\s+/g, '');
+    seenSeed.add(k);
+    const ov = closedByKey.get(k);
+    return ov ? { ...st, status: ov.status, latestUpdate: ov.latestUpdate || st.latestUpdate, closedAt: ov.closedAt || st.closedAt, updatedBy: ov.updatedBy } : st;
+  });
+  closedByKey.forEach((ov, k) => {
+    if (!seenSeed.has(k)) merged.unshift(ov);
+  });
+  return merged;
+}
+
 function normalizeState(raw) {
   const seed = buildSeedState();
   const s = (raw && typeof raw === 'object') ? raw : {};
+  const needsV4Upgrade = raw && s.snapshotVersion !== SNAPSHOT_VERSION;
+  const fromCompact = Boolean(s._compactDelta);
 
   let legacyUserName = '';
   if (!raw) {
@@ -95,8 +120,49 @@ function normalizeState(raw) {
     } catch (e) {}
   }
 
+  const pickArr = (key, allowUpgrade = false) => {
+    if (allowUpgrade && needsV4Upgrade) return seed[key];
+    return Array.isArray(s[key]) && s[key].length ? s[key] : seed[key];
+  };
+
+  let mergedDiaries = seed.diaries;
+  if (!needsV4Upgrade && !fromCompact && Array.isArray(s.diaries) && s.diaries.length) {
+    mergedDiaries = s.diaries;
+  } else if (Array.isArray(s.diaries) && s.diaries.length) {
+    const map = new Map();
+    seed.diaries.forEach((d) => map.set(d.id, d));
+    s.diaries.forEach((d) => {
+      if (d?.id && !String(d.reporter || '').includes('範例')) map.set(d.id, d);
+    });
+    mergedDiaries = Array.from(map.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+
+  let mergedCalendar = seed.calendarEvents;
+  if (Array.isArray(s.calendarEvents) && s.calendarEvents.length) {
+    if (needsV4Upgrade || fromCompact) {
+      const userCal = s.calendarEvents.filter((c) => String(c.id || '').startsWith('CAL-USR-'));
+      mergedCalendar = [...userCal, ...seed.calendarEvents];
+    } else {
+      mergedCalendar = s.calendarEvents;
+    }
+  }
+
+  let mergedSelfChecks = Array.isArray(s.selfChecks) && s.selfChecks.length ? s.selfChecks : seed.selfChecks;
+  if (needsV4Upgrade) {
+    const validStages = new Set(['進料檢查', '施工完成', '運轉測試']);
+    mergedSelfChecks = mergedSelfChecks.map((sc) => ({
+      ...sc,
+      stage: (sc.stage || []).some((x) => validStages.has(x)) ? sc.stage : ['施工完成']
+    }));
+  }
+
+  const nextTodos = (needsV4Upgrade || fromCompact)
+    ? mergeUpgradedTodos(seed.todos, s.todos)
+    : (Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos);
+
   return {
-    version: 3,
+    version: 4,
+    snapshotVersion: SNAPSHOT_VERSION,
     settings: {
       userName: '現場工程師',
       requirePassword: true,
@@ -104,6 +170,8 @@ function normalizeState(raw) {
       isAdminUnlocked: false,
       activeTemplate: 'office_mep',
       lastSyncAt: '',
+      defaultMailTo: '',
+      defaultMailCc: '',
       ...(legacyUserName ? { userName: legacyUserName } : {}),
       ...(s.settings || {}),
       // Always enforce the project's single fixed official GAS endpoint
@@ -113,20 +181,25 @@ function normalizeState(raw) {
     basementRows: Array.isArray(s.basementRows) && s.basementRows.length ? s.basementRows : seed.basementRows,
     floorPlansMeta: Array.isArray(s.floorPlansMeta) ? s.floorPlansMeta : seed.floorPlansMeta,
     historyRows: Array.isArray(s.historyRows) && s.historyRows.length ? s.historyRows : seed.historyRows,
-    meetings: Array.isArray(s.meetings) && s.meetings.length ? s.meetings : seed.meetings,
-    todos: Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos,
-    groupUpdates: Array.isArray(s.groupUpdates) && s.groupUpdates.length ? s.groupUpdates : seed.groupUpdates,
-    todayHighlights: Array.isArray(s.todayHighlights) && s.todayHighlights.length ? s.todayHighlights : seed.todayHighlights,
-    docsCatalog: Array.isArray(s.docsCatalog) && s.docsCatalog.length ? s.docsCatalog : seed.docsCatalog,
+    meetings: pickArr('meetings', true),
+    todos: nextTodos,
+    groupUpdates: pickArr('groupUpdates', true),
+    todayHighlights: pickArr('todayHighlights', true),
+    calendarEvents: mergedCalendar,
+    vendorLaborLogs: pickArr('vendorLaborLogs', true),
+    submittals: pickArr('submittals', true),
+    qaItems: pickArr('qaItems', true),
+    blockers: pickArr('blockers', true),
+    docsCatalog: seed.docsCatalog,
     equipSpecs: Array.isArray(s.equipSpecs) && s.equipSpecs.length ? s.equipSpecs : seed.equipSpecs,
-    floorEquipment: Array.isArray(s.floorEquipment) && s.floorEquipment.length ? s.floorEquipment : seed.floorEquipment,
+    floorEquipment: seed.floorEquipment,
     adminAuditItems: Array.isArray(s.adminAuditItems) && s.adminAuditItems.length ? s.adminAuditItems : seed.adminAuditItems,
     auditLogs: Array.isArray(s.auditLogs) ? s.auditLogs : seed.auditLogs,
-    diaries: Array.isArray(s.diaries) && s.diaries.length ? s.diaries : seed.diaries,
-    selfChecks: Array.isArray(s.selfChecks) && s.selfChecks.length ? s.selfChecks : seed.selfChecks,
+    diaries: mergedDiaries,
+    selfChecks: mergedSelfChecks,
     customCheckTemplates: Array.isArray(s.customCheckTemplates) ? s.customCheckTemplates : [],
     inspections: Array.isArray(s.inspections) && s.inspections.length ? s.inspections : seed.inspections,
-    defects: Array.isArray(s.defects) && s.defects.length ? s.defects : seed.defects,
+    defects: needsV4Upgrade ? seed.defects : (Array.isArray(s.defects) && s.defects.length ? s.defects : seed.defects),
     pressureMatrix: Array.isArray(s.pressureMatrix) && s.pressureMatrix.length ? s.pressureMatrix : seed.pressureMatrix,
     planNotes: Array.isArray(s.planNotes) ? s.planNotes : seed.planNotes,
     overlayProjects: Array.isArray(s.overlayProjects) ? s.overlayProjects : seed.overlayProjects,
@@ -137,13 +210,23 @@ function normalizeState(raw) {
 }
 
 function persistCompactState(state) {
-  // Always keep memoryState complete, while stripping large static catalogs from localStorage so mobile quota never overflows
-  const compact = { ...state, docsCatalog: [], floorEquipment: [] };
+  // Always keep memoryState complete, while stripping large static snapshots from localStorage so mobile quota never overflows
+  const compact = {
+    ...state,
+    _compactDelta: true,
+    docsCatalog: [],
+    floorEquipment: [],
+    vendorLaborLogs: [],
+    blockers: [],
+    qaItems: [],
+    submittals: [],
+    todos: (state.todos || []).filter((t) => t.status === '已結案' || (t.updatedBy && !String(t.updatedBy).includes('Gmail')))
+  };
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
   } catch (e) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...compact, equipSpecs: [], boardRows: [], basementRows: [] }));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...compact, equipSpecs: [], boardRows: [], basementRows: [], diaries: (state.diaries || []).slice(0, 10) }));
     } catch (e2) {
       console.warn('localStorage quota warning:', e2);
     }

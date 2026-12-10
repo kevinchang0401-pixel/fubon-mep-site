@@ -9,7 +9,7 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v3.5.1'
+  version: 'v4.0.0'
 };
 
 export const BOARD_COLUMNS = [
@@ -114,12 +114,16 @@ export const MEP_MACHINERY = [
 export const NAV_ROUTES = [
   { path: '/',           label: '戰術總覽首頁', short: '首頁',     icon: '🏠', section: 'YKE 指揮中心' },
   { path: '/assistant',  label: 'YKE 專案助理', short: '問助理',   icon: '🤖', section: 'YKE 指揮中心' },
+  { path: '/blockers',   label: '阻礙與時程提醒', short: '阻礙提醒', icon: '🚨', section: 'YKE 指揮中心' },
   { path: '/board',      label: '工地現況看板', short: '現況看板', icon: '📊', section: '工地現場同步' },
   { path: '/tracker',    label: '會議與待辦追蹤', short: '會議待辦', icon: '📌', section: '工地現場同步' },
+  { path: '/calendar',   label: '進料與施工月曆', short: '進料月曆', icon: '📅', section: '工地現場同步' },
   { path: '/diary',      label: '每日施工與出工', short: '每日出工', icon: '📝', section: '工地現場同步' },
-  { path: '/docs',       label: '圖面規範與送審', short: '圖面連結', icon: '📁', section: '工程標準查核' },
-  { path: '/specs',      label: '樓層設備知識庫', short: '設備知識庫', icon: '📚', section: '工程標準查核' },
-  { path: '/self-check', label: '自主檢查 (✓/✗)', short: '自主檢查', icon: '✅', section: '工程標準查核' },
+  { path: '/docs',       label: '圖面・規範・週報', short: '圖面週報', icon: '📁', section: '工程標準與送審' },
+  { path: '/specs',      label: '樓層設備知識庫', short: '設備知識庫', icon: '📚', section: '工程標準與送審' },
+  { path: '/submittals', label: '送審追蹤與歷程', short: '送審追蹤', icon: '📑', section: '工程標準與送審' },
+  { path: '/self-check', label: '自主檢查 (✓/✗)', short: '自主檢查', icon: '✅', section: '工程標準與送審' },
+  { path: '/qa',         label: '品管管制中心', short: '品管中心', icon: '🛡️', section: '品管與缺失' },
   { path: '/inspect',    label: 'WIR 查驗與試壓', short: '查驗試壓', icon: '📋', section: '品管與缺失' },
   { path: '/defects',    label: '缺失改善 NCR', short: '缺失NCR', icon: '⚠️', section: '品管與缺失' },
   { path: '/plans',      label: '平面圖巡查疊圖', short: '平面圖',   icon: '📐', section: '專業工具' },
