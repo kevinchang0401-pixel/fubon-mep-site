@@ -1,7 +1,7 @@
 import { NAV_ROUTES, PROJECT, getStatusLight } from './config.js';
 import { getTemplateMeta } from './templates.js';
 import { getState, saveState, subscribeState, exportBackupJson, importBackupJson } from './storage.js';
-import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus, probeCloudApi } from './api.js';
+import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus, probeCloudApi, removeOfflineQueueItem, clearOfflineQueue } from './api.js';
 import { escapeHtml, toast, openModal, closeModal, downloadBlob, copyText } from './utils.js';
 
 import { renderHome } from './pages/home.js';
@@ -267,12 +267,12 @@ export function openSyncGuideModal() {
         </div>
         <ol style="margin:0;padding-left:1.25rem;display:flex;flex-direction:column;gap:6px;color:var(--text-primary);">
           <li>開啟官方試算表 <strong>「台北富邦_工地現況看板」</strong>，點上方選單 <strong>擴充功能 → Apps Script</strong>。</li>
-          <li>全選清空右側舊版 <span class="mono">Code.gs</span>，貼上最新 <strong>v4.2 Code.gs</strong> 後按儲存（Ctrl+S / Cmd+S）。</li>
+          <li>全選清空右側舊版 <span class="mono">Code.gs</span>，貼上最新 <strong>v4.3 Code.gs</strong> 後按儲存（Ctrl+S / Cmd+S）。</li>
           <li>點右上角 <strong>部署 → 管理部署作業 → 點擊原部署右側「✏️ 編輯（鉛筆）」→ 版本選「建立新版本」→ 點「部署」</strong>（網址維持完全不變！）。</li>
         </ol>
         ${isAdmin ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px;">
-            <button type="button" class="btn btn-primary" id="btn-sg-copy-code">📋 一鍵複製最新版 Code.gs (v4.2)</button>
+            <button type="button" class="btn btn-primary" id="btn-sg-copy-code">📋 一鍵複製最新版 Code.gs (v4.3)</button>
             <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" class="btn">📑 開啟官方試算表 ↗</a>
           </div>
         ` : `
@@ -298,7 +298,7 @@ export function openSyncGuideModal() {
         try {
           const { GAS_CODE_SOURCE } = await import('./gas-source.js');
           const ok = await copyText(GAS_CODE_SOURCE);
-          toast(ok ? '已複製最新版 v4.2 Code.gs 完整程式碼！請至 Apps Script 貼上並「建立新版本」部署。' : '複製失敗', ok ? 'success' : 'error', 4800);
+          toast(ok ? '已複製最新版 v4.3 Code.gs 完整程式碼！請至 Apps Script 貼上並「建立新版本」部署。' : '複製失敗', ok ? 'success' : 'error', 4800);
         } catch (err) {
           toast('載入 Code.gs 失敗：' + (err.message || err), 'error');
         }
@@ -321,12 +321,109 @@ export function openSyncGuideModal() {
           toast(`🎉 連線成功！已自動補傳 ${f.flushed} 筆變更至 Google 試算表`, f.remaining === 0 ? 'success' : 'warn', 4200);
         } else {
           await syncFromCloud({ nocache: true });
-          toast(`🎉 已連線新版雲端 API（${p.service || 'v4.2'}）`, 'success', 3600);
+          toast(`🎉 已連線新版雲端 API（${p.service || 'v4.3'}）`, 'success', 3600);
         }
         closeModal();
       });
     }
   });
+}
+
+function describeQueueItem(item) {
+  const p = item?.payload || {};
+  const act = String(p.action || '').trim();
+  if (act === 'updateTodoStatus') {
+    const td = p.todo || {};
+    return {
+      kind: '待辦狀態更新',
+      title: `${td.owner || '主辦'}｜${td.title || td.id || '待辦項目'}`,
+      detail: `目標狀態：${td.status || '—'}${td.latestUpdate ? ` · ${String(td.latestUpdate).slice(0, 48)}` : ''}`
+    };
+  }
+  if (act === 'updateBoardCell') {
+    return { kind: '現況看板更新', title: `${p['樓層'] || ''} ${p['區域'] || ''}`, detail: p['目前現況'] || p['備註'] || '' };
+  }
+  if (act === 'updateBasementCell') {
+    return { kind: '地下室看板更新', title: `${p['樓層'] || ''} ${p['區域'] || ''}`, detail: p['目前現況'] || p['備註'] || '' };
+  }
+  if (act === 'saveRecord') {
+    return { kind: `儲存 ${p.sheetName || p.sheet || '紀錄'}`, title: p.record?.title || p.record?.id || p.record?.date || '工地紀錄', detail: p.record?.status || '' };
+  }
+  if (act === 'deleteSelfCheck') {
+    return { kind: '刪除自主檢查', title: p.id || '檢查表', detail: p.createdBy || '' };
+  }
+  return { kind: act || '離線操作', title: item?.qid || '暫存項目', detail: '' };
+}
+
+export function openPendingQueueModal() {
+  const renderList = () => {
+    const curState = getState();
+    const q = curState.offlineQueue || [];
+    const isAdmin = Boolean(curState.settings.isAdminUnlocked);
+    const hasAdminErr = q.some((it) => String(it.lastError || '').includes('管理者'));
+    openModal({
+      title: `📋 待同步試算表明細（共 ${q.length} 筆）`,
+      maxWidth: '640px',
+      bodyHtml: `
+        <div style="display:flex;flex-direction:column;gap:10px;font-size:0.85rem;">
+          <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid var(--border);color:var(--text-secondary);line-height:1.55;">
+            這裡列出尚未成功寫入 Google 試算表的本機變更與失敗原因。若為舊版已移出清單的歷史待辦或需管理者權限的項目，您可先解鎖管理者、或直接移除單筆／清空無效暫存。
+          </div>
+          ${q.length ? q.map((item) => {
+            const info = describeQueueItem(item);
+            return `
+              <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#fff;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="pill pill-blue">${escapeHtml(info.kind)}</span>
+                    <span class="mono" style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(item.queuedAt || '')}</span>
+                  </div>
+                  <div style="font-weight:700;color:var(--brand-navy);">${escapeHtml(info.title)}</div>
+                  ${info.detail ? `<div style="font-size:0.8rem;color:var(--text-secondary);">${escapeHtml(info.detail)}</div>` : ''}
+                  ${item.lastError ? `<div style="font-size:0.78rem;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:4px 8px;border-radius:6px;">⚠️ 失敗原因：${escapeHtml(item.lastError)}</div>` : ''}
+                </div>
+                <button type="button" class="btn btn-sm btn-ghost" data-rm-qid="${escapeHtml(item.qid)}" title="移除此筆暫存">🗑️ 移除</button>
+              </div>
+            `;
+          }).join('') : '<div style="text-align:center;padding:24px;color:var(--text-muted);">✅ 目前已無任何待補傳暫存！</div>'}
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn" id="btn-pq-close">關閉</button>
+        ${q.length ? `<button type="button" class="btn btn-danger" id="btn-pq-clear">🗑️ 清空失效暫存</button>` : ''}
+        ${(!isAdmin && hasAdminErr) ? `<button type="button" class="btn btn-navy" id="btn-pq-unlock">🔑 管理者解鎖</button>` : ''}
+        ${q.length ? `<button type="button" class="btn btn-primary" id="btn-pq-retry">☁️ 重新補傳全部</button>` : ''}
+      `,
+      onMount: () => {
+        document.getElementById('btn-pq-close')?.addEventListener('click', closeModal);
+        document.getElementById('btn-pq-unlock')?.addEventListener('click', () => { closeModal(); openUnlockModal(); });
+        document.querySelectorAll('[data-rm-qid]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            removeOfflineQueueItem(btn.dataset.rmQid);
+            toast('已從待補傳明細移除該筆項目', 'info', 2400);
+            if (getState().offlineQueue?.length) renderList();
+            else closeModal();
+          });
+        });
+        document.getElementById('btn-pq-clear')?.addEventListener('click', () => {
+          clearOfflineQueue();
+          toast('已清空本機待補傳暫存（不影響試算表已寫入資料）', 'info', 3000);
+          closeModal();
+        });
+        document.getElementById('btn-pq-retry')?.addEventListener('click', async () => {
+          const r = await flushOfflineQueue();
+          if (r.remaining === 0) {
+            toast(`🎉 已全數補傳 ${r.flushed} 筆至 Google 試算表！`, 'success', 3600);
+            closeModal();
+          } else {
+            toast(`已補傳 ${r.flushed} 筆，仍有 ${r.remaining} 筆失敗（請見下方紅色原因）`, 'warn', 4200);
+            renderList();
+          }
+        });
+      }
+    });
+  };
+  renderList();
 }
 
 function renderSyncBanner(state) {
@@ -345,16 +442,20 @@ function renderSyncBanner(state) {
       ${qLen > 0
         ? (cloudStatus === 'pending_upgrade'
           ? `⏳ 尚有 <strong>${qLen} 筆</strong>待辦／工地變更暫存本機（試算表 Apps Script 尚未更新新版 Code.gs，暫無法寫回雲端）。`
-          : `⏳ 尚有 <strong>${qLen} 筆</strong>離線變更待同步至 Google 試算表。`)
+          : (cloudStatus === 'connected'
+            ? `⚠️ 尚有 <strong>${qLen} 筆</strong>本機變更尚未寫入 Google 試算表（可能項目已由新版彙報結案移出或需檢視失敗原因）。`
+            : `⏳ 尚有 <strong>${qLen} 筆</strong>離線變更待同步至 Google 試算表。`))
         : ''}
     </div>
     ${qLen > 0 && navigator.onLine ? `
       <div class="chips-row">
-        <button type="button" class="btn btn-sm btn-navy" id="btn-flush-queue">☁️ 測試連線並補傳</button>
-        <button type="button" class="btn btn-sm btn-primary" id="btn-open-sync-guide">🛠️ 30 秒開通同步</button>
+        <button type="button" class="btn btn-sm btn-navy" id="btn-flush-queue">☁️ ${cloudStatus === 'connected' ? '立即重試補傳' : '測試連線並補傳'}</button>
+        <button type="button" class="btn btn-sm" id="btn-open-pending-queue">📋 查看這 ${qLen} 筆明細</button>
+        ${cloudStatus === 'pending_upgrade' ? `<button type="button" class="btn btn-sm btn-primary" id="btn-open-sync-guide">🛠️ 30 秒開通同步</button>` : ''}
       </div>
     ` : ''}
   `;
+  document.getElementById('btn-open-pending-queue')?.addEventListener('click', openPendingQueueModal);
   document.getElementById('btn-open-sync-guide')?.addEventListener('click', openSyncGuideModal);
   document.getElementById('btn-flush-queue')?.addEventListener('click', async () => {
     const res = await flushOfflineQueue();
@@ -363,8 +464,11 @@ function renderSyncBanner(state) {
       openSyncGuideModal();
     } else if (res.offline) {
       toast('目前無網路連線，待連線後自動補傳', 'warn');
+    } else if (res.remaining > 0) {
+      toast(`已補傳 ${res.flushed} 筆，尚餘 ${res.remaining} 筆失敗（開啟明細查看原因）`, 'warn', 4200);
+      openPendingQueueModal();
     } else {
-      toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+      toast(`✅ 已補傳 ${res.flushed} 筆，全部同步完成！`, 'success');
     }
   });
 }

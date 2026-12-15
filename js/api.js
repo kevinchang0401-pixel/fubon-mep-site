@@ -43,7 +43,7 @@ export function getQueueEntityKey(payload) {
   }
   if (act === 'updateBoardCell') return `board:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
   if (act === 'updateBasementCell') return `basement:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
-  if (act === 'saveRecord') return `rec:${payload.sheet || ''}:${payload.record?.id || ''}`;
+  if (act === 'saveRecord') return `rec:${payload.sheetName || payload.sheet || ''}:${payload.record?.id || ''}`;
   if (act === 'deleteSelfCheck') return `delsc:${payload.id || ''}`;
   return null;
 }
@@ -77,6 +77,76 @@ export function getPendingEntityKeys(state = getState()) {
     }
   });
   return keys;
+}
+
+export function removeOfflineQueueItem(qid) {
+  saveState((prev) => ({
+    ...prev,
+    offlineQueue: (prev.offlineQueue || []).filter((it) => it.qid !== qid)
+  }), 'queue');
+}
+
+export function clearOfflineQueue() {
+  saveState((prev) => ({
+    ...prev,
+    offlineQueue: []
+  }), 'queue');
+}
+
+function classifyTaipeiWeatherBucket(recs) {
+  if (!recs || !recs.length) return '多雲';
+  const maxW = Math.max(...recs.map((r) => r.wind || 0));
+  const maxP = Math.max(...recs.map((r) => r.prec || 0));
+  const sumP = recs.reduce((a, r) => a + (r.prec || 0), 0);
+  const codes = recs.map((r) => r.code);
+  if (maxW >= 62) return '颱風';
+  if (codes.some((c) => c === 65 || c === 82 || c >= 95) || maxP >= 7.5 || sumP >= 15) return '大雨';
+  if (codes.some((c) => (c >= 51 && c <= 67) || c === 80 || c === 81) || sumP >= 0.5) return '雨';
+  if (codes.some((c) => c === 3 || c === 45 || c === 48)) return '陰';
+  if (codes.some((c) => c === 2)) return '多雲';
+  return '晴';
+}
+
+export async function fetchTaipeiWeather(isoDate) {
+  const cleanIso = String(isoDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanIso)) {
+    return { ok: false, error: '日期格式不正確' };
+  }
+  const targetMs = new Date(`${cleanIso}T00:00:00+08:00`).getTime();
+  const diffDays = Math.floor((Date.now() - targetMs) / 86400000);
+  const url = diffDays > 12
+    ? `https://archive-api.open-meteo.com/v1/archive?latitude=25.0418&longitude=121.5435&start_date=${cleanIso}&end_date=${cleanIso}&hourly=weather_code,precipitation,temperature_2m,wind_speed_10m&timezone=Asia%2FTaipei`
+    : `https://api.open-meteo.com/v1/forecast?latitude=25.0418&longitude=121.5435&past_days=14&forecast_days=3&hourly=weather_code,precipitation,temperature_2m,wind_speed_10m&timezone=Asia%2FTaipei`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const h = data?.hourly || {};
+    const times = h.time || [];
+    const codes = h.weather_code || [];
+    const precs = h.precipitation || [];
+    const temps = h.temperature_2m || [];
+    const winds = h.wind_speed_10m || [];
+    const am = [], pm = [], dayTemps = [];
+    for (let i = 0; i < times.length; i++) {
+      const ts = String(times[i] || '');
+      if (!ts.startsWith(cleanIso) || codes[i] === null || codes[i] === undefined) continue;
+      const hr = parseInt(ts.slice(11, 13), 10);
+      const rec = { code: Number(codes[i]), prec: Number(precs[i] || 0), wind: Number(winds[i] || 0) };
+      if (hr >= 8 && hr <= 12) am.push(rec);
+      else if (hr >= 13 && hr <= 17) pm.push(rec);
+      if (hr >= 7 && hr <= 18 && temps[i] !== null && temps[i] !== undefined) dayTemps.push(Number(temps[i]));
+    }
+    if (!am.length && !pm.length) {
+      return { ok: false, error: `${cleanIso} 尚無台北逐時氣象資料` };
+    }
+    const weatherAM = classifyTaipeiWeatherBucket(am.length ? am : pm);
+    const weatherPM = classifyTaipeiWeatherBucket(pm.length ? pm : am);
+    const weatherTemp = dayTemps.length ? `${Math.round(Math.min(...dayTemps))}°C～${Math.round(Math.max(...dayTemps))}°C` : '';
+    return { ok: true, date: cleanIso, weatherAM, weatherPM, weatherTemp, source: 'Open-Meteo 台北即時氣象' };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
 }
 
 export async function probeCloudApi() {
@@ -308,13 +378,23 @@ export async function syncFromCloud({ nocache = false } = {}) {
             actual: Number(l.actual || 0)
           });
         });
+        const optNum = (v) => (v === '' || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
         next.diaries = cloudDiaries.map((d) => {
           const prevD = seedById.get(d.id);
           const entriesFromLabor = d.date ? laborByDate.get(d.date) : null;
-          if (entriesFromLabor && entriesFromLabor.length) {
-            return { ...d, vendorEntries: entriesFromLabor };
-          }
-          return (!d.vendorEntries && prevD?.vendorEntries) ? { ...d, vendorEntries: prevD.vendorEntries } : d;
+          const base = (entriesFromLabor && entriesFromLabor.length)
+            ? { ...d, vendorEntries: entriesFromLabor }
+            : ((!d.vendorEntries && prevD?.vendorEntries) ? { ...d, vendorEntries: prevD.vendorEntries } : d);
+          return {
+            ...base,
+            weatherTemp: base.weatherTemp || prevD?.weatherTemp || '',
+            mgmtEng: optNum(base.mgmtEng) ?? optNum(prevD?.mgmtEng),
+            mgmtQa: optNum(base.mgmtQa) ?? optNum(prevD?.mgmtQa),
+            mgmtHse: optNum(base.mgmtHse) ?? optNum(prevD?.mgmtHse),
+            mgmtTotal: optNum(base.mgmtTotal) ?? optNum(prevD?.mgmtTotal),
+            workerTotal: optNum(base.workerTotal) ?? optNum(prevD?.workerTotal),
+            workerMgmtRatio: optNum(base.workerMgmtRatio) ?? optNum(prevD?.workerMgmtRatio)
+          };
         });
       }
       if (Array.isArray(data.selfChecks) && data.selfChecks.length) {
@@ -463,7 +543,7 @@ export async function flushOfflineQueue() {
           if (td.owner && td.title) flushedTodoKeys.add(`${td.owner}|${td.title}`.replace(/\s+/g, ''));
         }
       } else {
-        remaining.push(item);
+        remaining.push({ ...item, lastError: (r && r.error) || '試算表寫入驗證未通過' });
       }
     });
   } else {
@@ -477,7 +557,7 @@ export async function flushOfflineQueue() {
           if (td.owner && td.title) flushedTodoKeys.add(`${td.owner}|${td.title}`.replace(/\s+/g, ''));
         }
       } else {
-        remaining.push(item);
+        remaining.push({ ...item, lastError: (res && res.error) || '寫入失敗' });
       }
     }
   }
@@ -500,7 +580,12 @@ export async function flushOfflineQueue() {
   if (flushed > 0) {
     await syncFromCloud({ nocache: true });
   }
-  return { flushed, remaining: remaining.length, pendingUpgrade: false };
+  return {
+    flushed,
+    remaining: remaining.length,
+    errors: remaining.map((x) => ({ qid: x.qid, error: x.lastError || '未知錯誤' })),
+    pendingUpgrade: false
+  };
 }
 
 export async function verifyEditorPassword(password) {

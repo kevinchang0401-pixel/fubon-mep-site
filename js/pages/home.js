@@ -83,9 +83,9 @@ export function renderHome(container, state) {
       href: '#/diary',
       icon: '👷',
       bg: '#dcfce7',
-      title: '施工日報 & 廠商累計出工',
-      desc: '自動從 Gmail 帶入每日分廠商／分工作項預計與實際人數，每日累積並統計各廠商出工總表。',
-      meta: `已彙整 ${laborDays} 日出工 • 本機/雲端寄送`
+      title: '施工日報・管理職比值＆天候',
+      desc: '優先同步正式「出工人數」信件、自動抓取台北當天天氣，並納入工程/品管/工安人數與每日工班÷管理職比值。',
+      meta: `已彙整 ${laborDays} 日出工 • 即時天候與比值分析`
     },
     {
       href: '#/docs',
@@ -133,7 +133,7 @@ export function renderHome(container, state) {
     <section class="hero-banner">
       <div>
         <div class="ark-pillars">
-          <span>YKE ARK v4.2</span>
+          <span>YKE ARK v4.3</span>
           <span>•</span>
           <span>ACTIVE 積極主動</span>
           <span>•</span>

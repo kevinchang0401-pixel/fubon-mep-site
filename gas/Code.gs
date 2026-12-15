@@ -1,6 +1,6 @@
 /**
  * ==========================================================================
- * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.2)
+ * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.3)
  * --------------------------------------------------------------------------
  * 100% 向下相容原「台北富邦_工地現況看板」試算表並維持完全相同 /exec 部署網址：
  *   Spreadsheet ID: 15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI
@@ -9,10 +9,10 @@
  * 原地升級維持原 /exec 網址方式：
  *   Apps Script -> 部署 -> 管理部署作業 -> 點擊原部署「編輯（鉛筆）」-> 版本選「建立新版本」-> 部署
  *
- * v4.2 重大升級：
- *   1. 全功能擴充工作表：進料與設備月曆、每日廠商出工統計、送審追蹤紀錄、品管管制總表、阻礙與時程提醒（一行一條）
- *   2. 近 2 日 Gmail 自動偵測引擎升級：修正工項含 `/` 誤切與早期間接小計補齊、待辦依「主辦＋標題」備援比對
- *   3. 新增 batchSync 批次補傳 API，手機／電腦離線暫存待辦變更可於更新後一次全量寫回試算表
+ * v4.3 重大升級：
+ *   1. 出工與管理職雙軌優先：優先讀取 2～3 日正式「出工人數」信件，自動帶入工程／品管／工安人數與每日「工班÷管理職比值」，並整合「YKE出工比對」預計人數
+ *   2. 即時抓台北天氣：整合 Open-Meteo 台北逐時氣象自動回填早晚天候與溫度區間
+ *   3. 強化 batchSync／待辦模糊＋封存結案比對（徹底消除過時暫存卡關）
  * ==========================================================================
  */
 
@@ -42,7 +42,7 @@ const EXT_SCHEMAS = {
   '樓層設備知識庫': ['id', 'system', 'subSystem', 'category', 'name', 'spec', 'unit', 'qty100R2', 'qtyAdd', 'floorsJson', 'floorSummary', 'acceptanceRule', 'minVal', 'maxVal', 'measureUnit', 'checkTemplateId'],
   '管理者校正警示': ['id', 'severity', 'source', 'issue', 'suggestion', 'status'],
   '後台歷史備份': ['備份時間', '工作表', '鍵值', '動作', '操作角色', '操作者', '變更前舊值', '變更後新值'],
-  '每日紀錄': ['id', 'date', 'weatherAM', 'weatherPM', 'workStatus', 'workforceJson', 'machineryJson', 'workDone', 'issues', 'tomorrowPlan', 'reporter', 'photosJson', 'updatedAt'],
+  '每日紀錄': ['id', 'date', 'weatherAM', 'weatherPM', 'workStatus', 'workforceJson', 'machineryJson', 'workDone', 'issues', 'tomorrowPlan', 'reporter', 'photosJson', 'updatedAt', 'weatherTemp', 'mgmtEng', 'mgmtQa', 'mgmtHse', 'mgmtTotal', 'workerTotal', 'workerMgmtRatio'],
   '自主檢查': ['id', 'code', 'templateId', 'title', 'system', 'floor', 'location', 'vendor', 'subVendor', 'date', 'stage', 'itemsJson', 'failCount', 'status', 'inspector', 'reviewer', 'updatedAt', 'createdBy'],
   '查驗紀錄': ['id', 'wirNo', 'title', 'system', 'floor', 'date', 'inspector', 'instrumentNo', 'result', 'itemsJson', 'notes', 'updatedAt'],
   '缺失改善': ['id', 'ncrNo', 'source', 'system', 'floor', 'location', 'vendor', 'description', 'dueDate', 'status', 'fixNote', 'closedDate', 'beforePhoto', 'afterPhoto', 'updatedAt'],
@@ -88,7 +88,7 @@ function runSetupAutoEmailSyncMenu() {
 function showGmailSyncStatusMenu() {
   const meta = getGmailSyncMeta_();
   SpreadsheetApp.getUi().alert(
-    '🔍 YKE 寄信自動同步狀態 (v4.2)\n\n' +
+    '🔍 YKE 寄信自動同步狀態 (v4.3)\n\n' +
     '• 背景排程啟用：' + (meta.triggerEnabledAt || '尚未啟用（請點擊「⚡ 啟用寄信自動更新」）') + '\n' +
     '• 最近信件同步：' + (meta.lastSyncAt || '尚無紀錄') + '\n' +
     '• 最近同步統計：' + (meta.lastSyncCounts || '—') + '\n' +
@@ -284,7 +284,7 @@ function doGet(e) {
       '<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0b151e;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;}' +
       '.card{background:#132333;border:1px solid #00b894;border-radius:14px;padding:28px;max-width:420px;width:100%;}' +
       'a.btn{display:inline-block;margin-top:16px;padding:12px 24px;background:#00b894;color:#0b151e;font-weight:800;border-radius:8px;text-decoration:none;}</style>' +
-      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.2 已啟動</h2>' +
+      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.3 已啟動</h2>' +
       '<p>本網址已升級為高速 PWA 平台並繼續連動本試算表資料庫，正在前往最新系統畫面...</p>' +
       '<a class="btn" href="' + SITE_URL + '">立即進入 YKE 工程助理 ↗</a></div>' +
       '<script>try{window.top.location.replace("' + SITE_URL + '");}catch(err){window.location.href="' + SITE_URL + '";}</script>' +
@@ -297,7 +297,7 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      service: 'YKE-EPC-Y2225701-API-v4.2',
+      service: 'YKE-EPC-Y2225701-API-v4.3',
       timestamp: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss')
     });
   }
@@ -496,6 +496,12 @@ function doPost(e) {
       return jsonOut_(res);
     }
 
+    if (action === 'syncLaborFromGmail') {
+      const res = syncLaborAndWeatherOnly_(ss, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
     if (action === 'batchSync') {
       const items = Array.isArray(body.items) ? body.items : [];
       const results = [];
@@ -505,7 +511,7 @@ function doPost(e) {
         const it = items[i] || {};
         const subAct = String(it.action || '').trim();
         const subActor = String(it.actorName || it['更新者'] || actor || '現場人員').trim();
-        const subAdmin = it.password !== undefined ? isAdminPasswordValid_(ss, it.password) : adminValid;
+        const subAdmin = it.password ? isAdminPasswordValid_(ss, it.password) : adminValid;
         try {
           const r = dispatchFieldPostAction_(ss, subAct, it, subActor, subAdmin);
           results.push(r);
@@ -568,6 +574,29 @@ function dispatchFieldPostAction_(ss, action, body, actor, adminValid) {
   }
   if (action === 'deleteSelfCheck') {
     return handleDeleteSelfCheck_(ss, body, actor, adminValid);
+  }
+  if (action === 'sendReport') {
+    return handleSendReport_(ss, body);
+  }
+  if (action === 'adminSaveTemplate') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleAdminSaveTemplate_(ss, body.template, actor);
+  }
+  if (action === 'adminSaveDoc') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleUpsertExt_(ss, '圖面規範連結', body.doc, '管理者', actor);
+  }
+  if (action === 'adminSaveSpec') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleUpsertExt_(ss, '設備管材規格標準', body.spec, '管理者', actor);
+  }
+  if (action === 'adminSaveFloorEquip') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleUpsertExt_(ss, '樓層設備知識庫', body.item, '管理者', actor);
+  }
+  if (action === 'adminSaveAudit') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleUpsertExt_(ss, '管理者校正警示', body.item, '管理者', actor);
   }
   return { ok: false, error: 'Unsupported field POST action: ' + action };
 }
@@ -634,6 +663,15 @@ function handleUpdateTodoStatus_(ss, todo, actor, adminValid) {
   };
   const targetNorm = (todo.owner && todo.title) ? normKey(todo.owner, todo.title) : '';
 
+  const cleanFuzzy = function (s) {
+    return String(s || '')
+      .replace(/（共同[:：][^）]*）/g, '')
+      .replace(/（相關日期[:：][^）]*）/g, '')
+      .replace(/[\s｜|（）()、，,。:：\-]/g, '');
+  };
+  const targetOwner = String(todo.owner || '').trim();
+  const targetFuzzy = (targetOwner && todo.title) ? cleanFuzzy(todo.title) : '';
+
   let targetRow = -1;
   for (let r = 1; r < data.length; r++) {
     if (id && String(data[r][0] || '').trim() === id) {
@@ -649,7 +687,30 @@ function handleUpdateTodoStatus_(ss, todo, actor, adminValid) {
       }
     }
   }
+  if (targetRow === -1 && targetOwner && targetFuzzy.length >= 6) {
+    for (let r = 1; r < data.length; r++) {
+      if (String(data[r][2] || '').trim() !== targetOwner) continue;
+      const dbFuzzy = cleanFuzzy(data[r][6]);
+      if (!dbFuzzy) continue;
+      if (
+        dbFuzzy.indexOf(targetFuzzy) >= 0 ||
+        targetFuzzy.indexOf(dbFuzzy) >= 0 ||
+        (dbFuzzy.length >= 10 && targetFuzzy.length >= 10 && dbFuzzy.substring(0, 12) === targetFuzzy.substring(0, 12))
+      ) {
+        targetRow = r + 1;
+        break;
+      }
+    }
+  }
   if (targetRow === -1) {
+    if (String(todo.status || '').trim() === '已結案') {
+      appendAuditBackup_(
+        ss, '主辦待辦事項', id || (targetOwner + '|' + String(todo.title || '').substring(0, 30)),
+        '離線結案封存', adminValid ? '管理者' : '現場更新', String(todo.updatedBy || actor || '現場更新').trim(),
+        '原待辦已由最新信件結案移除', '狀態:已結案 | 進度:' + String(todo.latestUpdate || '').trim()
+      );
+      return { ok: true, id: id || 'ARCHIVED', status: '已結案', archived: true };
+    }
     if (!adminValid) throw new Error('現場人員僅能更新既有待辦狀態與結案進度，不可擅自新增項目');
     return handleUpsertExt_(ss, '主辦待辦事項', todo, '管理者', actor);
   }
@@ -1376,9 +1437,216 @@ function parseSubmittalsFromText_(text) {
   return out;
 }
 
+function parseLaborMgmtFromText_(txt) {
+  const clean = String(txt || '').replace(/\r/g, '');
+  if (clean.indexOf('洋基工務') < 0 && clean.indexOf('洋基工程') < 0 && clean.indexOf('管理職總出工') < 0) {
+    return null;
+  }
+  const em = clean.match(/洋基(?:工務|工程)[：:]\s*(\d*)/);
+  const hm = clean.match(/洋基工安[：:]\s*(\d*)/);
+  const qm = clean.match(/洋基品管[：:]\s*(\d*)/);
+  const mtm = clean.match(/管理職(?:總出工)?[：:]\s*(\d+)/);
+  if (!em && !hm && !qm && !mtm) return null;
+  const eng = em ? (em[1] ? parseInt(em[1], 10) : 0) : 0;
+  const qa = qm ? (qm[1] ? parseInt(qm[1], 10) : 0) : 0;
+  const hse = hm ? (hm[1] ? parseInt(hm[1], 10) : 0) : 0;
+  const total = mtm ? parseInt(mtm[1], 10) : (eng + qa + hse);
+  return { mgmtEng: eng, mgmtQa: qa, mgmtHse: hse, mgmtTotal: total };
+}
+
+function inferVendorOwner_(vName) {
+  if (/^(樺憶|旭恩|台信|騰駿|愛得力|維效)$/.test(vName)) return '張之謙';
+  if (/^(森築|上豐)$/.test(vName)) return '陳威翰';
+  return '劉宏凱';
+}
+
+function classifyWeatherBucket_(recs) {
+  if (!recs || !recs.length) return '多雲';
+  let maxW = 0, maxP = 0, sumP = 0;
+  const codes = [];
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i];
+    if (r.wind > maxW) maxW = r.wind;
+    if (r.prec > maxP) maxP = r.prec;
+    sumP += r.prec;
+    codes.push(r.code);
+  }
+  if (maxW >= 62) return '颱風';
+  for (let i = 0; i < codes.length; i++) {
+    if (codes[i] === 65 || codes[i] === 82 || codes[i] >= 95) return '大雨';
+  }
+  if (maxP >= 7.5 || sumP >= 15) return '大雨';
+  for (let i = 0; i < codes.length; i++) {
+    const c = codes[i];
+    if ((c >= 51 && c <= 67) || c === 80 || c === 81) return '雨';
+  }
+  if (sumP >= 0.5) return '雨';
+  for (let i = 0; i < codes.length; i++) {
+    if (codes[i] === 3 || codes[i] === 45 || codes[i] === 48) return '陰';
+  }
+  for (let i = 0; i < codes.length; i++) {
+    if (codes[i] === 2) return '多雲';
+  }
+  return '晴';
+}
+
+function fetchTaipeiWeatherMap_(needArchiveBeforeIso) {
+  const out = {};
+  try {
+    const cache = CacheService.getScriptCache();
+    const cached = cache.get('yke_taipei_weather_v1');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && (!needArchiveBeforeIso || parsed[needArchiveBeforeIso])) return parsed;
+    }
+    const sources = [];
+    const fcUrl = 'https://api.open-meteo.com/v1/forecast?latitude=25.0418&longitude=121.5435&past_days=14&forecast_days=2&hourly=weather_code,precipitation,temperature_2m,wind_speed_10m&timezone=Asia%2FTaipei';
+    const fcRes = UrlFetchApp.fetch(fcUrl, { muteHttpExceptions: true });
+    if (fcRes.getResponseCode() === 200) sources.push(JSON.parse(fcRes.getContentText()));
+    if (needArchiveBeforeIso) {
+      const archEnd = Utilities.formatDate(new Date(Date.now() - 3 * 86400000), 'Asia/Taipei', 'yyyy-MM-dd');
+      const archUrl = 'https://archive-api.open-meteo.com/v1/archive?latitude=25.0418&longitude=121.5435&start_date=' + needArchiveBeforeIso + '&end_date=' + archEnd + '&hourly=weather_code,precipitation,temperature_2m,wind_speed_10m&timezone=Asia%2FTaipei';
+      const archRes = UrlFetchApp.fetch(archUrl, { muteHttpExceptions: true });
+      if (archRes.getResponseCode() === 200) sources.unshift(JSON.parse(archRes.getContentText()));
+    }
+    const byDay = {};
+    for (let sIdx = 0; sIdx < sources.length; sIdx++) {
+      const h = (sources[sIdx] && sources[sIdx].hourly) ? sources[sIdx].hourly : {};
+      const times = h.time || [], codes = h.weather_code || [], precs = h.precipitation || [], temps = h.temperature_2m || [], winds = h.wind_speed_10m || [];
+      for (let i = 0; i < times.length; i++) {
+        if (codes[i] === null || codes[i] === undefined) continue;
+        const ts = String(times[i]);
+        const dt = ts.substring(0, 10);
+        const hr = parseInt(ts.substring(11, 13), 10);
+        if (!byDay[dt]) byDay[dt] = { am: [], pm: [], temps: [] };
+        const rec = { code: Number(codes[i]), prec: Number(precs[i] || 0), wind: Number(winds[i] || 0) };
+        if (hr >= 8 && hr <= 12) byDay[dt].am.push(rec);
+        else if (hr >= 13 && hr <= 17) byDay[dt].pm.push(rec);
+        if (hr >= 7 && hr <= 18 && temps[i] !== null && temps[i] !== undefined) byDay[dt].temps.push(Number(temps[i]));
+      }
+    }
+    for (let dt in byDay) {
+      const info = byDay[dt];
+      let tStr = '';
+      if (info.temps.length) {
+        let minT = info.temps[0], maxT = info.temps[0];
+        for (let k = 1; k < info.temps.length; k++) {
+          if (info.temps[k] < minT) minT = info.temps[k];
+          if (info.temps[k] > maxT) maxT = info.temps[k];
+        }
+        tStr = Math.round(minT) + '°C～' + Math.round(maxT) + '°C';
+      }
+      out[dt] = {
+        weatherAM: classifyWeatherBucket_(info.am),
+        weatherPM: classifyWeatherBucket_(info.pm),
+        weatherTemp: tStr
+      };
+    }
+    try { cache.put('yke_taipei_weather_v1', JSON.stringify(out), 21600); } catch (ce) {}
+  } catch (err) {}
+  return out;
+}
+
+function parseOfficialLaborMessages_(msgs, botPlannedMap, botOwnerMap) {
+  const byDate = {};
+  const knownVendors = ['樺憶', '旭恩', '森築', '宏旺', '西門子', '北鑫', '台信', '騰駿', '愛得力', '上豐', '海達', '登沁', '維效', '連承', '丞成', '匯喬'];
+  for (let mIdx = 0; mIdx < msgs.length; mIdx++) {
+    const msg = msgs[mIdx];
+    const subj = msg.getSubject() || '';
+    const ym = subj.match(/(202\d)(\d{2})(\d{2})/);
+    let isoDate = '';
+    if (ym) {
+      isoDate = ym[1] + '-' + ym[2] + '-' + ym[3];
+    } else {
+      const md = subj.match(/(\d{1,2})\/(\d{1,2})/);
+      if (!md) continue;
+      isoDate = Utilities.formatDate(msg.getDate(), 'Asia/Taipei', 'yyyy') + '-' + ('0' + md[1]).slice(-2) + '-' + ('0' + md[2]).slice(-2);
+    }
+    if (byDate[isoDate]) continue;
+    const rawLines = getMessagePlainText_(msg).replace(/\r/g, '').split('\n');
+    let startIdx = 0;
+    for (let i = 0; i < rawLines.length; i++) {
+      const l = rawLines[i].trim();
+      if (/^11[45]\/\d{1,2}\/\d{1,3}/.test(l) || /^洋基(?:工務|工程)[：:]/.test(l)) {
+        startIdx = i;
+        break;
+      }
+    }
+    let eng = null, qa = null, hse = null, mgmtTot = null;
+    const dayItems = [];
+    let curV = '', curSys = '', acc = [];
+    for (let i = startIdx; i < rawLines.length; i++) {
+      const ln = rawLines[i].trim();
+      if (!ln) continue;
+      if (ln.indexOf('─') === 0 || ln.indexOf('Cell phone') >= 0 || ln.indexOf('MVP' + 'N') >= 0 || ln.toLowerCase().indexOf('e-mail:') >= 0 || ln.indexOf('[cid:') === 0) break;
+      const em = ln.match(/^洋基(?:工務|工程)[：:]\s*(\d*)/);
+      if (em) { eng = em[1] ? parseInt(em[1], 10) : 0; continue; }
+      const hm = ln.match(/^洋基工安[：:]\s*(\d*)/);
+      if (hm) { hse = hm[1] ? parseInt(hm[1], 10) : 0; continue; }
+      const qm = ln.match(/^洋基品管[：:]\s*(\d*)/);
+      if (qm) { qa = qm[1] ? parseInt(qm[1], 10) : 0; continue; }
+      const mtm = ln.match(/^管理職(?:總出工)?[：:]\s*(\d+)/);
+      if (mtm) { mgmtTot = parseInt(mtm[1], 10); continue; }
+      if (/^(?:廠商(?:總出工)?|總出工)[：:]\s*\d+/.test(ln) || ln.indexOf('===') === 0 || /^11[45]\//.test(ln) || ln.indexOf('值班') === 0) continue;
+
+      const fm = ln.match(/^(?:出工)?廠商[：:]\s*(.+)$/);
+      if (fm) {
+        const rawV = fm[1].trim();
+        const sp = rawV.match(/^([^\s]+)\s+(.+)$/);
+        if (sp) {
+          curV = scrubContactInfo_(sp[1]);
+          curSys = scrubContactInfo_(sp[2]);
+        } else {
+          curV = '';
+          for (let kv = 0; kv < knownVendors.length; kv++) {
+            if (rawV.indexOf(knownVendors[kv]) === 0) { curV = knownVendors[kv]; break; }
+          }
+          if (!curV) curV = rawV.substring(0, 3);
+          curSys = scrubContactInfo_(rawV.substring(curV.length).trim() || inferSystemFromText_(rawV));
+        }
+        acc = [];
+        continue;
+      }
+      if (curV) {
+        const cm = ln.match(/^(?:作業)?人數[：:]\s*(\d+)/);
+        if (cm) {
+          const actual = parseInt(cm[1], 10);
+          const wTxt = scrubContactInfo_(acc.join('、')) || (curSys + '現場施工');
+          const key = isoDate + '|' + curV + '|' + curSys;
+          const wildKey = '*|' + curV + '|' + curSys;
+          const planned = botPlannedMap[key] || 0;
+          const owner = botOwnerMap[key] || botOwnerMap[wildKey] || inferVendorOwner_(curV);
+          dayItems.push({ owner: owner, vendor: curV, system: curSys, workItem: wTxt, planned: planned, actual: actual, diff: actual - planned });
+          curV = ''; curSys = ''; acc = [];
+        } else {
+          const cw = ln.replace(/^(?:施作樓層及工項|施作樓層)\s*[：:]\s*/g, '').trim();
+          if (cw) acc.push(cw);
+        }
+      }
+    }
+    if (!dayItems.length) continue;
+    if (qa === null && (eng !== null || hse !== null)) qa = 0;
+    if (eng === null && (qa !== null || hse !== null)) eng = 0;
+    if (hse === null && (eng !== null || qa !== null)) hse = 0;
+    if (mgmtTot === null && eng !== null) mgmtTot = eng + qa + hse;
+    byDate[isoDate] = {
+      isoDate: isoDate,
+      subject: scrubContactInfo_(subj),
+      reporter: 'Gmail 正式出工人數信件 自動匯入',
+      items: dayItems,
+      mgmtEng: eng,
+      mgmtQa: qa,
+      mgmtHse: hse,
+      mgmtTotal: mgmtTot
+    };
+  }
+  return byDate;
+}
+
 function parseLaborFromMessages_(msgs) {
-  const rows = [];
-  const diaryMap = {};
+  const byDate = {};
+  const plannedMap = {};
+  const ownerMap = {};
   const seenDates = {};
   for (let mIdx = 0; mIdx < msgs.length; mIdx++) {
     const msg = msgs[mIdx];
@@ -1393,6 +1661,7 @@ function parseLaborFromMessages_(msgs) {
     seenDates[isoDate] = true;
 
     const txt = getMessagePlainText_(msg);
+    const mgmt = parseLaborMgmtFromText_(txt);
     const lines = txt.split('\n');
     let curOwner = '專案施工';
     const dayItems = [];
@@ -1490,14 +1759,14 @@ function parseLaborFromMessages_(msgs) {
       for (let i = 0; i < rLines.length; i++) {
         const s = rLines[i].trim().replace(/^[・•]\s*/, '');
         if (!s || s.indexOf('===') === 0 || s.indexOf('洋基') === 0 || /^11[45]\//.test(s) || s.indexOf('管理職總出工') === 0 || s.indexOf('廠商總出工') === 0) continue;
-        const fm = s.match(/^廠商[：:]\s*([^\s]+)\s*(.*)$/);
+        const fm = s.match(/^(?:出工)?廠商[：:]\s*([^\s]+)\s*(.*)$/);
         if (fm) { curV = scrubContactInfo_(fm[1]); curSys = scrubContactInfo_(fm[2] || inferSystemFromText_(curV)); acc = []; continue; }
         if (curV) {
           const cm = s.match(/^(?:作業)?人數[：:]\s*(\d+)/);
           if (cm) {
             const actual = parseInt(cm[1], 10);
             const wTxt = acc.join('、') || (curSys + '現場施工');
-            const vOwn = /^(旭恩|樺憶|台信|騰駿|愛得力|維效)$/.test(curV) ? '張之謙' : (/^(森築|上豐)$/.test(curV) ? '陳威翰' : '劉宏凱');
+            const vOwn = inferVendorOwner_(curV);
             dayItems.push({ owner: vOwn, vendor: curV, system: curSys, workItem: scrubContactInfo_(wTxt), planned: 0, actual: actual, diff: actual });
             curV = ''; curSys = ''; acc = [];
           } else {
@@ -1508,14 +1777,72 @@ function parseLaborFromMessages_(msgs) {
       }
     }
 
+    if (dayItems.length) {
+      for (let k = 0; k < dayItems.length; k++) {
+        const it = dayItems[k];
+        const pk = isoDate + '|' + it.vendor + '|' + it.system;
+        plannedMap[pk] = (plannedMap[pk] || 0) + it.planned;
+        if (it.owner) {
+          ownerMap[pk] = it.owner;
+          ownerMap['*|' + it.vendor + '|' + it.system] = it.owner;
+        }
+      }
+      byDate[isoDate] = {
+        isoDate: isoDate,
+        subject: scrubContactInfo_(subj),
+        reporter: 'Gmail YKE出工比對 自動匯入',
+        items: dayItems,
+        mgmtEng: mgmt ? mgmt.mgmtEng : null,
+        mgmtQa: mgmt ? mgmt.mgmtQa : null,
+        mgmtHse: mgmt ? mgmt.mgmtHse : null,
+        mgmtTotal: mgmt ? mgmt.mgmtTotal : null
+      };
+    }
+  }
+  return { byDate: byDate, plannedMap: plannedMap, ownerMap: ownerMap };
+}
+
+function syncLaborAndWeatherOnly_(ss, who, preFetched) {
+  const nowFullStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const officialMsgs = (preFetched && preFetched.officialMsgs) || getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數") newer_than:45d', 40);
+  const botMsgs = (preFetched && preFetched.botMsgs) || getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 40);
+
+  const botRes = parseLaborFromMessages_(botMsgs);
+  const officialByDate = parseOfficialLaborMessages_(officialMsgs, botRes.plannedMap, botRes.ownerMap);
+  const allDatesMap = {};
+  for (let dt in botRes.byDate) allDatesMap[dt] = true;
+  for (let dt in officialByDate) allDatesMap[dt] = true;
+  const allDates = Object.keys(allDatesMap).sort(function (a, b) { return b.localeCompare(a); });
+  if (!allDates.length) return { ok: true, laborUpdated: 0, diariesUpdated: 0, officialCount: 0, latestDate: '' };
+
+  const oldestIso = allDates[allDates.length - 1];
+  const weatherMap = fetchTaipeiWeatherMap_(oldestIso);
+
+  const laborRows = [];
+  const dSheet = ensureExtSheet_(ss, '每日紀錄');
+  const existingDiaries = readSheetObjects_(dSheet, ['date']);
+  const existingDiaryIds = {};
+  for (let i = 0; i < existingDiaries.length; i++) existingDiaryIds[existingDiaries[i].date] = existingDiaries[i];
+
+  let diariesUpdated = 0;
+  let officialCount = 0;
+
+  for (let dIdx = 0; dIdx < allDates.length; dIdx++) {
+    const isoDt = allDates[dIdx];
+    const useOfficial = Boolean(officialByDate[isoDt]);
+    const dayObj = useOfficial ? officialByDate[isoDt] : botRes.byDate[isoDt];
+    if (useOfficial) officialCount += 1;
+
     const wfObj = {};
     const workLines = [];
-    for (let k = 0; k < dayItems.length; k++) {
-      const it = dayItems[k];
-      rows.push([
-        'LAB-' + isoDate + '-' + (k + 1 < 10 ? '0' : '') + (k + 1),
-        isoDate, it.owner, it.vendor, it.system, it.workItem,
-        String(it.planned), String(it.actual), String(it.diff), subj
+    let workerTotal = 0;
+    for (let k = 0; k < dayObj.items.length; k++) {
+      const it = dayObj.items[k];
+      workerTotal += Number(it.actual || 0);
+      laborRows.push([
+        'LAB-' + isoDt + '-' + (k + 1 < 10 ? '0' : '') + (k + 1),
+        isoDt, it.owner, it.vendor, it.system, it.workItem,
+        String(it.planned), String(it.actual), String(it.diff), dayObj.subject
       ]);
       if (it.actual > 0 || it.planned > 0) {
         const kName = it.vendor + '(' + it.system + ')';
@@ -1525,17 +1852,54 @@ function parseLaborFromMessages_(msgs) {
         workLines.push('• ' + it.vendor + ' ' + it.system + '（' + it.actual + '人）：' + it.workItem);
       }
     }
-    if (dayItems.length) {
-      diaryMap[isoDate] = {
-        id: 'DIARY-' + isoDate,
-        date: isoDate,
+
+    const exD = existingDiaryIds[isoDt];
+    if (!exD || String(exD.reporter || '').indexOf('Gmail') >= 0) {
+      const wInfo = weatherMap[isoDt];
+      const wAM = wInfo ? wInfo.weatherAM : (exD ? exD.weatherAM : '晴');
+      const wPM = wInfo ? wInfo.weatherPM : (exD ? exD.weatherPM : '多雲');
+      const wTemp = wInfo && wInfo.weatherTemp ? wInfo.weatherTemp : (exD ? exD.weatherTemp || '' : '');
+      const mgmtTotal = dayObj.mgmtTotal;
+      const ratio = (mgmtTotal && mgmtTotal > 0) ? String(Number((workerTotal / mgmtTotal).toFixed(2))) : '';
+      handleUpsertExt_(ss, '每日紀錄', {
+        id: 'DIARY-' + isoDt,
+        date: isoDt,
+        weatherAM: wAM,
+        weatherPM: wPM,
+        weatherTemp: wTemp,
+        workStatus: exD ? exD.workStatus : '正常施工',
         workforceJson: JSON.stringify(wfObj),
+        machineryJson: exD ? exD.machineryJson : '["電動高空作業車 (剪刀車)","管道電動試壓泵","電焊機 / 氬焊機"]',
         workDone: workLines.join('\n'),
-        reporter: 'Gmail YKE出工比對 自動匯入'
-      };
+        issues: useOfficial ? ('依 Gmail 正式出工人數（' + dayObj.subject + '）與即時天氣自動匯入') : '依 Gmail YKE出工比對與即時天氣自動匯入',
+        tomorrowPlan: exD ? exD.tomorrowPlan : '',
+        reporter: dayObj.reporter,
+        photosJson: exD ? exD.photosJson : '[]',
+        mgmtEng: dayObj.mgmtEng === null || dayObj.mgmtEng === undefined ? '' : String(dayObj.mgmtEng),
+        mgmtQa: dayObj.mgmtQa === null || dayObj.mgmtQa === undefined ? '' : String(dayObj.mgmtQa),
+        mgmtHse: dayObj.mgmtHse === null || dayObj.mgmtHse === undefined ? '' : String(dayObj.mgmtHse),
+        mgmtTotal: mgmtTotal === null || mgmtTotal === undefined ? '' : String(mgmtTotal),
+        workerTotal: String(workerTotal),
+        workerMgmtRatio: ratio,
+        updatedAt: nowFullStr
+      }, 'Gmail出工及天氣同步', who);
+      diariesUpdated += 1;
     }
   }
-  return { rows: rows, diaryMap: diaryMap };
+
+  if (laborRows.length > 0) {
+    const labSheet = ensureExtSheet_(ss, '每日廠商出工統計');
+    const lOut = [EXT_SCHEMAS['每日廠商出工統計']].concat(laborRows);
+    labSheet.clearContents();
+    labSheet.getRange(1, 1, lOut.length, lOut[0].length).setValues(lOut);
+  }
+  return {
+    ok: true,
+    laborUpdated: laborRows.length,
+    diariesUpdated: diariesUpdated,
+    officialCount: officialCount,
+    latestDate: allDates[0]
+  };
 }
 
 function parseCalendarAndQaFromText_(text, existingUserCal) {
@@ -1676,7 +2040,8 @@ function syncDailyGeminiReportsFromGmail(actor, opts) {
   const daily1Msg = getLatestGmailBySubject_(baseQuery + 'subject:"每日彙報(1"');
   const qaCalMsg = getLatestGmailBySubject_(baseQuery + 'subject:"富邦品管與時程月曆"');
   const blk14Msg = getLatestGmailBySubject_(baseQuery + 'subject:"富邦14天機電時程與樓層障礙提醒"');
-  const laborMsgs = getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:30d', 30);
+  const officialLaborMsgs = getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數") newer_than:45d', 40);
+  const laborMsgs = getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 40);
 
   const curSig = [
     mtgMsg ? mtgMsg.getId() : '',
@@ -1684,6 +2049,7 @@ function syncDailyGeminiReportsFromGmail(actor, opts) {
     todo2AMsg ? todo2AMsg.getId() : '',
     todo2BMsg ? todo2BMsg.getId() : '',
     qaCalMsg ? qaCalMsg.getId() : '',
+    officialLaborMsgs.length ? officialLaborMsgs[0].getId() : '',
     laborMsgs.length ? laborMsgs[0].getId() : ''
   ].join('|');
 
@@ -1746,43 +2112,9 @@ function syncDailyGeminiReportsFromGmail(actor, opts) {
     todosMerged = mergedTodos.length;
   }
 
-  // 3. Daily Labor Logs & Auto-populate 每日紀錄
-  if (laborMsgs.length > 0) {
-    const labRes = parseLaborFromMessages_(laborMsgs);
-    if (labRes.rows.length > 0) {
-      const labSheet = ensureExtSheet_(ss, '每日廠商出工統計');
-      const lOut = [EXT_SCHEMAS['每日廠商出工統計']].concat(labRes.rows);
-      labSheet.clearContents();
-      labSheet.getRange(1, 1, lOut.length, lOut[0].length).setValues(lOut);
-      laborUpdated = labRes.rows.length;
-
-      const dSheet = ensureExtSheet_(ss, '每日紀錄');
-      const existingDiaries = readSheetObjects_(dSheet, ['date']);
-      const existingDiaryIds = {};
-      for (let i = 0; i < existingDiaries.length; i++) existingDiaryIds[existingDiaries[i].date] = existingDiaries[i];
-      for (let isoDt in labRes.diaryMap) {
-        const exD = existingDiaryIds[isoDt];
-        if (!exD || String(exD.reporter || '').indexOf('Gmail') >= 0) {
-          const dmObj = labRes.diaryMap[isoDt];
-          handleUpsertExt_(ss, '每日紀錄', {
-            id: dmObj.id,
-            date: dmObj.date,
-            weatherAM: exD ? exD.weatherAM : '晴',
-            weatherPM: exD ? exD.weatherPM : '多雲',
-            workStatus: exD ? exD.workStatus : '正常施工',
-            workforceJson: dmObj.workforceJson,
-            machineryJson: exD ? exD.machineryJson : '["電動高空作業車 (剪刀車)","管道電動試壓泵"]',
-            workDone: dmObj.workDone,
-            issues: exD ? exD.issues : '由 Gmail YKE出工比對自動帶入',
-            tomorrowPlan: exD ? exD.tomorrowPlan : '',
-            reporter: dmObj.reporter,
-            photosJson: exD ? exD.photosJson : '[]',
-            updatedAt: nowFullStr
-          }, 'Gmail出工自動同步', who);
-        }
-      }
-    }
-  }
+  // 3. Daily Labor Logs (Priority 1: Official 出工人數 + Management + Open-Meteo Weather)
+  const labSyncRes = syncLaborAndWeatherOnly_(ss, who, { officialMsgs: officialLaborMsgs, botMsgs: laborMsgs });
+  laborUpdated = labSyncRes.laborUpdated || 0;
 
   // 4. Calendar & QA 4-sections (strictly preserve user-created CAL-USR-* items!)
   if (qaCalMsg) {

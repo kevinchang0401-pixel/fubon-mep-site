@@ -3,7 +3,7 @@ import { buildSeedState } from './seed-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
-const SNAPSHOT_VERSION = '2026-12-15-v4.2';
+const SNAPSHOT_VERSION = '2026-12-15-v4.3';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
@@ -91,7 +91,7 @@ function queueEntityKeyForStorage(payload) {
   }
   if (act === 'updateBoardCell') return `board:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
   if (act === 'updateBasementCell') return `basement:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
-  if (act === 'saveRecord') return `rec:${payload.sheet || ''}:${payload.record?.id || ''}`;
+  if (act === 'saveRecord') return `rec:${payload.sheetName || payload.sheet || ''}:${payload.record?.id || ''}`;
   if (act === 'deleteSelfCheck') return `delsc:${payload.id || ''}`;
   return null;
 }

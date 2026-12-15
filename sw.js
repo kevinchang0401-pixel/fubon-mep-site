@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yke-epc-y2225701-v4.2.0';
+const CACHE_NAME = 'yke-epc-y2225701-v4.3.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com') || url.hostname.includes('drive.google.com')) {
+  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com') || url.hostname.includes('drive.google.com') || url.hostname.includes('open-meteo.com')) {
     return;
   }
 

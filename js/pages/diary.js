@@ -1,6 +1,6 @@
 import { getTemplateMeta } from '../templates.js';
 import { getState, saveState } from '../storage.js';
-import { postToGas, syncFromCloud } from '../api.js';
+import { postToGas, syncFromCloud, fetchTaipeiWeather } from '../api.js';
 import {
   escapeHtml, toast, todayIso, nowTimestamp, compressImageFile, exportWorkbook
 } from '../utils.js';
@@ -23,7 +23,25 @@ function getDiaryTotalMen(d) {
   if (Array.isArray(d.vendorEntries) && d.vendorEntries.length) {
     return d.vendorEntries.reduce((acc, v) => acc + Number(v.actual || 0), 0);
   }
+  const wt = Number(d.workerTotal);
+  if (Number.isFinite(wt) && wt > 0) return wt;
   return Object.values(d.workforce || {}).reduce((acc, v) => acc + Number(v || 0), 0);
+}
+
+function getDiaryMgmtBreakdown(d) {
+  const toOptNum = (v) => (v === '' || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
+  const eng = toOptNum(d?.mgmtEng);
+  const qa = toOptNum(d?.mgmtQa);
+  const hse = toOptNum(d?.mgmtHse);
+  const explicitTot = toOptNum(d?.mgmtTotal);
+  const hasParts = eng !== null || qa !== null || hse !== null;
+  const total = hasParts ? ((eng || 0) + (qa || 0) + (hse || 0)) : explicitTot;
+  return { eng, qa, hse, total };
+}
+
+function formatRatioValue(workers, mgmtTotal) {
+  if (!mgmtTotal || mgmtTotal <= 0 || !Number.isFinite(workers)) return '—';
+  return String(Number((workers / mgmtTotal).toFixed(2)));
 }
 
 function syncVendorMapToWorkforce(d) {
@@ -43,8 +61,13 @@ function makeEmptyDiary(dateStr, userName) {
     date: dateStr,
     weatherAM: '晴',
     weatherPM: '多雲',
+    weatherTemp: '',
     workStatus: '正常施工',
     workforce: {},
+    mgmtEng: 0,
+    mgmtQa: 0,
+    mgmtHse: 0,
+    mgmtTotal: 0,
     vendorEntries: [
       { owner: '張之謙', vendor: '樺憶', system: '空調', workItem: '平面配管', planned: 0, actual: 0 },
       { owner: '張之謙', vendor: '旭恩', system: '給排水', workItem: '排水／廁所配管', planned: 0, actual: 0 },
@@ -65,6 +88,8 @@ function makeEmptyDiary(dateStr, userName) {
 
 function buildDiaryEmailHtml(d) {
   const totalMen = getDiaryTotalMen(d);
+  const mgmt = getDiaryMgmtBreakdown(d);
+  const ratioStr = formatRatioValue(totalMen, mgmt.total);
   const vendorTable = (Array.isArray(d.vendorEntries) && d.vendorEntries.length)
     ? `
       <table>
@@ -87,8 +112,8 @@ function buildDiaryEmailHtml(d) {
 
   return `
     <h2>洋基工程 YKE｜台北富邦產險總部 (Y2225701) — 每日施工日報與出工明細</h2>
-    <p><strong>施工日期：</strong>${escapeHtml(d.date)} ｜ <strong>天候：</strong>上午 ${escapeHtml(d.weatherAM)} ／ 下午 ${escapeHtml(d.weatherPM)} ｜ <strong>工況：</strong>${escapeHtml(d.workStatus)}</p>
-    <p><strong>本日總出工：</strong>${totalMen} 人</p>
+    <p><strong>施工日期：</strong>${escapeHtml(d.date)} ｜ <strong>天候：</strong>上午 ${escapeHtml(d.weatherAM)} ／ 下午 ${escapeHtml(d.weatherPM)}${d.weatherTemp ? `（${escapeHtml(d.weatherTemp)}）` : ''} ｜ <strong>工況：</strong>${escapeHtml(d.workStatus)}</p>
+    <p><strong>本日工班出工：</strong>${totalMen} 人 ｜ <strong>洋基管理職：</strong>${mgmt.total !== null ? `${mgmt.total} 人（工程 ${mgmt.eng ?? 0}／品管 ${mgmt.qa ?? 0}／工安 ${mgmt.hse ?? 0}）` : '未紀錄'} ｜ <strong>工班／管理職比值：</strong>${ratioStr}</p>
     ${vendorTable}
     <p><strong>使用機具：</strong>${escapeHtml((d.machinery || []).join('、') || '無')}</p>
     <hr/>
@@ -104,13 +129,16 @@ function buildDiaryEmailHtml(d) {
 
 function buildDiaryPlainText(d) {
   const totalMen = getDiaryTotalMen(d);
+  const mgmt = getDiaryMgmtBreakdown(d);
+  const ratioStr = formatRatioValue(totalMen, mgmt.total);
   const vLines = (d.vendorEntries || [])
     .filter((v) => Number(v.actual || 0) > 0 || Number(v.planned || 0) > 0)
     .map((v) => `・${v.vendor} (${v.system})｜${v.workItem}｜預計 ${v.planned || 0} / 實際 ${v.actual || 0} 人`)
     .join('\n');
   return [
     `【台北富邦 Y2225701 每日施工日報 (${d.date})】`,
-    `天候：上午${d.weatherAM}／下午${d.weatherPM}｜工況：${d.workStatus}｜實際總出工：${totalMen} 人`,
+    `天候：上午${d.weatherAM}／下午${d.weatherPM}${d.weatherTemp ? `（${d.weatherTemp}）` : ''}｜工況：${d.workStatus}`,
+    `工班實出：${totalMen} 人｜管理職：${mgmt.total !== null ? `${mgmt.total} 人（工程${mgmt.eng ?? 0}/品管${mgmt.qa ?? 0}/工安${mgmt.hse ?? 0}）` : '未紀錄'}｜工班/管理職比值：${ratioStr}`,
     '',
     '【分廠商實際出工明細】',
     vLines || '（無）',
@@ -181,13 +209,42 @@ function renderCumulativeStatsHtml(state) {
     if (Number(x.actual || 0) > 0) dt.vendors.push(`${x.vendor}:${x.actual}`);
   });
 
+  const diaryMetaByDate = new Map();
+  (state.diaries || []).forEach((d) => {
+    if (!d?.date) return;
+    diaryMetaByDate.set(d.date, {
+      weatherAM: d.weatherAM || '',
+      weatherPM: d.weatherPM || '',
+      weatherTemp: d.weatherTemp || '',
+      mgmt: getDiaryMgmtBreakdown(d)
+    });
+  });
+
   const vendorRows = Array.from(vendorAgg.values())
     .map((v) => ({ ...v, dayCount: v.days.size, avg: v.days.size ? (v.actual / v.days.size).toFixed(1) : '0.0' }))
     .sort((a, b) => b.actual - a.actual);
   const grandActual = vendorRows.reduce((acc, r) => acc + r.actual, 0);
   const grandPlanned = vendorRows.reduce((acc, r) => acc + r.planned, 0);
   const owners = Array.from(new Set(allEntries.map((e) => e.owner).filter(Boolean)));
-  const dailyList = Array.from(dailyTotals.values()).sort((a, b) => b.date.localeCompare(a.date));
+  const dailyList = Array.from(dailyTotals.values()).sort((a, b) => b.date.localeCompare(a.date)).map((dl) => {
+    const meta = diaryMetaByDate.get(dl.date) || {};
+    const mgmt = meta.mgmt || { eng: null, qa: null, hse: null, total: null };
+    return {
+      ...dl,
+      weatherAM: meta.weatherAM || '',
+      weatherPM: meta.weatherPM || '',
+      weatherTemp: meta.weatherTemp || '',
+      mgmt,
+      ratioStr: formatRatioValue(dl.actual, mgmt.total)
+    };
+  });
+  const ratioDays = dailyList.filter((d) => d.mgmt?.total > 0);
+  const avgRatio = ratioDays.length
+    ? String(Number((ratioDays.reduce((a, d) => a + d.actual / d.mgmt.total, 0) / ratioDays.length).toFixed(2)))
+    : '—';
+  const avgMgmt = ratioDays.length
+    ? String(Number((ratioDays.reduce((a, d) => a + d.mgmt.total, 0) / ratioDays.length).toFixed(1)))
+    : '—';
 
   return {
     scoped,
@@ -220,17 +277,17 @@ function renderCumulativeStatsHtml(state) {
         <div class="kpi-card" style="border-top:3px solid #0284c7;">
           <span class="kpi-label">📅 統計工作日數</span>
           <span class="kpi-value" style="color:#0284c7;">${dailyList.length} 天</span>
-          <span class="kpi-foot">每日自動由 Gmail 出工比對入檔</span>
+          <span class="kpi-foot">優先同步正式「出工人數」信件＋即時天氣</span>
         </div>
         <div class="kpi-card" style="border-top:3px solid var(--brand-navy);">
-          <span class="kpi-label">🏭 統計協力廠商／系統數</span>
-          <span class="kpi-value" style="color:var(--brand-navy);">${vendorRows.length} 組</span>
-          <span class="kpi-foot">依廠商與工項精準拆帳統計</span>
+          <span class="kpi-label">⚖️ 平均工班／管理職比值</span>
+          <span class="kpi-value" style="color:var(--brand-navy);">${avgRatio}</span>
+          <span class="kpi-foot">${ratioDays.length} 天含管理職（平均 ${avgMgmt} 人/日）</span>
         </div>
         <div class="kpi-card" style="border-top:3px solid var(--status-amber);">
           <span class="kpi-label">📊 日均現場總人數</span>
           <span class="kpi-value" style="color:var(--status-amber);">${dailyList.length ? Math.round(grandActual / dailyList.length) : 0} 人/日</span>
-          <span class="kpi-foot">最新 ${dailyList[0]?.date || '-'} 實出 ${dailyList[0]?.actual || 0} 人</span>
+          <span class="kpi-foot">最新 ${dailyList[0]?.date || '-'} 工班 ${dailyList[0]?.actual || 0} 人 · 比值 ${dailyList[0]?.ratioStr || '—'}</span>
         </div>
       </section>
 
@@ -268,19 +325,26 @@ function renderCumulativeStatsHtml(state) {
       </div>
 
       <div class="card">
-        <div class="card-header"><h3 class="card-title">📅 每日自動儲存出工歷史明細 (${dailyList.length} 天)</h3></div>
-        <div class="table-scroll-wrap" style="max-height:360px;border:none;">
+        <div class="card-header"><h3 class="card-title">📅 每日出工・管理職（工程/品管/工安）・比值明細 (${dailyList.length} 天)</h3></div>
+        <div class="table-scroll-wrap" style="max-height:380px;border:none;">
           <table class="data-table">
-            <thead><tr><th>施工日期</th><th>預計人數</th><th>實際出工</th><th>差異</th><th>各廠商出工分佈</th></tr></thead>
+            <thead><tr><th>施工日期</th><th>天候(早/晚)</th><th>預計</th><th>工班實出</th><th>管理職(工/品/安)</th><th>工班÷管理職</th><th>各廠商出工分佈</th></tr></thead>
             <tbody>
               ${dailyList.map((dl) => {
                 const diff = dl.actual - dl.planned;
+                const mg = dl.mgmt;
+                const mgText = mg && mg.total !== null
+                  ? `${mg.total}人 (${mg.eng ?? 0}/${mg.qa ?? 0}/${mg.hse ?? 0})`
+                  : '—';
+                const wText = dl.weatherAM ? `${dl.weatherAM}/${dl.weatherPM}${dl.weatherTemp ? ` ${dl.weatherTemp}` : ''}` : '—';
                 return `
                   <tr>
                     <td class="mono"><strong>${escapeHtml(dl.date)}</strong></td>
+                    <td style="font-size:0.78rem;white-space:nowrap;">${escapeHtml(wText)}</td>
                     <td class="mono">${dl.planned || '—'}</td>
-                    <td class="mono"><strong>${dl.actual} 人</strong></td>
-                    <td class="mono"><span class="pill ${diff >= 0 ? 'pill-green' : 'pill-red'}">${dl.planned ? `${diff >= 0 ? '+' : ''}${diff}` : '無預計'}</span></td>
+                    <td class="mono"><strong>${dl.actual} 人</strong>${dl.planned ? ` <span style="font-size:0.72rem;color:${diff >= 0 ? 'var(--status-green)' : 'var(--status-red)'};">(${diff >= 0 ? '+' : ''}${diff})</span>` : ''}</td>
+                    <td class="mono" style="font-size:0.8rem;">${escapeHtml(mgText)}</td>
+                    <td class="mono">${dl.ratioStr !== '—' ? `<span class="pill pill-blue">${escapeHtml(dl.ratioStr)}</span>` : '—'}</td>
                     <td style="font-size:0.8rem;">${escapeHtml(dl.vendors.join('、') || '—')}</td>
                   </tr>
                 `;
@@ -313,7 +377,7 @@ export function renderDiary(container, state) {
     container.innerHTML = `
       <div class="tabs-bar">
         <button type="button" class="tab-btn ${ui.tab === 'daily' ? 'active' : ''}" data-dl-tab="daily">📝 每日施工日報與分廠商出工</button>
-        <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計出工統計總表 (${sorted.length}天)</button>
+        <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計・管理職比值總表 (${sorted.length}天)</button>
       </div>
       ${bodyHtml}
     `;
@@ -323,9 +387,10 @@ export function renderDiary(container, state) {
     document.getElementById('cum-owner-flt')?.addEventListener('change', (e) => { ui.cumOwnerFilter = e.target.value; renderDiary(container, getState()); });
     document.getElementById('btn-cum-xlsx')?.addEventListener('click', () => {
       exportWorkbook([
+        { name: '每日出工與管理比值', rows: [['日期', '上午天候', '下午天候', '氣溫', '工班預計', '工班實出', '管理職工程', '管理職品管', '管理職工安', '管理職合計', '工班÷管理職比值', '各廠商分佈'], ...cumData.dailyList.map((dl) => [dl.date, dl.weatherAM, dl.weatherPM, dl.weatherTemp, dl.planned, dl.actual, dl.mgmt?.eng ?? '', dl.mgmt?.qa ?? '', dl.mgmt?.hse ?? '', dl.mgmt?.total ?? '', dl.ratioStr, dl.vendors.join('、')])] },
         { name: '廠商累計統計', rows: [['廠商', '系統', '主辦', '出工天數', '累計預計', '累計實際', '日均人數'], ...cumData.vendorRows.map((v) => [v.vendor, v.system, v.owner, v.dayCount, v.planned, v.actual, v.avg])] },
         { name: '每日廠商明細', rows: [['日期', '主辦', '廠商', '系統', '施作工項', '預計', '實際', '差異'], ...cumData.scoped.map((x) => [x.date, x.owner, x.vendor, x.system, x.workItem, x.planned, x.actual, x.diff])] }
-      ], `YKE_台北富邦Y2225701_廠商累計出工統計_${todayIso()}.xlsx`);
+      ], `YKE_台北富邦Y2225701_出工與管理比值統計_${todayIso()}.xlsx`);
     });
     return;
   }
@@ -333,11 +398,13 @@ export function renderDiary(container, state) {
   const vendorEntries = Array.isArray(draft.vendorEntries) ? draft.vendorEntries : [];
   const totalMen = getDiaryTotalMen(draft);
   const totalPlanned = vendorEntries.reduce((a, v) => a + Number(v.planned || 0), 0);
+  const mgmtInfo = getDiaryMgmtBreakdown(draft);
+  const ratioStr = formatRatioValue(totalMen, mgmtInfo.total);
 
   container.innerHTML = `
     <div class="tabs-bar">
       <button type="button" class="tab-btn ${ui.tab === 'daily' ? 'active' : ''}" data-dl-tab="daily">📝 每日施工日報與分廠商出工</button>
-      <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計出工統計總表 (${sorted.length}天)</button>
+      <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計・管理職比值總表 (${sorted.length}天)</button>
     </div>
 
     <div class="split-2col">
@@ -353,12 +420,17 @@ export function renderDiary(container, state) {
           </div>
           ${sorted.map((item) => {
             const men = getDiaryTotalMen(item);
+            const itemMgmt = getDiaryMgmtBreakdown(item);
+            const itemRatio = formatRatioValue(men, itemMgmt.total);
             const active = item.id === selectedId;
             return `
               <button type="button" class="btn" data-diary-id="${escapeHtml(item.id)}"
                 style="justify-content:space-between;width:100%;text-align:left;${active ? 'border-color:var(--brand-ark-dark);background:var(--brand-ark-soft);' : ''}">
-                <span><strong class="mono">${escapeHtml(item.date)}</strong> · ${String(item.reporter || '').includes('Gmail') ? '📧 自動匯入' : escapeHtml(item.workStatus)}</span>
-                <span class="pill pill-dark">${men} 人</span>
+                <span><strong class="mono">${escapeHtml(item.date)}</strong> · ${String(item.reporter || '').includes('正式') ? '📩 正式出工' : (String(item.reporter || '').includes('Gmail') ? '📧 比對匯入' : escapeHtml(item.workStatus))}</span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  ${itemRatio !== '—' ? `<span class="pill pill-blue mono" style="font-size:0.72rem;" title="工班÷管理職比值">比 ${escapeHtml(itemRatio)}</span>` : ''}
+                  <span class="pill pill-dark">${men} 人</span>
+                </span>
               </button>
             `;
           }).join('')}
@@ -370,7 +442,7 @@ export function renderDiary(container, state) {
           <div>
             <h3 class="card-title">📝 ${tplMeta.icon} 施工日報與出工明細 — <span class="mono">${escapeHtml(draft.date)}</span></h3>
             <div style="font-size:0.78rem;color:var(--text-muted);">
-              來源：${escapeHtml(draft.reporter || '現場填報')} ｜ 自動依「回報廠商與施作工項」入檔並累計出工
+              來源：${escapeHtml(draft.reporter || '現場填報')} ｜ 優先同步正式「出工人數」信件＋自動抓取台北天氣
             </div>
           </div>
           <div class="chips-row no-print">
@@ -382,6 +454,14 @@ export function renderDiary(container, state) {
         </div>
 
         <div class="card-body" style="display:flex;flex-direction:column;gap:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:8px 12px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.82rem;">
+              <strong>🌤️ 台北工地天候</strong>
+              ${draft.weatherTemp ? `<span class="pill pill-blue mono">🌡️ ${escapeHtml(draft.weatherTemp)}</span>` : '<span style="color:var(--text-muted);">點右側自動抓取該日台北即時氣象</span>'}
+            </div>
+            <button type="button" class="btn btn-sm btn-navy no-print" id="btn-fetch-weather">🌤️ 抓取當天天氣</button>
+          </div>
+
           <div class="form-grid">
             <div class="field">
               <label>上午天候</label>
@@ -394,6 +474,35 @@ export function renderDiary(container, state) {
             <div class="field">
               <label>工況狀態</label>
               <div class="chips-row">${WORK_STATES.map((ws) => `<button type="button" class="chip-btn ${draft.workStatus === ws ? 'active' : ''}" data-ws="${ws}">${ws}</button>`).join('')}</div>
+            </div>
+          </div>
+
+          <div style="border:1px solid #bfdbfe;border-radius:10px;padding:12px;background:#eff6ff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <strong style="color:var(--brand-navy);">👔 洋基管理職出工 ＆ 工班／管理職比值（工班 ÷ 管理職）</strong>
+              <div class="chips-row">
+                <span class="pill pill-dark mono">管理職合計：${mgmtInfo.total !== null ? `${mgmtInfo.total} 人` : '未填'}</span>
+                <span class="pill pill-blue mono">工班實出：${totalMen} 人</span>
+                <span class="pill ${ratioStr !== '—' ? 'pill-green' : 'pill-gray'} mono" style="font-weight:800;">
+                  ⚖️ 工班／管理職比值：${ratioStr}${ratioStr !== '—' ? `（${totalMen}÷${mgmtInfo.total}）` : ''}
+                </span>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+              ${[
+                { key: 'mgmtEng', label: '工程（工務）' },
+                { key: 'mgmtQa', label: '品管' },
+                { key: 'mgmtHse', label: '工安' }
+              ].map((m) => `
+                <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:0.84rem;font-weight:700;color:var(--brand-navy);">${m.label}</span>
+                  <div class="chips-row" style="align-items:center;gap:4px;">
+                    <button type="button" class="btn btn-sm" style="min-height:28px;padding:0 8px;" data-mgmt-dec="${m.key}">−</button>
+                    <span class="mono" style="min-width:26px;text-align:center;font-weight:800;">${mgmtInfo[m.key === 'mgmtEng' ? 'eng' : (m.key === 'mgmtQa' ? 'qa' : 'hse')] ?? '—'}</span>
+                    <button type="button" class="btn btn-sm" style="min-height:28px;padding:0 8px;" data-mgmt-inc="${m.key}">＋</button>
+                  </div>
+                </div>
+              `).join('')}
             </div>
           </div>
 
@@ -514,17 +623,41 @@ export function renderDiary(container, state) {
   container.querySelectorAll('[data-dl-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.dlTab; renderDiary(container, getState()); }));
   document.getElementById('btn-toggle-legacy-trades')?.addEventListener('click', () => { syncDraftInputs(); ui.showLegacyTrades = !ui.showLegacyTrades; renderDiary(container, getState()); });
 
+  const applyLiveWeather = async (targetDate, { quiet = false } = {}) => {
+    if (!quiet) toast(`正在抓取 ${targetDate} 台北即時氣象...`, 'info', 1800);
+    const w = await fetchTaipeiWeather(targetDate);
+    if (w.ok) {
+      if (draft && draft.date === targetDate) {
+        syncDraftInputs();
+        draft.weatherAM = w.weatherAM;
+        draft.weatherPM = w.weatherPM;
+        draft.weatherTemp = w.weatherTemp;
+        renderDiary(container, getState());
+      }
+      if (!quiet) toast(`已帶入 ${targetDate} 台北天候：上午${w.weatherAM}／下午${w.weatherPM}${w.weatherTemp ? `（${w.weatherTemp}）` : ''}`, 'success', 3200);
+    } else if (!quiet) {
+      toast(`抓取天氣失敗：${w.error || '請稍後再試'}`, 'warn', 3200);
+    }
+  };
+
+  document.getElementById('btn-fetch-weather')?.addEventListener('click', () => applyLiveWeather(draft.date));
+
   document.getElementById('btn-diary-sync')?.addEventListener('click', async () => {
-    toast('正在從試算表／Gmail 同步最新出工紀錄...', 'info', 2000);
+    toast('正在從 Gmail（正式出工人數＆比對）與試算表同步...', 'info', 2400);
+    await postToGas({ action: 'syncLaborFromGmail' }, { queueOnFailure: false }).catch(() => null);
     const res = await syncFromCloud({ nocache: true });
     if (res.ok) {
       draft = null;
       renderDiary(container, getState());
-      toast('已同步最新出工紀錄！', 'success');
+      const latestD = [...(getState().diaries || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+      const latestMen = latestD ? getDiaryTotalMen(latestD) : 0;
+      const latestMgmt = latestD ? getDiaryMgmtBreakdown(latestD) : { total: null };
+      const latestRatio = formatRatioValue(latestMen, latestMgmt.total);
+      toast(`已同步最新出工！${latestD?.date || ''} 工班 ${latestMen} 人${latestRatio !== '—' ? ` · 比值 ${latestRatio}` : ''}`, 'success', 3600);
     } else {
       const latestD = [...(getState().diaries || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
       const dLabel = latestD?.date ? latestD.date.slice(5).replace('-', '/') : '12/15';
-      const dMen = latestD ? getDiaryTotalMen(latestD) : 47;
+      const dMen = latestD ? getDiaryTotalMen(latestD) : 50;
       toast(`已使用內建 ${dLabel} 實出 ${dMen} 人（${(getState().diaries || []).length} 日完整出工）最新快照`, 'info');
     }
   });
@@ -535,6 +668,7 @@ export function renderDiary(container, state) {
     draft = existing ? JSON.parse(JSON.stringify(existing)) : makeEmptyDiary(today, state.settings.userName);
     selectedId = draft.id;
     renderDiary(container, getState());
+    if (!draft.weatherTemp) applyLiveWeather(today, { quiet: true });
   });
   document.getElementById('diary-jump-date')?.addEventListener('change', (e) => {
     const dt = e.target.value;
@@ -543,6 +677,7 @@ export function renderDiary(container, state) {
     draft = existing ? JSON.parse(JSON.stringify(existing)) : makeEmptyDiary(dt, state.settings.userName);
     selectedId = draft.id;
     renderDiary(container, getState());
+    if (!draft.weatherTemp) applyLiveWeather(dt, { quiet: true });
   });
   container.querySelectorAll('[data-diary-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -550,6 +685,29 @@ export function renderDiary(container, state) {
       if (found) { draft = JSON.parse(JSON.stringify(found)); selectedId = draft.id; renderDiary(container, getState()); }
     });
   });
+
+  container.querySelectorAll('[data-mgmt-inc]').forEach((b) => b.addEventListener('click', () => {
+    syncDraftInputs();
+    const k = b.dataset.mgmtInc;
+    const cur = getDiaryMgmtBreakdown(draft);
+    draft.mgmtEng = cur.eng ?? 0;
+    draft.mgmtQa = cur.qa ?? 0;
+    draft.mgmtHse = cur.hse ?? 0;
+    draft[k] = Number(draft[k] || 0) + 1;
+    draft.mgmtTotal = (draft.mgmtEng || 0) + (draft.mgmtQa || 0) + (draft.mgmtHse || 0);
+    renderDiary(container, getState());
+  }));
+  container.querySelectorAll('[data-mgmt-dec]').forEach((b) => b.addEventListener('click', () => {
+    syncDraftInputs();
+    const k = b.dataset.mgmtDec;
+    const cur = getDiaryMgmtBreakdown(draft);
+    draft.mgmtEng = cur.eng ?? 0;
+    draft.mgmtQa = cur.qa ?? 0;
+    draft.mgmtHse = cur.hse ?? 0;
+    draft[k] = Math.max(0, Number(draft[k] || 0) - 1);
+    draft.mgmtTotal = (draft.mgmtEng || 0) + (draft.mgmtQa || 0) + (draft.mgmtHse || 0);
+    renderDiary(container, getState());
+  }));
 
   container.querySelectorAll('[data-wam]').forEach((b) => b.addEventListener('click', () => { syncDraftInputs(); draft.weatherAM = b.dataset.wam; renderDiary(container, getState()); }));
   container.querySelectorAll('[data-wpm]').forEach((b) => b.addEventListener('click', () => { syncDraftInputs(); draft.weatherPM = b.dataset.wpm; renderDiary(container, getState()); }));
@@ -599,12 +757,17 @@ export function renderDiary(container, state) {
   document.getElementById('btn-diary-xlsx')?.addEventListener('click', () => {
     syncDraftInputs();
     const rows = [
-      ['日期', '上午天候', '下午天候', '工況', '總人數', '廠商明細', '今日施作', '異常待辦', '明日計畫', '填寫人'],
-      ...getState().diaries.map((d) => [
-        d.date, d.weatherAM, d.weatherPM, d.workStatus, getDiaryTotalMen(d),
-        (d.vendorEntries || []).filter((v) => v.actual > 0).map((v) => `${v.vendor}(${v.system}):${v.actual}`).join('、') || Object.entries(d.workforce || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k}:${n}`).join('、'),
-        d.workDone, d.issues, d.tomorrowPlan, d.reporter
-      ])
+      ['日期', '上午天候', '下午天候', '氣溫', '工況', '工班實出', '管理職工程', '管理職品管', '管理職工安', '管理職合計', '工班÷管理職比值', '廠商明細', '今日施作', '異常待辦', '明日計畫', '填寫人'],
+      ...getState().diaries.map((d) => {
+        const wMen = getDiaryTotalMen(d);
+        const mg = getDiaryMgmtBreakdown(d);
+        return [
+          d.date, d.weatherAM, d.weatherPM, d.weatherTemp || '', d.workStatus, wMen,
+          mg.eng ?? '', mg.qa ?? '', mg.hse ?? '', mg.total ?? '', formatRatioValue(wMen, mg.total),
+          (d.vendorEntries || []).filter((v) => v.actual > 0).map((v) => `${v.vendor}(${v.system}):${v.actual}`).join('、') || Object.entries(d.workforce || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k}:${n}`).join('、'),
+          d.workDone, d.issues, d.tomorrowPlan, d.reporter
+        ];
+      })
     ];
     exportWorkbook([{ name: '每日施工日誌', rows }], `YKE_台北富邦Y2225701_每日施工日誌_${draft.date}.xlsx`);
   });
@@ -621,6 +784,12 @@ export function renderDiary(container, state) {
   document.getElementById('btn-save-diary')?.addEventListener('click', async () => {
     syncDraftInputs();
     draft.updatedAt = nowTimestamp();
+    const wTotal = getDiaryTotalMen(draft);
+    const mg = getDiaryMgmtBreakdown(draft);
+    const ratioNum = (mg.total && mg.total > 0) ? Number((wTotal / mg.total).toFixed(2)) : null;
+    draft.workerTotal = wTotal;
+    draft.mgmtTotal = mg.total;
+    draft.workerMgmtRatio = ratioNum;
     const toSave = JSON.parse(JSON.stringify(draft));
     saveState((prev) => {
       const idx = prev.diaries.findIndex((d) => d.id === toSave.id);
@@ -649,12 +818,19 @@ export function renderDiary(container, state) {
       sheetName: '每日紀錄',
       record: {
         id: toSave.id, date: toSave.date, weatherAM: toSave.weatherAM, weatherPM: toSave.weatherPM,
+        weatherTemp: toSave.weatherTemp || '',
         workStatus: toSave.workStatus, workforceJson: JSON.stringify(toSave.workforce || {}),
         machineryJson: JSON.stringify(toSave.machinery || []), workDone: toSave.workDone,
         issues: toSave.issues, tomorrowPlan: toSave.tomorrowPlan, reporter: toSave.reporter,
-        photosJson: JSON.stringify((toSave.photos || []).slice(0, 3))
+        photosJson: JSON.stringify((toSave.photos || []).slice(0, 3)),
+        mgmtEng: mg.eng === null ? '' : String(mg.eng),
+        mgmtQa: mg.qa === null ? '' : String(mg.qa),
+        mgmtHse: mg.hse === null ? '' : String(mg.hse),
+        mgmtTotal: mg.total === null ? '' : String(mg.total),
+        workerTotal: String(wTotal),
+        workerMgmtRatio: ratioNum === null ? '' : String(ratioNum)
       }
     });
-    toast(res.localOnly ? '已儲存今日出工與累計統計（本機）' : (res.queued ? '已離線暫存日誌，連網自動同步' : '已儲存並同步至 Google 試算表！'), res.queued ? 'warn' : 'success');
+    toast(res.localOnly ? '已儲存今日出工、管理職與比值（本機）' : (res.queued ? '已離線暫存日誌，連網自動同步' : '已儲存並同步至 Google 試算表！'), res.queued ? 'warn' : 'success');
   });
 }
