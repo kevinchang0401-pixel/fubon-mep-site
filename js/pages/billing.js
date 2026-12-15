@@ -1,4 +1,4 @@
-import { getState, saveState } from '../storage.js';
+import { getState, saveState, canEditFeature } from '../storage.js';
 import { saveBillingToCloud, syncFromCloud } from '../api.js';
 import {
   BILLING_STATUSES, BILLING_PALETTE_ORDER,
@@ -62,6 +62,8 @@ export function renderBilling(container, state) {
   const items = Array.isArray(billing.items) ? billing.items : [];
   const summary = computeBillingSummary(billing);
   const unlocked = Boolean(state.settings?.isAdminUnlocked);
+  const canEditCells = canEditFeature(state, 'billingCells');
+  const canEditPlans = canEditFeature(state, 'billingPlanControls');
   const activeBrush = BILLING_STATUSES[ui.brush] || BILLING_STATUSES.current;
   const planMonths = summary.planMonths;
   const diffSign = summary.planVsActualDiffPct >= 0 ? '+' : '';
@@ -111,17 +113,62 @@ export function renderBilling(container, state) {
             <input type="file" id="billing-xlsx-input" accept=".xlsx" class="hidden" />
             <button type="button" class="btn btn-sm btn-navy" id="btn-billing-publish">☁️ 同步更新至試算表</button>
           ` : `
-            <button type="button" class="btn btn-sm" id="btn-billing-unlock" title="僅試算表擁有者可上傳每月最新估驗 Excel">🔒 管理者解鎖上傳 Excel</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-billing-unlock" title="管理者解鎖後可記憶點選計價、上傳 Excel 與調整開放權限">🔑 管理者解鎖編輯</button>
           `}
           <button type="button" class="btn btn-sm btn-success" id="btn-billing-export">📊 匯出百分比報表</button>
-          <button type="button" class="btn btn-sm" id="btn-billing-reset-sim">↺ 清除模擬色格</button>
+          ${canEditCells ? `<button type="button" class="btn btn-sm" id="btn-billing-reset-sim">↺ 清除模擬色格</button>` : ''}
         </div>
       </div>
       ${!unlocked ? `
-        <div style="padding:8px 16px;background:#f8fafc;border-top:1px solid var(--border);font-size:0.78rem;color:var(--text-secondary);">
-          🔒 <strong>權限保護</strong>：每月新期別估驗 Excel 上傳與試算表基準發布僅限管理者執行；現場同仁可自由使用下方畫筆進行「本期模擬計價」「未來三個月預測」「已查驗／做未驗／業主不同意」分析（免改動試算表基準）。
+        <div style="padding:8px 16px;background:${canEditCells ? '#ecfdf5' : '#fffbeb'};border-top:1px solid var(--border);font-size:0.78rem;color:${canEditCells ? '#065f46' : '#92400e'};">
+          ${canEditCells
+            ? '🔓 <strong>管理者已開放現場協作</strong>：現場同仁目前可使用下方畫筆點選模擬計價／三個月預測；每月估驗 Excel 上傳與試算表基準發布仍僅限管理者。'
+            : '🔒 <strong>管理者專屬記憶模式</strong>：目前僅管理者解鎖後可點選與記憶計價項目，現場同仁為唯讀檢視（可篩選與匯出報表）。如需開放現場人員點選，請管理者於「主系統設置」開啟權限。'}
         </div>
       ` : ''}
+    </div>
+
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-header" style="padding:8px 12px;flex-wrap:wrap;gap:6px;">
+        <h3 class="card-title" style="font-size:0.88rem;">📊 各系統大項計價進度（點選可篩選明細）</h3>
+        <div class="chips-row" style="font-size:0.74rem;gap:4px;">
+          <span>三個月標籤：</span>
+          ${planMonths.map((m, idx) => `
+            <input type="text" class="input mono" data-plan-month="${idx}" value="${escapeHtml(m)}" style="width:72px;min-height:24px;padding:1px 5px;font-size:0.73rem;" title="第 ${idx + 1} 個月標籤" ${canEditPlans ? '' : 'readonly'} />
+          `).join('')}
+        </div>
+      </div>
+      <div class="card-body" style="padding:8px 10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:6px;">
+        ${summary.majorBreakdown.map((mj) => {
+          const k = `${mj.part}|${mj.majorNo}|${mj.majorName}`;
+          const active = ui.majorFilter === k;
+          const w = Math.max(mj.weightPct, 0.0001);
+          const pGray = Math.min(100, (mj.prevPct / w) * 100);
+          const pOrg = Math.min(100 - pGray, (mj.currentPct / w) * 100);
+          const pGrn = Math.min(100 - pGray - pOrg, (mj.plan3mPct / w) * 100);
+          const pBlu = Math.min(100 - pGray - pOrg - pGrn, (mj.inspectedPct / w) * 100);
+          const pRed = Math.min(100 - pGray - pOrg - pGrn - pBlu, (mj.disputedPct / w) * 100);
+          return `
+            <button type="button" data-pick-major="${escapeHtml(k)}" style="text-align:left;background:${active ? '#ecfdf5' : '#fff'};border:1.5px solid ${active ? 'var(--brand-ark-dark)' : 'var(--border)'};border-radius:8px;padding:6px 8px;cursor:pointer;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:4px;">
+                <strong style="font-size:0.77rem;color:var(--brand-navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(mj.part === '貳' ? '貳' : mj.majorNo)} ${escapeHtml(mj.majorName)}</strong>
+                <span class="mono" style="font-size:0.7rem;color:var(--text-muted);flex-shrink:0;">${mj.weightPct.toFixed(1)}%</span>
+              </div>
+              <div style="height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;display:flex;margin-bottom:4px;">
+                ${pGray > 0 ? `<div style="width:${pGray.toFixed(2)}%;background:#64748b;" title="已請 ${mj.prevPct.toFixed(2)}%"></div>` : ''}
+                ${pOrg > 0 ? `<div style="width:${pOrg.toFixed(2)}%;background:#f59e0b;" title="本期 ${mj.currentPct.toFixed(2)}%"></div>` : ''}
+                ${pGrn > 0 ? `<div style="width:${pGrn.toFixed(2)}%;background:#10b981;" title="3月預計 ${mj.plan3mPct.toFixed(2)}%"></div>` : ''}
+                ${pBlu > 0 ? `<div style="width:${pBlu.toFixed(2)}%;background:#2563eb;" title="已查驗 ${mj.inspectedPct.toFixed(2)}%"></div>` : ''}
+                ${pRed > 0 ? `<div style="width:${pRed.toFixed(2)}%;background:#dc2626;" title="不同意 ${mj.disputedPct.toFixed(2)}%"></div>` : ''}
+              </div>
+              <div class="mono" style="font-size:0.69rem;color:var(--text-secondary);display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px;">
+                <span>已 ${mj.prevPct.toFixed(2)}%${mj.currentPct > 0 ? ` <strong style="color:#d97706;">+${mj.currentPct.toFixed(2)}%</strong>` : ''}${mj.plan3mPct > 0 ? ` <strong style="color:#059669;">3月+${mj.plan3mPct.toFixed(2)}%</strong>` : ''}</span>
+                <span>${mj.completionPct.toFixed(1)}%</span>
+              </div>
+            </button>
+          `;
+        }).join('')}
+      </div>
     </div>
 
     <div id="billing-sticky-dock" class="billing-sticky-dock">
@@ -281,53 +328,6 @@ export function renderBilling(container, state) {
         </table>
       </div>
     </div>
-
-    <details class="card" style="margin-top:14px;">
-      <summary style="padding:12px 16px;font-weight:800;color:var(--brand-navy);cursor:pointer;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <span>📊 各系統大項計價進度總覽（展開看 11 大項進度條 ＆ 修改三個月月份標籤）</span>
-        <span class="pill pill-gray" style="font-size:0.74rem;">點擊展開 / 收合</span>
-      </summary>
-      <div class="card-header" style="flex-wrap:wrap;gap:8px;border-top:1px solid var(--border);">
-        <h3 class="card-title" style="font-size:0.9rem;">點選大項可篩選上方明細</h3>
-        <div class="chips-row" style="font-size:0.76rem;">
-          <span>三個月月份標籤：</span>
-          ${planMonths.map((m, idx) => `
-            <input type="text" class="input mono" data-plan-month="${idx}" value="${escapeHtml(m)}" style="width:78px;min-height:28px;padding:2px 6px;font-size:0.76rem;" title="第 ${idx + 1} 個月標籤" />
-          `).join('')}
-        </div>
-      </div>
-      <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;">
-        ${summary.majorBreakdown.map((mj) => {
-          const k = `${mj.part}|${mj.majorNo}|${mj.majorName}`;
-          const active = ui.majorFilter === k;
-          const w = Math.max(mj.weightPct, 0.0001);
-          const pGray = Math.min(100, (mj.prevPct / w) * 100);
-          const pOrg = Math.min(100 - pGray, (mj.currentPct / w) * 100);
-          const pGrn = Math.min(100 - pGray - pOrg, (mj.plan3mPct / w) * 100);
-          const pBlu = Math.min(100 - pGray - pOrg - pGrn, (mj.inspectedPct / w) * 100);
-          const pRed = Math.min(100 - pGray - pOrg - pGrn - pBlu, (mj.disputedPct / w) * 100);
-          return `
-            <button type="button" data-pick-major="${escapeHtml(k)}" style="text-align:left;background:${active ? '#ecfdf5' : '#fff'};border:1.5px solid ${active ? 'var(--brand-ark-dark)' : 'var(--border)'};border-radius:10px;padding:9px 11px;cursor:pointer;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
-                <strong style="font-size:0.84rem;color:var(--brand-navy);">${escapeHtml(mj.part === '貳' ? '貳' : mj.majorNo)} ${escapeHtml(mj.majorName)}</strong>
-                <span class="mono pill pill-gray" style="font-size:0.72rem;">合約 ${mj.weightPct.toFixed(2)}%</span>
-              </div>
-              <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;display:flex;margin-bottom:5px;">
-                ${pGray > 0 ? `<div style="width:${pGray.toFixed(2)}%;background:#64748b;" title="已請 ${mj.prevPct.toFixed(2)}%"></div>` : ''}
-                ${pOrg > 0 ? `<div style="width:${pOrg.toFixed(2)}%;background:#f59e0b;" title="本期 ${mj.currentPct.toFixed(2)}%"></div>` : ''}
-                ${pGrn > 0 ? `<div style="width:${pGrn.toFixed(2)}%;background:#10b981;" title="3月預計 ${mj.plan3mPct.toFixed(2)}%"></div>` : ''}
-                ${pBlu > 0 ? `<div style="width:${pBlu.toFixed(2)}%;background:#2563eb;" title="已查驗 ${mj.inspectedPct.toFixed(2)}%"></div>` : ''}
-                ${pRed > 0 ? `<div style="width:${pRed.toFixed(2)}%;background:#dc2626;" title="不同意 ${mj.disputedPct.toFixed(2)}%"></div>` : ''}
-              </div>
-              <div class="mono" style="font-size:0.73rem;color:var(--text-secondary);display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;">
-                <span>已請 ${mj.prevPct.toFixed(2)}%${mj.currentPct > 0 ? ` <strong style="color:#d97706;">+${mj.currentPct.toFixed(2)}%</strong>` : ''}</span>
-                <span>完成 ${mj.completionPct.toFixed(1)}%</span>
-              </div>
-            </button>
-          `;
-        }).join('')}
-      </div>
-    </details>
   `;
 
   const mutateBilling = (mutatorFn, reason = 'billing-edit') => {
@@ -351,6 +351,10 @@ export function renderBilling(container, state) {
   // Individual cell toggle click
   container.querySelectorAll('[data-bill-cell]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!canEditCells) {
+        toast('🔒 目前「計價點選記憶」為管理者專屬模式；請點右上「解鎖」或由管理者於主系統設置開放', 'warn', 3600);
+        return;
+      }
       const [itemId, idxStr] = btn.dataset.billCell.split(':');
       const idx = Number(idxStr);
       mutateBilling((b) => {
@@ -364,6 +368,10 @@ export function renderBilling(container, state) {
   // Batch fill unbilled cells in row
   container.querySelectorAll('[data-fill-row]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!canEditCells) {
+        toast('🔒 目前「計價點選記憶」為管理者專屬模式；請先解鎖管理者密碼', 'warn', 3200);
+        return;
+      }
       const itemId = btn.dataset.fillRow;
       mutateBilling((b) => {
         const it = (b.items || []).find((x) => x.id === itemId);
@@ -398,6 +406,10 @@ export function renderBilling(container, state) {
   });
 
   document.getElementById('btn-toggle-auto-fee')?.addEventListener('click', () => {
+    if (!canEditPlans) {
+      toast('🔒 「管理費連動切換」目前僅限管理者操作，請先解鎖或於主系統設置開放', 'warn', 3200);
+      return;
+    }
     const nextVal = summary.autoFeeByProgress === false;
     mutateBilling((b) => {
       b.autoFeeByProgress = nextVal;
@@ -415,6 +427,11 @@ export function renderBilling(container, state) {
   // Editable 3-month labels
   container.querySelectorAll('[data-plan-month]').forEach((inp) => {
     inp.addEventListener('change', () => {
+      if (!canEditPlans) {
+        toast('🔒 「三個月月份標籤」目前僅限管理者修改', 'warn', 3000);
+        renderBilling(container, getState());
+        return;
+      }
       const mIdx = Number(inp.dataset.planMonth);
       const val = inp.value.trim() || `2027/0${mIdx + 1}`;
       mutateBilling((b) => {

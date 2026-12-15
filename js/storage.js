@@ -7,6 +7,25 @@ const SNAPSHOT_VERSION = '2026-12-15-v4.4';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
+export const DEFAULT_FIELD_PERMISSIONS = {
+  billingCells: false,
+  billingPlanControls: false,
+  calendarEdit: true,
+  todosEdit: true,
+  blockersEdit: true,
+  diaryEdit: true,
+  qaFieldEdit: true
+};
+
+export function canEditFeature(state, featureKey) {
+  if (state?.settings?.isAdminUnlocked) return true;
+  const perms = state?.settings?.fieldPermissions || DEFAULT_FIELD_PERMISSIONS;
+  if (Object.prototype.hasOwnProperty.call(perms, featureKey)) {
+    return Boolean(perms[featureKey]);
+  }
+  return Boolean(DEFAULT_FIELD_PERMISSIONS[featureKey]);
+}
+
 let memoryState = null;
 const listeners = new Set();
 
@@ -323,6 +342,10 @@ function normalizeState(raw) {
       defaultMailCc: '',
       ...(legacyUserName ? { userName: legacyUserName } : {}),
       ...(s.settings || {}),
+      fieldPermissions: {
+        ...DEFAULT_FIELD_PERMISSIONS,
+        ...(s.settings?.fieldPermissions || {})
+      },
       // Always enforce the project's single fixed official GAS endpoint
       gasApiUrl: DEFAULT_GAS_API_URL
     },

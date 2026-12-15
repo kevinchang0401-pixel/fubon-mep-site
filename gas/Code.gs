@@ -665,6 +665,7 @@ function handleAdminSaveBillingData_(ss, billingObj, actor) {
       periodLabel: billingObj.periodLabel || '最新估驗期',
       snapshotDate: billingObj.snapshotDate || nowStr.slice(0, 10),
       planMonths: Array.isArray(billingObj.planMonths) ? billingObj.planMonths : ['2027/01', '2027/02', '2027/03'],
+      fieldPermissions: billingObj.fieldPermissions || null,
       updatedBy: actor || '管理者'
     }),
     '僅保留百分比與期數（嚴格無金額）',

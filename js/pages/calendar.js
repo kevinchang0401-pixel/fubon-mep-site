@@ -1,5 +1,5 @@
 import { BOARD_FLOORS } from '../config.js';
-import { getState, saveState } from '../storage.js';
+import { getState, saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, todayIso, exportWorkbook } from '../utils.js';
 
@@ -584,8 +584,13 @@ export function renderCalendar(container, state) {
     ui.month = e.target.value.slice(0, 7);
     renderCalendar(container, getState());
   });
-  document.getElementById('btn-cal-add')?.addEventListener('click', () => openAddCalendarModal(container, state));
-  document.getElementById('btn-cal-add-day')?.addEventListener('click', () => openAddCalendarModal(container, state, ui.selectedDate));
+  const guardCalEdit = () => {
+    if (canEditFeature(getState(), 'calendarEdit')) return true;
+    toast('🔒 「進料與設備月曆編輯」目前設定為僅管理者可操作，請先解鎖或由管理者於主系統設置開放', 'warn', 3400);
+    return false;
+  };
+  document.getElementById('btn-cal-add')?.addEventListener('click', () => { if (guardCalEdit()) openAddCalendarModal(container, state); });
+  document.getElementById('btn-cal-add-day')?.addEventListener('click', () => { if (guardCalEdit()) openAddCalendarModal(container, state, ui.selectedDate); });
   container.querySelectorAll('[data-cal-view]').forEach((b) => b.addEventListener('click', () => { ui.view = b.dataset.calView; renderCalendar(container, state); }));
   container.querySelectorAll('[data-cal-cat]').forEach((b) => b.addEventListener('click', () => { ui.catFilter = b.dataset.calCat; renderCalendar(container, state); }));
   container.querySelectorAll('[data-cal-stflt]').forEach((b) => b.addEventListener('click', () => { ui.statusFilter = b.dataset.calStflt; renderCalendar(container, state); }));
@@ -595,12 +600,14 @@ export function renderCalendar(container, state) {
   container.querySelectorAll('[data-cal-jump]').forEach((b) => b.addEventListener('click', () => { ui.selectedDate = b.dataset.calJump; ui.month = ui.selectedDate.slice(0, 7); ui.view = 'calendar'; renderCalendar(container, state); }));
   container.querySelectorAll('[data-cal-edit]').forEach((b) => {
     b.addEventListener('click', () => {
+      if (!guardCalEdit()) return;
       const ev = (getState().calendarEvents || []).find((x) => x.id === b.dataset.calEdit);
       if (ev) openEditCalendarModal(container, getState(), ev);
     });
   });
   container.querySelectorAll('[data-cal-del]').forEach((b) => {
     b.addEventListener('click', async () => {
+      if (!guardCalEdit()) return;
       const evId = b.dataset.calDel;
       const ev = (getState().calendarEvents || []).find((x) => x.id === evId);
       if (!ev) return;

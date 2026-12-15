@@ -387,6 +387,15 @@ export async function syncFromCloud({ nocache = false } = {}) {
               })
             };
           });
+          if (metaObj.fieldPermissions && typeof metaObj.fieldPermissions === 'object') {
+            next.settings = {
+              ...next.settings,
+              fieldPermissions: {
+                ...(next.settings?.fieldPermissions || {}),
+                ...metaObj.fieldPermissions
+              }
+            };
+          }
           next.billing = {
             periodLabel: metaObj.periodLabel || prevBilling.periodLabel || '第 31 期 (2026/12)',
             snapshotDate: metaObj.snapshotDate || prevBilling.snapshotDate || '2026/12/15',
@@ -708,10 +717,11 @@ export async function verifyEditorPassword(password) {
 }
 
 export async function saveBillingToCloud(billingData) {
+  const perms = billingData?.fieldPermissions || getState().settings?.fieldPermissions || null;
   return postToGas(
     {
       action: 'adminSaveBillingData',
-      billing: billingData
+      billing: { ...billingData, fieldPermissions: perms }
     },
     { queueOnFailure: false }
   );

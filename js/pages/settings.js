@@ -1,9 +1,9 @@
 import { DEFAULT_GAS_API_URL, PROJECT } from '../config.js';
 import { EPC_TEMPLATES, getTemplateMeta } from '../templates.js';
 import {
-  getState, saveState, resetToDemoState, getStorageStats, exportBackupJson, importBackupJson
+  getState, saveState, resetToDemoState, getStorageStats, exportBackupJson, importBackupJson, DEFAULT_FIELD_PERMISSIONS
 } from '../storage.js';
-import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, postToGas, getCloudApiStatus } from '../api.js';
+import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, postToGas, getCloudApiStatus, saveBillingToCloud } from '../api.js';
 import { escapeHtml, toast, copyText, downloadBlob, nowTimestamp } from '../utils.js';
 import { openUnlockModal } from '../app.js';
 
@@ -120,6 +120,50 @@ export async function renderSettings(container, state) {
       </section>
 
       ${isAdmin ? `
+        <section class="card" id="admin-permissions-section" style="border:2px solid var(--brand-navy);">
+          <div class="card-header" style="background:linear-gradient(90deg,#0b151e,#162a3d);color:#fff;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3 class="card-title" style="color:#ffffff;">🔐 現場人員編輯權限控管（管理者可隨時開關哪些項目開放人改）</h3>
+              <div style="font-size:0.78rem;color:#cbd5e1;margin-top:2px;">管理者本人解鎖後永遠可編輯全系統；此處決定「未解鎖的現場同仁」可否修改各模組</div>
+            </div>
+            <div class="chips-row">
+              <button type="button" class="btn btn-sm" id="btn-perm-lock-all">🔒 全部鎖定為僅管理者</button>
+              <button type="button" class="btn btn-sm" id="btn-perm-default">↺ 恢復標準權限</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-perm-sync-cloud">☁️ 同步權限至雲端</button>
+            </div>
+          </div>
+          <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;">
+            ${[
+              { key: 'billingCells', icon: '💰', title: '工程計價：樓層格點選模擬 ＆ 畫筆記憶', desc: '關閉時僅您本人可點選記憶；開啟後現場人員也可模擬著色' },
+              { key: 'billingPlanControls', icon: '🗓️', title: '工程計價：三個月標籤 ＆ 管理費連動', desc: '控制未解鎖人員是否可更改月份標籤與管理費自動連動開關' },
+              { key: 'calendarEdit', icon: '📅', title: '進料與設備月曆：新增／編輯改期／刪除', desc: '控制現場人員是否可登記進料、改期協調或刪除排程' },
+              { key: 'todosEdit', icon: '📌', title: '待辦事項：狀態更新與結案', desc: '控制現場人員是否可於手機/電腦更新待辦進度與標記結案' },
+              { key: 'blockersEdit', icon: '🚨', title: '阻礙與時程提醒：進度更新與銷案', desc: '控制現場人員是否可更新阻礙處置說明或執行銷案' },
+              { key: 'diaryEdit', icon: '👷', title: '每日施工與出工：日報與出工數登記', desc: '控制現場人員是否可填寫每日施工日誌與廠商出工人數' },
+              { key: 'qaFieldEdit', icon: '✅', title: '自主檢查 ＆ 平面巡查：查驗與照片上傳', desc: '控制現場人員是否可填寫自主檢查表與平面圖缺失標註' }
+            ].map((item) => {
+              const perms = { ...DEFAULT_FIELD_PERMISSIONS, ...(state.settings.fieldPermissions || {}) };
+              const enabled = Boolean(perms[item.key]);
+              return `
+                <div style="border:1.5px solid ${enabled ? '#10b981' : '#cbd5e1'};background:${enabled ? '#ecfdf5' : '#f8fafc'};border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                  <div>
+                    <div style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);">${item.icon} ${escapeHtml(item.title)}</div>
+                    <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:3px;line-height:1.4;">${escapeHtml(item.desc)}</div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span class="pill ${enabled ? 'pill-green' : 'pill-red'}" style="font-size:0.74rem;">
+                      ${enabled ? '🟢 開放現場人員編輯' : '🔒 僅管理者可編輯'}
+                    </span>
+                    <button type="button" class="btn btn-sm ${enabled ? 'btn-navy' : 'btn-primary'}" data-perm-toggle="${item.key}">
+                      ${enabled ? '改為僅管理者' : '開放給大家改'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
         <section class="card" id="admin-audit-section" style="border:2px solid var(--status-amber);background:#fffdf7;">
           <div class="card-header" style="background:#fef3c7;">
             <h3 class="card-title">🔐 管理者專屬｜引用數據異常校正警示（一般現場人員完全不可見）</h3>
@@ -351,6 +395,63 @@ export async function renderSettings(container, state) {
       toast(`已切換為【${meta.name}】模板！`, 'success');
       renderSettings(container, getState());
     });
+  });
+
+  container.querySelectorAll('[data-perm-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+      const key = btn.dataset.permToggle;
+      let nextEnabled = false;
+      saveState((prev) => {
+        const curPerms = { ...DEFAULT_FIELD_PERMISSIONS, ...(prev.settings?.fieldPermissions || {}) };
+        nextEnabled = !curPerms[key];
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            fieldPermissions: { ...curPerms, [key]: nextEnabled }
+          }
+        };
+      }, 'perm-toggle');
+      toast(nextEnabled ? '🟢 已開放現場人員編輯此項目' : '🔒 已鎖定為僅管理者可編輯', 'info');
+      renderSettings(container, getState());
+    });
+  });
+
+  document.getElementById('btn-perm-lock-all')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+    const allLocked = Object.keys(DEFAULT_FIELD_PERMISSIONS).reduce((acc, k) => {
+      acc[k] = false;
+      return acc;
+    }, {});
+    saveState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, fieldPermissions: allLocked }
+    }), 'perm-lock-all');
+    toast('🔒 已將所有模組設為「僅管理者解鎖可編輯」', 'info');
+    renderSettings(container, getState());
+  });
+
+  document.getElementById('btn-perm-default')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+    saveState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, fieldPermissions: { ...DEFAULT_FIELD_PERMISSIONS } }
+    }), 'perm-default');
+    toast('↺ 已恢復標準權限（計價僅管理者，現場進度開放同仁填寫）', 'info');
+    renderSettings(container, getState());
+  });
+
+  document.getElementById('btn-perm-sync-cloud')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+    toast('正在將權限設定同步至雲端試算表...', 'info', 2000);
+    const st = getState();
+    const res = await saveBillingToCloud({ ...st.billing, fieldPermissions: st.settings.fieldPermissions });
+    if (res.ok) {
+      toast('✅ 權限設定已同步至雲端！其他人重新整理或同步後將自動套用', 'success', 4200);
+    } else {
+      toast(`本機已儲存權限；雲端同步回應：${res.error || '請更新新版 Code.gs'}`, 'warn', 4200);
+    }
   });
 
   container.querySelectorAll('[data-audit-toggle]').forEach((btn) => {
