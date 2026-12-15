@@ -9,6 +9,7 @@ const ui = {
   view: 'calendar', // calendar | list
   catFilter: 'ALL',
   floorFilter: 'ALL',
+  statusFilter: 'ALL', // ALL | CONFLICT | NORMAL
   search: ''
 };
 
@@ -213,6 +214,169 @@ function openAddCalendarModal(container, state, presetDate = '') {
   });
 }
 
+function openEditCalendarModal(container, state, ev) {
+  if (!ev) return;
+  const floorOpts = Array.from(new Set([...BOARD_FLOORS, 'BF', 'R1F', '全棟', ev.floor || '1F']));
+  const catOpts = Object.keys(CAT_COLORS);
+  const slotOpts = ['上午', '下午', '全天', '夜間'];
+  const resOpts = ['塔吊/施工梯', '卸貨區', '冰水機房', '管道間', '一般'];
+  const statusOpts = ['已排程', '已通知進料', '進行中', '已完成', '改期協調中', '暫緩'];
+
+  const body = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div style="grid-column:1 / -1;">
+        <label style="font-size:0.78rem;font-weight:700;">進料設備／施工項目名稱 *</label>
+        <input id="cal-e-title" class="input" value="${escapeHtml(ev.title || '')}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">開始日期（改期請選新日期）</label>
+        <input id="cal-e-start" type="date" class="input mono" value="${escapeHtml(ev.startDate || todayIso())}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">結束日期</label>
+        <input id="cal-e-end" type="date" class="input mono" value="${escapeHtml(ev.endDate || ev.startDate || todayIso())}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">時段</label>
+        <select id="cal-e-time" class="select">
+          ${slotOpts.map((s) => `<option value="${escapeHtml(s)}" ${ev.timeSlot === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">類別</label>
+        <select id="cal-e-cat" class="select">
+          ${catOpts.map((c) => `<option value="${escapeHtml(c)}" ${ev.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">樓層</label>
+        <select id="cal-e-floor" class="select">
+          ${floorOpts.map((f) => `<option value="${escapeHtml(f)}" ${ev.floor === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">動線／資源</label>
+        <select id="cal-e-resource" class="select">
+          ${resOpts.map((r) => `<option value="${escapeHtml(r)}" ${ev.resource === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">系統</label>
+        <input id="cal-e-sys" class="input" value="${escapeHtml(ev.system || '')}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">進料廠商</label>
+        <input id="cal-e-vendor" class="input" value="${escapeHtml(ev.vendor || '')}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">主辦工程師</label>
+        <input id="cal-e-owner" class="input" value="${escapeHtml(ev.owner || '')}" />
+      </div>
+      <div>
+        <label style="font-size:0.78rem;font-weight:700;">目前狀態</label>
+        <select id="cal-e-status" class="select">
+          ${statusOpts.map((s) => `<option value="${escapeHtml(s)}" ${ev.status === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+          ${ev.status && !statusOpts.includes(ev.status) ? `<option value="${escapeHtml(ev.status)}" selected>${escapeHtml(ev.status)}</option>` : ''}
+        </select>
+      </div>
+      <div style="grid-column:1 / -1;">
+        <label style="font-size:0.78rem;font-weight:700;">備註／協調說明</label>
+        <textarea id="cal-e-note" class="textarea" rows="2">${escapeHtml(ev.note || '')}</textarea>
+      </div>
+    </div>
+    <div id="cal-edit-conflict-preview" style="margin-top:10px;"></div>
+  `;
+
+  openModal({
+    title: `✏️ 編輯／改期排程（${ev.id}）`,
+    bodyHtml: body,
+    footerHtml: `
+      <button type="button" class="btn btn-ghost" style="color:var(--status-red);margin-right:auto;" id="cal-e-delete">🗑️ 刪除此項</button>
+      <button type="button" class="btn" id="cal-e-cancel">取消</button>
+      <button type="button" class="btn btn-primary" id="cal-e-save">💾 儲存變更／改期</button>
+    `,
+    onMount: () => {
+      const checkLiveConflict = () => {
+        const probe = {
+          ...ev,
+          startDate: document.getElementById('cal-e-start').value,
+          endDate: document.getElementById('cal-e-end').value || document.getElementById('cal-e-start').value,
+          timeSlot: document.getElementById('cal-e-time').value,
+          floor: document.getElementById('cal-e-floor').value,
+          resource: document.getElementById('cal-e-resource').value,
+          title: document.getElementById('cal-e-title').value
+        };
+        const others = (getState().calendarEvents || []).filter((x) => x.id !== ev.id);
+        const hits = detectCalendarConflicts(others, probe);
+        const box = document.getElementById('cal-edit-conflict-preview');
+        if (!box) return;
+        box.innerHTML = hits.length
+          ? `<div style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:0.8rem;">⚠️ 改期後仍有 ${hits.length} 項衝突：${hits.map((h) => `${escapeHtml(h.other.title)} (${escapeHtml(h.reason)})`).join('；')}</div>`
+          : `<div style="padding:8px 10px;border-radius:8px;background:#ecfdf5;border:1px solid #86efac;color:#166534;font-size:0.8rem;">✅ 此日期與動線時段無衝突</div>`;
+      };
+      ['cal-e-start', 'cal-e-end', 'cal-e-time', 'cal-e-floor', 'cal-e-resource'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', checkLiveConflict);
+      });
+      checkLiveConflict();
+
+      document.getElementById('cal-e-cancel')?.addEventListener('click', closeModal);
+      document.getElementById('cal-e-delete')?.addEventListener('click', async () => {
+        saveState((prev) => ({
+          ...prev,
+          calendarEvents: (prev.calendarEvents || []).filter((x) => x.id !== ev.id),
+          settings: {
+            ...prev.settings,
+            deletedCalendarIds: Array.from(new Set([...(prev.settings?.deletedCalendarIds || []), ev.id]))
+          }
+        }), 'cal-delete');
+        closeModal();
+        renderCalendar(container, getState());
+        if (getState().settings?.isAdminUnlocked) {
+          await postToGas({ action: 'deleteRecord', sheetName: '進料與設備月曆', id: ev.id }, { queueOnFailure: false });
+        }
+        toast(`已刪除排程「${ev.title}」`, 'info');
+      });
+
+      document.getElementById('cal-e-save')?.addEventListener('click', async () => {
+        const title = document.getElementById('cal-e-title').value.trim();
+        if (!title) { toast('請輸入項目名稱', 'error'); return; }
+        const startDate = document.getElementById('cal-e-start').value;
+        const endDate = document.getElementById('cal-e-end').value || startDate;
+        const updatedEv = {
+          ...ev,
+          title,
+          startDate,
+          endDate: endDate < startDate ? startDate : endDate,
+          timeSlot: document.getElementById('cal-e-time').value,
+          category: document.getElementById('cal-e-cat').value,
+          floor: document.getElementById('cal-e-floor').value,
+          resource: document.getElementById('cal-e-resource').value,
+          system: document.getElementById('cal-e-sys').value.trim() || '綜合',
+          vendor: document.getElementById('cal-e-vendor').value.trim(),
+          owner: document.getElementById('cal-e-owner').value.trim(),
+          status: document.getElementById('cal-e-status').value,
+          note: document.getElementById('cal-e-note').value.trim()
+        };
+        const others = (getState().calendarEvents || []).filter((x) => x.id !== ev.id);
+        const hits = detectCalendarConflicts(others, updatedEv);
+        if (hits.length) updatedEv.status = '⚠️ 時程重疊需協調';
+        else if (updatedEv.status.includes('重疊')) updatedEv.status = '已排程';
+
+        saveState((prev) => ({
+          ...prev,
+          calendarEvents: (prev.calendarEvents || []).map((x) => (x.id === ev.id ? updatedEv : x))
+        }), 'cal-edit');
+        ui.selectedDate = updatedEv.startDate;
+        ui.month = updatedEv.startDate.slice(0, 7);
+        closeModal();
+        renderCalendar(container, getState());
+        await postToGas({ action: 'saveRecord', sheetName: '進料與設備月曆', record: updatedEv });
+        toast(hits.length ? `已更新／改期（仍有 ${hits.length} 項衝突）` : `已更新／改期至 ${updatedEv.startDate}！`, hits.length ? 'warn' : 'success');
+      });
+    }
+  });
+}
+
 export function renderCalendar(container, state) {
   const allEvents = state.calendarEvents || [];
   const { pairs: conflictPairs, conflictIds } = detectCalendarConflicts(allEvents);
@@ -221,6 +385,8 @@ export function renderCalendar(container, state) {
   const filtered = allEvents.filter((e) => {
     if (ui.catFilter !== 'ALL' && e.category !== ui.catFilter) return false;
     if (ui.floorFilter !== 'ALL' && e.floor !== ui.floorFilter) return false;
+    if (ui.statusFilter === 'CONFLICT' && !conflictIds.has(e.id)) return false;
+    if (ui.statusFilter === 'NORMAL' && conflictIds.has(e.id)) return false;
     if (ui.search) {
       const q = ui.search.toLowerCase();
       if (!`${e.title} ${e.floor} ${e.system} ${e.vendor} ${e.owner} ${e.note}`.toLowerCase().includes(q)) return false;
@@ -266,7 +432,10 @@ export function renderCalendar(container, state) {
                   <strong style="margin-left:6px;">${escapeHtml(p.a.title)}</strong> ⇄ <strong>${escapeHtml(p.b.title)}</strong>
                   <div style="color:#991b1b;font-size:0.78rem;margin-top:2px;">原因：${escapeHtml(p.reason)}</div>
                 </div>
-                <button type="button" class="btn btn-sm" data-cal-jump="${escapeHtml(p.a.startDate)}">跳轉查看</button>
+                <div class="chips-row">
+                  <button type="button" class="btn btn-sm btn-primary" data-cal-edit="${escapeHtml(p.a.id)}">✏️ 改期協調</button>
+                  <button type="button" class="btn btn-sm" data-cal-jump="${escapeHtml(p.a.startDate)}">跳轉查看</button>
+                </div>
               </div>
             `).join('')}
           </div>
@@ -279,6 +448,7 @@ export function renderCalendar(container, state) {
             <button type="button" class="btn btn-sm" id="btn-cal-prev">◀ 上個月</button>
             <strong class="mono" style="font-size:1.02rem;padding:0 8px;color:var(--brand-navy);">${year} 年 ${monthIdx + 1} 月</strong>
             <button type="button" class="btn btn-sm" id="btn-cal-next">下個月 ▶</button>
+            <input type="date" id="cal-jump-date" class="input mono" value="${escapeHtml(ui.selectedDate)}" style="width:142px;min-height:32px;padding:3px 8px;" title="快速跳轉至指定日期" />
           </div>
           <div class="chips-row no-print">
             <button type="button" class="btn btn-sm ${ui.view === 'calendar' ? 'btn-navy' : ''}" data-cal-view="calendar">📅 月曆視圖</button>
@@ -294,6 +464,11 @@ export function renderCalendar(container, state) {
             ${Object.entries(CAT_COLORS).map(([c, st]) => `
               <button type="button" class="chip-btn ${ui.catFilter === c ? 'active' : ''}" data-cal-cat="${escapeHtml(c)}">${st.icon} ${escapeHtml(c)} (${allEvents.filter((x) => x.category === c).length})</button>
             `).join('')}
+          </div>
+          <div class="chips-row">
+            <button type="button" class="chip-btn ${ui.statusFilter === 'ALL' ? 'active' : ''}" data-cal-stflt="ALL">不限狀態</button>
+            <button type="button" class="chip-btn ${ui.statusFilter === 'CONFLICT' ? 'active' : ''}" data-cal-stflt="CONFLICT">⚠️ 僅看衝突 (${conflictIds.size})</button>
+            <button type="button" class="chip-btn ${ui.statusFilter === 'NORMAL' ? 'active' : ''}" data-cal-stflt="NORMAL">✅ 正常排程</button>
           </div>
           <select id="cal-flt-floor" class="select" style="max-width:150px;">
             ${floors.map((f) => `<option value="${escapeHtml(f)}" ${ui.floorFilter === f ? 'selected' : ''}>${f === 'ALL' ? '全部樓層' : f}</option>`).join('')}
@@ -354,6 +529,11 @@ export function renderCalendar(container, state) {
                       期間：<span class="mono">${escapeHtml(ev.startDate)}${ev.endDate && ev.endDate !== ev.startDate ? ' ~ ' + escapeHtml(ev.endDate) : ''} (${escapeHtml(ev.timeSlot || '全天')})</span><br>
                       資源：${escapeHtml(ev.resource || '一般')} ｜ 系統：${escapeHtml(ev.system)} ${ev.vendor ? `｜ 廠商：${escapeHtml(ev.vendor)}` : ''}
                       ${ev.owner ? `<br>主辦：${escapeHtml(ev.owner)}` : ''}
+                      ${ev.note ? `<br>備註：${escapeHtml(ev.note)}` : ''}
+                    </div>
+                    <div class="chips-row no-print" style="margin-top:8px;justify-content:flex-end;">
+                      <button type="button" class="btn btn-sm" data-cal-edit="${escapeHtml(ev.id)}">✏️ 編輯/改期</button>
+                      <button type="button" class="btn btn-sm btn-ghost" data-cal-del="${escapeHtml(ev.id)}" style="color:var(--status-red);">🗑️ 刪除</button>
                     </div>
                   </div>
                 `;
@@ -366,7 +546,7 @@ export function renderCalendar(container, state) {
           <div class="card-header"><h3 class="card-title">📋 工程週報進料與排程全清單 (${filtered.length} 項)</h3></div>
           <div class="table-scroll-wrap" style="border:none;">
             <table class="data-table">
-              <thead><tr><th>起訖日期／時段</th><th>類別</th><th>樓層／動線資源</th><th>進料設備／施工項目</th><th>主辦／廠商</th><th>狀態／衝突</th></tr></thead>
+              <thead><tr><th>起訖日期／時段</th><th>類別</th><th>樓層／動線資源</th><th>進料設備／施工項目</th><th>主辦／廠商</th><th>狀態／衝突</th><th class="no-print" style="width:130px;">操作</th></tr></thead>
               <tbody>
                 ${filtered.slice().sort((a, b) => a.startDate.localeCompare(b.startDate)).map((ev) => {
                   const st = getCatStyle(ev.category);
@@ -379,6 +559,12 @@ export function renderCalendar(container, state) {
                       <td><strong>${escapeHtml(ev.title)}</strong>${ev.note ? `<div style="font-size:0.76rem;color:var(--text-secondary);">${escapeHtml(ev.note)}</div>` : ''}</td>
                       <td>${escapeHtml(ev.owner || '-')} <div style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(ev.vendor || '')}</div></td>
                       <td><span class="pill ${isConf ? 'pill-red' : 'pill-blue'}">${isConf ? '⚠️ 衝突警示' : escapeHtml(ev.status)}</span></td>
+                      <td class="no-print">
+                        <div class="chips-row" style="gap:4px;">
+                          <button type="button" class="btn btn-sm" data-cal-edit="${escapeHtml(ev.id)}" title="編輯或改期">✏️</button>
+                          <button type="button" class="btn btn-sm btn-ghost" data-cal-del="${escapeHtml(ev.id)}" style="color:var(--status-red);" title="刪除">🗑️</button>
+                        </div>
+                      </td>
                     </tr>
                   `;
                 }).join('')}
@@ -392,14 +578,47 @@ export function renderCalendar(container, state) {
 
   document.getElementById('btn-cal-prev')?.addEventListener('click', () => { ui.month = shiftMonth(-1); renderCalendar(container, state); });
   document.getElementById('btn-cal-next')?.addEventListener('click', () => { ui.month = shiftMonth(1); renderCalendar(container, state); });
+  document.getElementById('cal-jump-date')?.addEventListener('change', (e) => {
+    if (!e.target.value) return;
+    ui.selectedDate = e.target.value;
+    ui.month = e.target.value.slice(0, 7);
+    renderCalendar(container, getState());
+  });
   document.getElementById('btn-cal-add')?.addEventListener('click', () => openAddCalendarModal(container, state));
   document.getElementById('btn-cal-add-day')?.addEventListener('click', () => openAddCalendarModal(container, state, ui.selectedDate));
   container.querySelectorAll('[data-cal-view]').forEach((b) => b.addEventListener('click', () => { ui.view = b.dataset.calView; renderCalendar(container, state); }));
   container.querySelectorAll('[data-cal-cat]').forEach((b) => b.addEventListener('click', () => { ui.catFilter = b.dataset.calCat; renderCalendar(container, state); }));
+  container.querySelectorAll('[data-cal-stflt]').forEach((b) => b.addEventListener('click', () => { ui.statusFilter = b.dataset.calStflt; renderCalendar(container, state); }));
   document.getElementById('cal-flt-floor')?.addEventListener('change', (e) => { ui.floorFilter = e.target.value; renderCalendar(container, state); });
   document.getElementById('cal-search')?.addEventListener('input', (e) => { ui.search = e.target.value; renderCalendar(container, state); });
   container.querySelectorAll('[data-cal-day]').forEach((b) => b.addEventListener('click', () => { ui.selectedDate = b.dataset.calDay; renderCalendar(container, state); }));
   container.querySelectorAll('[data-cal-jump]').forEach((b) => b.addEventListener('click', () => { ui.selectedDate = b.dataset.calJump; ui.month = ui.selectedDate.slice(0, 7); ui.view = 'calendar'; renderCalendar(container, state); }));
+  container.querySelectorAll('[data-cal-edit]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const ev = (getState().calendarEvents || []).find((x) => x.id === b.dataset.calEdit);
+      if (ev) openEditCalendarModal(container, getState(), ev);
+    });
+  });
+  container.querySelectorAll('[data-cal-del]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const evId = b.dataset.calDel;
+      const ev = (getState().calendarEvents || []).find((x) => x.id === evId);
+      if (!ev) return;
+      saveState((prev) => ({
+        ...prev,
+        calendarEvents: (prev.calendarEvents || []).filter((x) => x.id !== evId),
+        settings: {
+          ...prev.settings,
+          deletedCalendarIds: Array.from(new Set([...(prev.settings?.deletedCalendarIds || []), evId]))
+        }
+      }), 'cal-delete');
+      renderCalendar(container, getState());
+      if (getState().settings?.isAdminUnlocked) {
+        await postToGas({ action: 'deleteRecord', sheetName: '進料與設備月曆', id: evId }, { queueOnFailure: false });
+      }
+      toast(`已刪除排程「${ev.title}」`, 'info');
+    });
+  });
   document.getElementById('btn-cal-xlsx')?.addEventListener('click', () => {
     const rows = [
       ['開始日', '結束日', '時段', '類別', '樓層', '資源動線', '系統', '廠商', '主辦', '項目內容', '狀態'],

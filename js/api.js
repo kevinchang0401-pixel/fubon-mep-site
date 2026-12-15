@@ -305,7 +305,8 @@ export async function syncFromCloud({ nocache = false } = {}) {
         next.todayHighlights = data.todayHighlights;
       }
       if (Array.isArray(data.calendarEvents) && data.calendarEvents.length) {
-        next.calendarEvents = mergeSheetRecords(prev.calendarEvents || [], data.calendarEvents, []);
+        const deletedCalSet = new Set(Array.isArray(prev.settings?.deletedCalendarIds) ? prev.settings.deletedCalendarIds : []);
+        next.calendarEvents = mergeSheetRecords(prev.calendarEvents || [], data.calendarEvents, []).filter((c) => !deletedCalSet.has(c.id));
       }
       if (Array.isArray(data.vendorLaborLogs) && data.vendorLaborLogs.length) {
         next.vendorLaborLogs = data.vendorLaborLogs.map((l) => ({

@@ -222,6 +222,7 @@ function hydrateBillingState(seedBilling, savedRaw) {
     ...seedBilling,
     periodLabel: delta.periodLabel || seedBilling.periodLabel,
     planMonths: Array.isArray(delta.planMonths) && delta.planMonths.length === 3 ? delta.planMonths : seedBilling.planMonths,
+    autoFeeByProgress: delta.autoFeeByProgress !== undefined ? delta.autoFeeByProgress : seedBilling.autoFeeByProgress,
     updatedAt: delta.updatedAt || seedBilling.updatedAt,
     updatedBy: delta.updatedBy || seedBilling.updatedBy,
     items: (seedBilling.items || []).map((it) => {
@@ -276,6 +277,7 @@ function normalizeState(raw) {
     mergedDiaries = Array.from(map.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
 
+  const deletedCalSet = new Set(Array.isArray(s.settings?.deletedCalendarIds) ? s.settings.deletedCalendarIds : []);
   let mergedCalendar = seed.calendarEvents;
   if (Array.isArray(s.calendarEvents) && s.calendarEvents.length) {
     if (needsV4Upgrade || fromCompact) {
@@ -284,6 +286,9 @@ function normalizeState(raw) {
     } else {
       mergedCalendar = s.calendarEvents;
     }
+  }
+  if (deletedCalSet.size) {
+    mergedCalendar = mergedCalendar.filter((c) => !deletedCalSet.has(c.id));
   }
 
   let mergedSelfChecks = Array.isArray(s.selfChecks) && s.selfChecks.length ? s.selfChecks : seed.selfChecks;
@@ -381,6 +386,7 @@ function buildCompactBillingFields(billing) {
     _billingDelta: {
       periodLabel: billing.periodLabel,
       planMonths: billing.planMonths,
+      autoFeeByProgress: billing.autoFeeByProgress !== false,
       updatedAt: billing.updatedAt,
       updatedBy: billing.updatedBy,
       cellOverrides,

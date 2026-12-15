@@ -172,10 +172,66 @@ export function computeItemMetrics(item) {
   };
 }
 
+export function isFeeItem(it) {
+  return Boolean(it && (it.id === 'BL-R284' || (it.part === '貳' && it.subNo === '二')));
+}
+
 export function computeBillingSummary(billing) {
   const items = Array.isArray(billing?.items) ? billing.items : [];
-  let prevPct = 0;
+  const autoFeeByProgress = billing?.autoFeeByProgress !== false;
+
+  let part1WeightPct = 0;
   let part1PrevPct = 0;
+  let part1CurrentPct = 0;
+  let part1M1Pct = 0;
+  let part1M2Pct = 0;
+  let part1M3Pct = 0;
+  let part1InspectedPct = 0;
+  let part1UninspectedPct = 0;
+  let part1DisputedPct = 0;
+
+  let feeItem = null;
+  const itemMetricsCache = new Map();
+
+  items.forEach((it) => {
+    const m = computeItemMetrics(it);
+    itemMetricsCache.set(it.id, m);
+    if (isFeeItem(it)) {
+      feeItem = it;
+    } else if (it.part !== '貳') {
+      part1WeightPct += m.stageSharePct;
+      part1PrevPct += m.prevPct;
+      part1CurrentPct += m.currentPct;
+      part1M1Pct += m.m1Pct;
+      part1M2Pct += m.m2Pct;
+      part1M3Pct += m.m3Pct;
+      part1InspectedPct += m.inspectedPct;
+      part1UninspectedPct += m.uninspectedPct;
+      part1DisputedPct += m.disputedPct;
+    }
+  });
+
+  const p1Denom = Math.max(part1WeightPct, 0.0001);
+  const feeWeight = feeItem ? Number(feeItem.subWeightPct || 10.5551) : 0;
+  const feeBaseM = feeItem ? itemMetricsCache.get(feeItem.id) : null;
+  const feeCur = (part1CurrentPct / p1Denom) * feeWeight;
+  const feeM1 = (part1M1Pct / p1Denom) * feeWeight;
+  const feeM2 = (part1M2Pct / p1Denom) * feeWeight;
+  const feeM3 = (part1M3Pct / p1Denom) * feeWeight;
+  const feeAutoMetrics = (feeItem && autoFeeByProgress) ? {
+    currentPct: feeCur,
+    cumPct: (feeBaseM ? feeBaseM.prevPct : 0) + feeCur,
+    m1Pct: feeM1,
+    m2Pct: feeM2,
+    m3Pct: feeM3,
+    plan3mPct: feeM1 + feeM2 + feeM3,
+    inspectedPct: (part1InspectedPct / p1Denom) * feeWeight,
+    uninspectedPct: (part1UninspectedPct / p1Denom) * feeWeight,
+    disputedPct: (part1DisputedPct / p1Denom) * feeWeight,
+    part1CurProgressPct: (part1CurrentPct / p1Denom) * 100
+  } : null;
+
+  let prevPct = 0;
   let part2PrevPct = 0;
   let currentPct = 0;
   let m1Pct = 0;
@@ -188,10 +244,22 @@ export function computeBillingSummary(billing) {
   const majorMap = new Map();
 
   items.forEach((it) => {
-    const m = computeItemMetrics(it);
+    const baseM = itemMetricsCache.get(it.id);
+    const useAuto = Boolean(feeAutoMetrics && isFeeItem(it));
+    const m = useAuto ? {
+      ...baseM,
+      currentPct: feeAutoMetrics.currentPct,
+      m1Pct: feeAutoMetrics.m1Pct,
+      m2Pct: feeAutoMetrics.m2Pct,
+      m3Pct: feeAutoMetrics.m3Pct,
+      plan3mPct: feeAutoMetrics.m1Pct + feeAutoMetrics.m2Pct + feeAutoMetrics.m3Pct,
+      inspectedPct: feeAutoMetrics.inspectedPct,
+      uninspectedPct: feeAutoMetrics.uninspectedPct,
+      disputedPct: feeAutoMetrics.disputedPct
+    } : baseM;
+
     prevPct += m.prevPct;
     if (it.part === '貳') part2PrevPct += m.prevPct;
-    else part1PrevPct += m.prevPct;
 
     currentPct += m.currentPct;
     m1Pct += m.m1Pct;
@@ -250,6 +318,10 @@ export function computeBillingSummary(billing) {
     planMonths: Array.isArray(billing?.planMonths) && billing.planMonths.length === 3
       ? billing.planMonths
       : ['2027/01', '2027/02', '2027/03'],
+    autoFeeByProgress,
+    part1WeightPct,
+    part1CurProgressPct: feeAutoMetrics ? feeAutoMetrics.part1CurProgressPct : (part1CurrentPct / p1Denom) * 100,
+    feeAutoMetrics,
     itemCount: items.length,
     prevPct,
     part1PrevPct,

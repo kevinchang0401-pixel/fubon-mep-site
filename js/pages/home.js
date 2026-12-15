@@ -42,24 +42,24 @@ function render14DayLaborTrendSvg(days) {
     return '<div style="padding:20px;text-align:center;color:var(--text-muted);">尚無近 14 日出工統計資料</div>';
   }
   const svgW = 860;
-  const svgH = 235;
-  const padL = 42;
-  const padR = 24;
-  const padT = 24;
-  const padB = 34;
+  const svgH = 140;
+  const padL = 38;
+  const padR = 20;
+  const padT = 18;
+  const padB = 24;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
   const maxVal = Math.max(20, ...days.map((d) => Math.max(d.workers || 0, d.mgmt || 0)));
   const yMax = Math.ceil(maxVal / 10) * 10;
   const slotW = plotW / Math.max(days.length, 1);
-  const barW = Math.min(30, Math.max(14, slotW * 0.48));
+  const barW = Math.min(28, Math.max(12, slotW * 0.45));
   const yPos = (v) => padT + plotH - (v / yMax) * plotH;
 
-  const yTicks = [0, Math.round(yMax * 0.25), Math.round(yMax * 0.5), Math.round(yMax * 0.75), yMax];
+  const yTicks = [0, Math.round(yMax * 0.5), yMax];
   const gridSvg = yTicks.map((t) => {
     const y = yPos(t).toFixed(1);
     return `<line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" />
-      <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="JetBrains Mono, monospace">${t}</text>`;
+      <text x="${padL - 6}" y="${Number(y) + 3.5}" text-anchor="end" font-size="10" fill="#64748b" font-family="JetBrains Mono, monospace">${t}</text>`;
   }).join('');
 
   const barsSvg = days.map((d, idx) => {
@@ -68,9 +68,9 @@ function render14DayLaborTrendSvg(days) {
     const y = yPos(d.workers);
     const h = Math.max(2, padT + plotH - y);
     return `
-      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="#00a884" opacity="0.88" />
-      <text x="${cx.toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="#00755c" font-family="JetBrains Mono, monospace">${d.workers}</text>
-      <text x="${cx.toFixed(1)}" y="${svgH - 10}" text-anchor="middle" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">${escapeHtml(d.date.slice(5))}</text>
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="#00a884" opacity="0.88" />
+      <text x="${cx.toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="800" fill="#00755c" font-family="JetBrains Mono, monospace">${d.workers}</text>
+      <text x="${cx.toFixed(1)}" y="${svgH - 6}" text-anchor="middle" font-size="9.5" fill="#475569" font-family="JetBrains Mono, monospace">${escapeHtml(d.date.slice(5))}</text>
     `;
   }).join('');
 
@@ -90,15 +90,15 @@ function render14DayLaborTrendSvg(days) {
   const mgmtSvg = segments.map((seg) => {
     const pts = seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     const dots = seg.map((p) => `
-      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.8" />
-      <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#b45309" font-family="JetBrains Mono, monospace">${p.val}</text>
+      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.8" fill="#f59e0b" stroke="#fff" stroke-width="1.5" />
+      <text x="${p.x.toFixed(1)}" y="${(p.y - 6).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#b45309" font-family="JetBrains Mono, monospace">${p.val}</text>
     `).join('');
-    return `<polyline fill="none" stroke="#f59e0b" stroke-width="2.6" points="${pts}" />${dots}`;
+    return `<polyline fill="none" stroke="#f59e0b" stroke-width="2.2" points="${pts}" />${dots}`;
   }).join('');
 
   return `
     <div style="width:100%;overflow-x:auto;">
-      <svg id="home-14d-labor-svg" viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:520px;height:auto;display:block;">
+      <svg id="home-14d-labor-svg" viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:480px;max-height:145px;height:auto;display:block;">
         ${gridSvg}
         ${barsSvg}
         ${mgmtSvg}
@@ -122,6 +122,7 @@ export function renderHome(container, state) {
   const subCount = (state.submittals || []).length;
   const qaCount = (state.qaItems || []).length;
   const laborDays = new Set((state.vendorLaborLogs || []).map((l) => l.date).filter(Boolean)).size;
+  const totalLaborMenDays = (state.vendorLaborLogs || []).reduce((acc, l) => acc + Number(l.actual || 0), 0);
   const weeklyCount = (state.docsCatalog || []).filter((d) => d.category === '工程週報').length;
   const specCount = (state.equipSpecs || []).filter((s) => templateIncludes(state.settings.activeTemplate, s.template)).length;
   const floorKbCount = (state.floorEquipment || []).length;
@@ -270,49 +271,49 @@ export function renderHome(container, state) {
       </div>
     </section>
 
-    <section class="kpi-grid">
-      <a href="#/billing" class="kpi-card" style="border-top:3px solid #d97706;text-decoration:none;color:inherit;cursor:pointer;">
+    <section class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:12px;">
+      <a href="#/billing" class="kpi-card" style="border-top:3px solid #d97706;text-decoration:none;color:inherit;cursor:pointer;padding:12px 14px;">
         <span class="kpi-label">💰 目前累計請款佔比 (${escapeHtml(billingSummary.periodLabel.split(' ')[1] || '31')}期)</span>
         <span class="kpi-value mono" style="color:#d97706;">${billingSummary.prevPct.toFixed(2)}%</span>
         <span class="kpi-foot">壹機電 ${billingSummary.part1PrevPct.toFixed(2)}% ＋ 貳管理 ${billingSummary.part2PrevPct.toFixed(2)}%${billingSummary.currentPct > 0 ? ` ｜ 模擬 +${billingSummary.currentPct.toFixed(2)}%` : ''}</span>
       </a>
-      <div class="kpi-card" style="border-top:3px solid var(--brand-ark);">
+      <div class="kpi-card" style="border-top:3px solid var(--brand-ark);padding:12px 14px;">
         <span class="kpi-label">⚡ 全棟工程現況進度</span>
         <span class="kpi-value" style="color:var(--brand-ark-dark);">${mepProgress}%</span>
         <span class="kpi-foot">🟢 ${greenCount} 區完工 ｜ 🔴 ${redCount} 卡關 ｜ 📷 ${photoCount} 張照</span>
       </div>
-      <div class="kpi-card" style="border-top:3px solid var(--status-amber);">
+      <div class="kpi-card" style="border-top:3px solid var(--status-amber);padding:12px 14px;">
         <span class="kpi-label">📌 全員待辦 (${state.todos.length}) & 阻礙</span>
         <span class="kpi-value" style="color:var(--status-amber);">${activeTodos} 項</span>
-        <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${openBlockers} 待處理阻礙 ｜ ${state.meetings.length} 場會議</span>
+        <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${openBlockers} 待銷案阻礙</span>
       </div>
-      <div class="kpi-card" style="border-top:3px solid #0284c7;">
-        <span class="kpi-label">👷 廠商出工 & 進料月曆</span>
-        <span class="kpi-value" style="color:#0284c7;">${laborDays} 日</span>
-        <span class="kpi-foot">${(state.vendorLaborLogs || []).length} 筆分廠商出工 ｜ 📅 ${calCount} 筆排程</span>
-      </div>
-      <div class="kpi-card" style="border-top:3px solid var(--brand-navy);">
-        <span class="kpi-label">📁 圖面・週報 & 設備知識庫</span>
+      <a href="#/diary?tab=matrix" class="kpi-card" style="border-top:3px solid #0284c7;text-decoration:none;color:inherit;cursor:pointer;padding:12px 14px;">
+        <span class="kpi-label">👷 累計總出工 (${laborDays} 天)</span>
+        <span class="kpi-value mono" style="color:#0284c7;">${totalLaborMenDays.toLocaleString()} 人日</span>
+        <span class="kpi-foot">日均 ${laborDays ? Math.round(totalLaborMenDays / laborDays) : 0} 人/日 ｜ 最新 ${latestTrend ? latestTrend.workers : 0} 人 ｜ 📅 ${calCount} 排程</span>
+      </a>
+      <div class="kpi-card" style="border-top:3px solid var(--brand-navy);padding:12px 14px;">
+        <span class="kpi-label">📁 圖面・週報 & 設備庫</span>
         <span class="kpi-value" style="color:var(--brand-navy);">${state.docsCatalog.length}</span>
-        <span class="kpi-foot">${weeklyCount} 份週報＋BF 圖面 ｜ ${floorKbCount} 項設備</span>
+        <span class="kpi-foot">${weeklyCount} 份週報＋BF 圖 ｜ ${floorKbCount} 項設備</span>
       </div>
     </section>
 
-    <section class="card" style="margin-bottom:16px;border-top:3px solid #00a884;">
-      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
-        <div>
-          <h3 class="card-title">📈 近 14 個工作日出工趨勢圖（工班實出 vs 洋基管理職）</h3>
-          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;">
-            ${latestTrend ? `最新 ${escapeHtml(latestTrend.date)}：工班 <strong>${latestTrend.workers}</strong> 人 ／ 管理職 <strong>${latestTrend.mgmt ?? '—'}</strong> 人 · 比值 <strong>${latestRatioStr}</strong>` : '彙整每日實際出工與管理職比例'}
-          </div>
+    <section class="card" style="margin-bottom:12px;border-top:3px solid #00a884;">
+      <div class="card-header" style="padding:10px 14px;flex-wrap:wrap;gap:6px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 class="card-title" style="font-size:0.94rem;">📈 近 14 日出工趨勢（工班 vs 管理職）</h3>
+          <span class="mono" style="font-size:0.76rem;color:var(--text-muted);">
+            累計 <strong>${totalLaborMenDays.toLocaleString()}</strong> 人日 ｜ ${latestTrend ? `最新 ${escapeHtml(latestTrend.date.slice(5))}：工班 <strong>${latestTrend.workers}</strong> ／ 管理 <strong>${latestTrend.mgmt ?? '—'}</strong> · 比值 <strong>${latestRatioStr}</strong>` : ''}
+          </span>
         </div>
-        <div class="chips-row" style="font-size:0.78rem;">
-          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:12px;height:10px;border-radius:2px;background:#00a884;display:inline-block;"></span> <strong>工班實出人數</strong></span>
-          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:10px;border-radius:99px;background:#f59e0b;display:inline-block;"></span> <strong>洋基管理職人數</strong></span>
-          <a href="#/diary?tab=matrix" class="btn btn-sm btn-primary">📊 廠商日期矩陣與趨勢比較 →</a>
+        <div class="chips-row" style="font-size:0.74rem;gap:8px;">
+          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:8px;border-radius:2px;background:#00a884;display:inline-block;"></span>工班</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:99px;background:#f59e0b;display:inline-block;"></span>管理職</span>
+          <a href="#/diary?tab=matrix" class="btn btn-sm btn-primary" style="min-height:26px;padding:2px 8px;font-size:0.75rem;">📊 廠商矩陣與趨勢 →</a>
         </div>
       </div>
-      <div class="card-body">
+      <div class="card-body" style="padding:8px 12px;">
         ${render14DayLaborTrendSvg(trend14Days)}
       </div>
     </section>

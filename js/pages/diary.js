@@ -540,6 +540,11 @@ function renderVendorMatrixTabHtml(state) {
     return 'background:#f0fdf4;color:#047857;font-weight:600;';
   };
 
+  const rangeTotalWorkers = totalSeries.reduce((a, b) => a + b, 0);
+  const rangeMgmtDays = mgmtSeries.filter((x) => x !== null);
+  const rangeTotalMgmt = rangeMgmtDays.reduce((a, b) => a + b, 0);
+  const selectedTotalWorkers = selectedRows.reduce((a, r) => a + Number(r.total || 0), 0);
+
   const html = `
     <div class="filter-toolbar no-print">
       <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -589,8 +594,26 @@ function renderVendorMatrixTabHtml(state) {
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:14px;">
-      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+    <section class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:12px;">
+      <div class="kpi-card" style="border-top:3px solid var(--brand-ark);padding:11px 14px;">
+        <span class="kpi-label">👷 區間累計總出工數</span>
+        <span class="kpi-value mono" style="color:var(--brand-ark-dark);">${rangeTotalWorkers.toLocaleString()} 人日</span>
+        <span class="kpi-foot">${scopedDates.length} 天 · 日均 ${scopedDates.length ? Math.round(rangeTotalWorkers / scopedDates.length) : 0} 人/日</span>
+      </div>
+      <div class="kpi-card" style="border-top:3px solid #f59e0b;padding:11px 14px;">
+        <span class="kpi-label">👔 區間管理職累計</span>
+        <span class="kpi-value mono" style="color:#d97706;">${rangeTotalMgmt.toLocaleString()} 人日</span>
+        <span class="kpi-foot">${rangeMgmtDays.length} 天含紀錄 · 日均 ${rangeMgmtDays.length ? (rangeTotalMgmt / rangeMgmtDays.length).toFixed(1) : '—'} 人</span>
+      </div>
+      <div class="kpi-card" style="border-top:3px solid #0284c7;padding:11px 14px;">
+        <span class="kpi-label">🎯 已選重點廠商出工</span>
+        <span class="kpi-value mono" style="color:#0284c7;">${selectedTotalWorkers.toLocaleString()} 人日</span>
+        <span class="kpi-foot">共選 ${selectedRows.length} 家（佔總出工 ${rangeTotalWorkers ? Math.round((selectedTotalWorkers / rangeTotalWorkers) * 100) : 0}%）</span>
+      </div>
+    </section>
+
+    <div class="card" style="margin-bottom:12px;">
+      <div class="card-header" style="padding:10px 14px;flex-wrap:wrap;gap:8px;">
         <h3 class="card-title">📈 重點廠商出工趨勢比較圖 (${escapeHtml(dateFrom)} ～ ${escapeHtml(dateTo)}｜${scopedDates.length} 天)</h3>
         <div class="chips-row" style="font-size:0.76rem;">
           ${selectedRows.map((r) => `<span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;background:${r.color};display:inline-block;"></span><strong>${escapeHtml(ui.mtxGroupMode === 'vendor' ? r.vendor : `${r.vendor}(${r.systemLabel})`)}</strong></span>`).join('')}
@@ -598,10 +621,10 @@ function renderVendorMatrixTabHtml(state) {
           ${ui.mtxShowMgmt ? '<span style="color:#d97706;font-weight:700;">--- 洋基管理職</span>' : ''}
         </div>
       </div>
-      <div class="card-body">
+      <div class="card-body" style="padding:10px 14px;">
         ${(selectedRows.length || ui.mtxShowTotal || ui.mtxShowMgmt) ? `
           <div style="width:100%;overflow-x:auto;">
-            <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:560px;height:auto;display:block;">
+            <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:560px;max-height:210px;height:auto;display:block;">
               ${gridSvg}
               ${xLabelsSvg}
               ${linesSvg}
