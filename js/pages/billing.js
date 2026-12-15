@@ -124,7 +124,7 @@ export function renderBilling(container, state) {
       ` : ''}
     </div>
 
-    <div id="billing-sticky-dock" style="position:sticky;top:56px;z-index:25;background:var(--bg-body,#f1f5f9);padding:4px 0 8px;border-bottom:1px solid rgba(15,23,42,0.08);margin-bottom:10px;">
+    <div id="billing-sticky-dock" class="billing-sticky-dock">
       <section class="kpi-grid" style="margin-bottom:8px;gap:8px;">
         <div class="kpi-card" style="border-top:3px solid #64748b;padding:10px 12px;">
           <span class="kpi-label">⬛ 至上期累計已請款佔比</span>

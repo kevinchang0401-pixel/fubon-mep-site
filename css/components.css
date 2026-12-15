@@ -1267,3 +1267,19 @@
   color: #065f46;
 }
 
+/* ---------- Billing Sticky Dock (Desktop only; static on mobile/tablet) ---------- */
+.billing-sticky-dock {
+  position: static;
+  margin-bottom: 10px;
+}
+
+@media (min-width: 960px) {
+  .billing-sticky-dock {
+    position: sticky;
+    top: 56px;
+    z-index: 25;
+    background: var(--bg-body, #f1f5f9);
+    padding: 4px 0 8px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  }
+}
