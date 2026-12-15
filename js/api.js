@@ -338,6 +338,8 @@ export async function syncFromCloud({ nocache = false } = {}) {
         });
       }
       if (Array.isArray(data.billingRows) && data.billingRows.length) {
+        const prevBilling = prev.billing || {};
+        const prevById = new Map((prevBilling.items || []).map((x) => [x.id, x]));
         let metaRow = null;
         const parsedItems = [];
         data.billingRows.forEach((r) => {
@@ -351,7 +353,7 @@ export async function syncFromCloud({ nocache = false } = {}) {
               part: r.part || '壹',
               majorNo: r.majorNo || '',
               majorName: r.majorName || '',
-              majorWeightPct: Number(r.subWeightPct || 0),
+              majorWeightPct: Number(r.majorWeightPct || prevById.get(r.id)?.majorWeightPct || 0),
               subNo: r.subNo || '',
               subName: r.subName || '',
               subWeightPct: Number(r.subWeightPct || 0),
@@ -369,9 +371,7 @@ export async function syncFromCloud({ nocache = false } = {}) {
         });
         if (parsedItems.length) {
           const metaObj = metaRow ? safeJsonParse(metaRow.cellsJson, {}) : {};
-          const prevBilling = prev.billing || {};
           // Preserve local non-gray planning colors unless already billed gray on server
-          const prevById = new Map((prevBilling.items || []).map((x) => [x.id, x]));
           const keepSet = new Set(['current', 'plan_m1', 'plan_m2', 'plan_m3', 'inspected', 'built_uninspected', 'disputed']);
           const mergedItems = parsedItems.map((it) => {
             const pIt = prevById.get(it.id);
