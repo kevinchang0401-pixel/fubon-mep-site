@@ -397,7 +397,7 @@ export function renderTracker(container, state) {
       toast(`已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、出工 ${res.laborUpdated || 0} 筆）`, 'success', 4200);
       renderTracker(container, getState());
     } else {
-      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.3 Code.gs', 'warn', 4200);
+      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.4 Code.gs', 'warn', 4200);
     }
   });
 

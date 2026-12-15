@@ -264,7 +264,7 @@ export async function renderSettings(container, state) {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
             <span class="pill ${state.offlineQueue.length ? 'pill-amber' : 'pill-green'}">待補傳離線寫入：${state.offlineQueue.length} 筆</span>
             ${state.offlineQueue.length ? `<button type="button" class="btn btn-sm btn-primary" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
-            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建 12/15 v4.3 實料快照 (171圖 + 445待辦 + 37樓設備)')}</span>
+            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建 12/15 v4.4 實料快照 (171圖 + 445待辦 + 37樓設備)')}</span>
           </div>
         </div>
       </section>
@@ -449,7 +449,7 @@ export async function renderSettings(container, state) {
       }
       renderSettings(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('已載入內建 12/15 v4.3 實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
+      toast('已載入內建 12/15 v4.4 實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
       renderSettings(container, getState());
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error', 4200);
@@ -502,7 +502,7 @@ export async function renderSettings(container, state) {
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
     if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     resetToDemoState();
-    toast('已還原為初始 171 張照片與 12/15 v4.3 專案實料快照', 'info');
+    toast('已還原為初始 171 張照片與 12/15 v4.4 專案實料快照', 'info');
     renderSettings(container, getState());
   });
 }

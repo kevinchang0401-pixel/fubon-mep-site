@@ -1,6 +1,6 @@
 /**
  * ==========================================================================
- * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.3)
+ * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.4)
  * --------------------------------------------------------------------------
  * 100% 向下相容原「台北富邦_工地現況看板」試算表並維持完全相同 /exec 部署網址：
  *   Spreadsheet ID: 15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI
@@ -9,10 +9,10 @@
  * 原地升級維持原 /exec 網址方式：
  *   Apps Script -> 部署 -> 管理部署作業 -> 點擊原部署「編輯（鉛筆）」-> 版本選「建立新版本」-> 部署
  *
- * v4.3 重大升級：
- *   1. 出工與管理職雙軌優先：優先讀取 2～3 日正式「出工人數」信件，自動帶入工程／品管／工安人數與每日「工班÷管理職比值」，並整合「YKE出工比對」預計人數
- *   2. 即時抓台北天氣：整合 Open-Meteo 台北逐時氣象自動回填早晚天候與溫度區間
- *   3. 強化 batchSync／待辦模糊＋封存結案比對（徹底消除過時暫存卡關）
+ * v4.4 重大升級：
+ *   1. 「廠商 × 日期」出工矩陣自動同步（每日紀錄或 Gmail 出工同步後自動更新「廠商出工矩陣表」）
+ *   2. 新增無金額版「工程計價比例表」（支援三個月請款預測／已查驗／業主不同意，且僅限管理者上傳覆寫）
+ *   3. 支援「阻礙與時程提醒」一鍵／批次銷案寫回與「平面巡查紀錄」手繪筆跡存檔同步
  * ==========================================================================
  */
 
@@ -25,7 +25,8 @@ const REPORT_EXCLUDE_QUERY = '-subject:"【YKE 自主檢查" -subject:"【Y22257
 
 const FIELD_WRITABLE_SHEETS = [
   '每日紀錄', '自主檢查', '查驗紀錄', '缺失改善', '試水試壓',
-  '進料與設備月曆', '每日廠商出工統計', '送審追蹤紀錄'
+  '進料與設備月曆', '每日廠商出工統計', '送審追蹤紀錄',
+  '阻礙與時程提醒', '平面巡查紀錄'
 ];
 
 const EXT_SCHEMAS = {
@@ -36,7 +37,9 @@ const EXT_SCHEMAS = {
   '每日廠商出工統計': ['id', 'date', 'owner', 'vendor', 'system', 'workItem', 'planned', 'actual', 'diff', 'source'],
   '送審追蹤紀錄': ['id', 'srNo', 'title', 'owner', 'system', 'submitDate', 'statusCategory', 'statusDetail', 'overdueDays', 'process', 'latestUpdate', 'docUrl', 'updatedBy'],
   '品管管制總表': ['id', 'category', 'date', 'owner', 'vendor', 'system', 'floor', 'title', 'status', 'overdueDays', 'itemsJson', 'detail', 'latestUpdate'],
-  '阻礙與時程提醒': ['id', 'groupType', 'severity', 'floor', 'system', 'owner', 'vendor', 'title', 'status', 'dateWindow', 'detail'],
+  '阻礙與時程提醒': ['id', 'groupType', 'severity', 'floor', 'system', 'owner', 'vendor', 'title', 'status', 'dateWindow', 'detail', 'latestUpdate', 'closedAt', 'updatedBy'],
+  '工程計價比例表': ['id', 'rowNo', 'part', 'majorNo', 'majorName', 'subNo', 'subName', 'itemNo', 'itemName', 'totalPeriods', 'subWeightPct', 'stagePct', 'prevPeriods', 'currentPeriods', 'cumPeriods', 'prevBilledPct', 'cellsJson', 'note', 'updatedAt'],
+  '平面巡查紀錄': ['id', 'floor', 'title', 'imageUrl', 'driveUrl', 'pinsJson', 'strokesJson', 'updatedBy', 'updatedAt'],
   '圖面規範連結': ['id', 'category', 'system', 'floor', 'title', 'isFolder', 'folder', 'url'],
   '設備管材規格標準': ['id', 'template', 'system', 'category', 'name', 'specValue', 'unit', 'qty100R2', 'qtyAdd', 'acceptanceRule', 'minVal', 'maxVal', 'measureUnit', 'checkTemplateId'],
   '樓層設備知識庫': ['id', 'system', 'subSystem', 'category', 'name', 'spec', 'unit', 'qty100R2', 'qtyAdd', 'floorsJson', 'floorSummary', 'acceptanceRule', 'minVal', 'maxVal', 'measureUnit', 'checkTemplateId'],
@@ -88,7 +91,7 @@ function runSetupAutoEmailSyncMenu() {
 function showGmailSyncStatusMenu() {
   const meta = getGmailSyncMeta_();
   SpreadsheetApp.getUi().alert(
-    '🔍 YKE 寄信自動同步狀態 (v4.3)\n\n' +
+    '🔍 YKE 寄信自動同步狀態 (v4.4)\n\n' +
     '• 背景排程啟用：' + (meta.triggerEnabledAt || '尚未啟用（請點擊「⚡ 啟用寄信自動更新」）') + '\n' +
     '• 最近信件同步：' + (meta.lastSyncAt || '尚無紀錄') + '\n' +
     '• 最近同步統計：' + (meta.lastSyncCounts || '—') + '\n' +
@@ -284,7 +287,7 @@ function doGet(e) {
       '<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0b151e;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;}' +
       '.card{background:#132333;border:1px solid #00b894;border-radius:14px;padding:28px;max-width:420px;width:100%;}' +
       'a.btn{display:inline-block;margin-top:16px;padding:12px 24px;background:#00b894;color:#0b151e;font-weight:800;border-radius:8px;text-decoration:none;}</style>' +
-      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.3 已啟動</h2>' +
+      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.4 已啟動</h2>' +
       '<p>本網址已升級為高速 PWA 平台並繼續連動本試算表資料庫，正在前往最新系統畫面...</p>' +
       '<a class="btn" href="' + SITE_URL + '">立即進入 YKE 工程助理 ↗</a></div>' +
       '<script>try{window.top.location.replace("' + SITE_URL + '");}catch(err){window.location.href="' + SITE_URL + '";}</script>' +
@@ -297,7 +300,7 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      service: 'YKE-EPC-Y2225701-API-v4.3',
+      service: 'YKE-EPC-Y2225701-API-v4.4',
       timestamp: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss')
     });
   }
@@ -338,7 +341,9 @@ function doGet(e) {
     const vendorLaborLogs = readSheetObjects_(ss.getSheetByName('每日廠商出工統計'), ['date']);
     const submittals = readSheetObjects_(ss.getSheetByName('送審追蹤紀錄'), []);
     const qaItems = readSheetObjects_(ss.getSheetByName('品管管制總表'), []);
-    const blockers = readSheetObjects_(ss.getSheetByName('阻礙與時程提醒'), []);
+    const blockers = readSheetObjects_(ss.getSheetByName('阻礙與時程提醒'), ['closedAt']);
+    const billingRows = readSheetObjects_(ss.getSheetByName('工程計價比例表'), []);
+    const planNotes = readSheetObjects_(ss.getSheetByName('平面巡查紀錄'), []);
 
     const docsCatalog = readSheetObjects_(ss.getSheetByName('圖面規範連結'), []);
     const equipSpecs = readSheetObjects_(ss.getSheetByName('設備管材規格標準'), []);
@@ -372,6 +377,8 @@ function doGet(e) {
       submittals: submittals,
       qaItems: qaItems,
       blockers: blockers,
+      billingRows: billingRows,
+      planNotes: planNotes,
       docsCatalog: docsCatalog,
       equipSpecs: equipSpecs,
       floorEquipment: floorEquipment,
@@ -434,6 +441,7 @@ function doPost(e) {
 
     if (
       action === 'adminSaveTemplate' ||
+      action === 'adminSaveBillingData' ||
       action === 'adminSaveDoc' ||
       action === 'adminSaveSpec' ||
       action === 'adminSaveFloorEquip' ||
@@ -444,6 +452,11 @@ function doPost(e) {
     ) {
       if (!adminValid) {
         return jsonOut_({ ok: false, error: '此項目僅限管理者修改，請先於右上角驗證管理者密碼' });
+      }
+      if (action === 'adminSaveBillingData') {
+        const res = handleAdminSaveBillingData_(ss, body.billing, actor);
+        invalidateCache_();
+        return jsonOut_(res);
       }
       if (action === 'adminSaveTemplate') {
         const res = handleAdminSaveTemplate_(ss, body.template, actor);
@@ -582,6 +595,10 @@ function dispatchFieldPostAction_(ss, action, body, actor, adminValid) {
     if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
     return handleAdminSaveTemplate_(ss, body.template, actor);
   }
+  if (action === 'adminSaveBillingData') {
+    if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
+    return handleAdminSaveBillingData_(ss, body.billing, actor);
+  }
   if (action === 'adminSaveDoc') {
     if (!adminValid) return { ok: false, error: '此項目需管理者密碼解鎖後才能補傳' };
     return handleUpsertExt_(ss, '圖面規範連結', body.doc, '管理者', actor);
@@ -599,6 +616,65 @@ function dispatchFieldPostAction_(ss, action, body, actor, adminValid) {
     return handleUpsertExt_(ss, '管理者校正警示', body.item, '管理者', actor);
   }
   return { ok: false, error: 'Unsupported field POST action: ' + action };
+}
+
+function handleAdminSaveBillingData_(ss, billingObj, actor) {
+  if (!billingObj || !Array.isArray(billingObj.items) || !billingObj.items.length) {
+    throw new Error('缺少計價比例明細資料');
+  }
+  const sheet = ensureExtSheet_(ss, '工程計價比例表');
+  const headers = EXT_SCHEMAS['工程計價比例表'];
+  const nowStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const rows = [headers];
+  let totalPrevPct = 0;
+
+  for (let i = 0; i < billingObj.items.length; i++) {
+    const it = billingObj.items[i] || {};
+    const totalP = Math.max(Number(it.totalPeriods || 1), 0.0001);
+    const prevP = Number(it.prevPeriods || 0);
+    const curP = Number(it.currentPeriods || 0);
+    const prevPct = Number((((Number(it.subWeightPct || 0) * (Number(it.stagePct !== undefined ? it.stagePct : 100) / 100)) * (prevP / totalP))).toFixed(6));
+    totalPrevPct += prevPct;
+    rows.push([
+      String(it.id || ('BL-R' + (i + 1))),
+      String(it.rowNo || (i + 1)),
+      String(it.part || '壹'),
+      String(it.majorNo || ''),
+      String(it.majorName || ''),
+      String(it.subNo || ''),
+      String(it.subName || ''),
+      String(it.itemNo || ''),
+      String(it.itemName || ''),
+      String(it.totalPeriods || 1),
+      String(it.subWeightPct || 0),
+      String(it.stagePct !== undefined ? it.stagePct : 100),
+      String(prevP),
+      String(curP),
+      String(Number((prevP + curP).toFixed(6))),
+      String(prevPct),
+      JSON.stringify({ baseGrayCount: Number(it.baseGrayCount || 0), cells: Array.isArray(it.cells) ? it.cells : [] }),
+      String(it.note || ''),
+      nowStr
+    ]);
+  }
+
+  const metaRow = [
+    'BILLING_META', '0', '', '', String(billingObj.periodLabel || '最新估驗期'), '', '', '', '期別與三個月規劃設定',
+    '0', '100', '100', '0', '0', '0', String(Number(totalPrevPct.toFixed(4))),
+    JSON.stringify({
+      periodLabel: billingObj.periodLabel || '最新估驗期',
+      snapshotDate: billingObj.snapshotDate || nowStr.slice(0, 10),
+      planMonths: Array.isArray(billingObj.planMonths) ? billingObj.planMonths : ['2027/01', '2027/02', '2027/03'],
+      updatedBy: actor || '管理者'
+    }),
+    '僅保留百分比與期數（嚴格無金額）',
+    nowStr
+  ];
+  const out = [headers, metaRow].concat(rows.slice(1));
+  sheet.clearContents();
+  sheet.getRange(1, 1, out.length, headers.length).setValues(out);
+  appendAuditBackup_(ss, '工程計價比例表', String(billingObj.periodLabel || 'BILLING'), '更新計價比例基準', '管理者', actor, '-', billingObj.items.length + '項 / 累計' + totalPrevPct.toFixed(2) + '%');
+  return { ok: true, count: billingObj.items.length, totalPrevPct: Number(totalPrevPct.toFixed(4)) };
 }
 
 function handleAdminSaveTemplate_(ss, tplId, actor) {
@@ -893,7 +969,11 @@ function handleSaveRecord_(ss, body, actor, adminValid) {
   if (record.afterPhoto && String(record.afterPhoto).indexOf('data:image') === 0) {
     record.afterPhoto = uploadPhotoToDrive_(record.afterPhoto, (record.id || 'NCR') + '_after');
   }
-  return handleUpsertExt_(ss, sheetName, record, adminValid ? '管理者' : '現場人員', actor);
+  const upsertRes = handleUpsertExt_(ss, sheetName, record, adminValid ? '管理者' : '現場人員', actor);
+  if (sheetName === '每日紀錄' || sheetName === '每日廠商出工統計') {
+    try { rebuildVendorDateMatrixSheet_(ss); } catch (mtxErr) {}
+  }
+  return upsertRes;
 }
 
 function handleDeleteRecord_(ss, body, actor) {
@@ -1893,6 +1973,7 @@ function syncLaborAndWeatherOnly_(ss, who, preFetched) {
     labSheet.clearContents();
     labSheet.getRange(1, 1, lOut.length, lOut[0].length).setValues(lOut);
   }
+  try { rebuildVendorDateMatrixSheet_(ss); } catch (mtxErr) {}
   return {
     ok: true,
     laborUpdated: laborRows.length,
@@ -1900,6 +1981,138 @@ function syncLaborAndWeatherOnly_(ss, who, preFetched) {
     officialCount: officialCount,
     latestDate: allDates[0]
   };
+}
+
+function rebuildVendorDateMatrixSheet_(ss) {
+  const laborRows = readSheetObjects_(ss.getSheetByName('每日廠商出工統計'), ['date']);
+  const diaryRows = readSheetObjects_(ss.getSheetByName('每日紀錄'), ['date']);
+  const dateSet = {};
+  const vMap = {};
+  const byDateVendorSys = {};
+
+  for (let i = 0; i < laborRows.length; i++) {
+    const r = laborRows[i];
+    const dt = String(r.date || '').trim();
+    if (!dt) continue;
+    dateSet[dt] = true;
+    const v = String(r.vendor || '其他').trim();
+    const sys = String(r.system || '綜合').trim();
+    const own = String(r.owner || '').trim();
+    const act = Number(r.actual || 0);
+    const vk = v + '|' + sys;
+    byDateVendorSys[dt + '|' + vk] = true;
+    if (!vMap[vk]) vMap[vk] = { vendor: v, system: sys, owner: own, byDate: {}, total: 0, days: {} };
+    vMap[vk].byDate[dt] = (vMap[vk].byDate[dt] || 0) + act;
+    vMap[vk].total += act;
+    if (act > 0) vMap[vk].days[dt] = true;
+    if (own && !vMap[vk].owner) vMap[vk].owner = own;
+  }
+
+  const diaryByDate = {};
+  for (let i = 0; i < diaryRows.length; i++) {
+    const d = diaryRows[i];
+    const dt = String(d.date || '').trim();
+    if (!dt) continue;
+    dateSet[dt] = true;
+    diaryByDate[dt] = d;
+    if (d.workforceJson && String(d.reporter || '').indexOf('Gmail') < 0) {
+      try {
+        const wf = JSON.parse(d.workforceJson);
+        for (let k in wf) {
+          const act = Number(wf[k] || 0);
+          if (act <= 0) continue;
+          const m = k.match(/^(.+?)\((.+?)\)$/);
+          const v = m ? m[1] : k;
+          const sys = m ? m[2] : '綜合';
+          const vk = v + '|' + sys;
+          if (!byDateVendorSys[dt + '|' + vk]) {
+            if (!vMap[vk]) vMap[vk] = { vendor: v, system: sys, owner: '', byDate: {}, total: 0, days: {} };
+            vMap[vk].byDate[dt] = (vMap[vk].byDate[dt] || 0) + act;
+            vMap[vk].total += act;
+            vMap[vk].days[dt] = true;
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  const dates = Object.keys(dateSet).sort();
+  if (!dates.length) return;
+
+  const vendors = Object.keys(vMap).map(function (k) { return vMap[k]; }).sort(function (a, b) {
+    return b.total - a.total || a.vendor.localeCompare(b.vendor);
+  });
+
+  const hdr = ['協力廠商', '系統別', '主辦', '區間合計', '出工天數', '日均人數'].concat(dates);
+  const out = [hdr];
+  for (let i = 0; i < vendors.length; i++) {
+    const vr = vendors[i];
+    const dayCnt = Object.keys(vr.days).length;
+    const avg = dayCnt ? Number((vr.total / dayCnt).toFixed(1)) : 0;
+    const row = [vr.vendor, vr.system, vr.owner, vr.total, dayCnt, avg];
+    for (let j = 0; j < dates.length; j++) {
+      row.push(vr.byDate[dates[j]] || 0);
+    }
+    out.push(row);
+  }
+
+  const totRow = ['合計工班出工人數', '全系統合計', '-', 0, dates.length, 0];
+  const mgmtRow = ['洋基管理職人數', '工程/品管/工安', '洋基工程', 0, 0, ''];
+  const ratioRow = ['工班÷管理職比值', '工班 / 管理職', '-', '-', 0, ''];
+  const wxRow = ['台北天候(早/晚)', 'Open-Meteo氣象', '-', '-', dates.length, '-'];
+
+  let grandWorkers = 0;
+  let grandMgmt = 0;
+  let mgmtDays = 0;
+  let ratioSum = 0;
+  let ratioCnt = 0;
+
+  for (let j = 0; j < dates.length; j++) {
+    const dt = dates[j];
+    let dayW = 0;
+    for (let i = 0; i < vendors.length; i++) dayW += (vendors[i].byDate[dt] || 0);
+    grandWorkers += dayW;
+    totRow.push(dayW);
+
+    const d = diaryByDate[dt];
+    const mg = d && d.mgmtTotal !== '' && d.mgmtTotal !== null && d.mgmtTotal !== undefined ? Number(d.mgmtTotal) : null;
+    if (mg !== null && !isNaN(mg)) {
+      grandMgmt += mg;
+      mgmtDays += 1;
+      mgmtRow.push(mg);
+      if (mg > 0) {
+        const rv = Number((dayW / mg).toFixed(2));
+        ratioSum += rv;
+        ratioCnt += 1;
+        ratioRow.push(rv);
+      } else {
+        ratioRow.push('');
+      }
+    } else {
+      mgmtRow.push('');
+      ratioRow.push('');
+    }
+    const wam = d ? (d.weatherAM || '') : '';
+    const wpm = d ? (d.weatherPM || '') : '';
+    const wtmp = d ? (d.weatherTemp || '') : '';
+    wxRow.push((wam || wpm) ? (wam + '/' + wpm + (wtmp ? ' ' + wtmp : '')) : '');
+  }
+  totRow[3] = grandWorkers;
+  totRow[5] = Number((grandWorkers / dates.length).toFixed(1));
+  mgmtRow[3] = grandMgmt;
+  mgmtRow[4] = mgmtDays;
+  mgmtRow[5] = mgmtDays ? Number((grandMgmt / mgmtDays).toFixed(1)) : '';
+  ratioRow[4] = ratioCnt;
+  ratioRow[5] = ratioCnt ? Number((ratioSum / ratioCnt).toFixed(2)) : '';
+  out.push(totRow, mgmtRow, ratioRow, wxRow);
+
+  let mSheet = ss.getSheetByName('廠商出工矩陣表');
+  if (!mSheet) mSheet = ss.insertSheet('廠商出工矩陣表');
+  mSheet.clearContents();
+  mSheet.getRange(1, 1, out.length, hdr.length).setValues(out);
+  mSheet.getRange(1, 1, 1, hdr.length).setFontWeight('bold').setBackground('#0b1f3a').setFontColor('#ffffff');
+  mSheet.setFrozenRows(1);
+  mSheet.setFrozenColumns(3);
 }
 
 function parseCalendarAndQaFromText_(text, existingUserCal) {

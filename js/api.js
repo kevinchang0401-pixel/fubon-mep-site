@@ -326,7 +326,86 @@ export async function syncFromCloud({ nocache = false } = {}) {
         }));
       }
       if (Array.isArray(data.blockers) && data.blockers.length) {
-        next.blockers = data.blockers;
+        const pendingBlk = new Map();
+        dedupedQ.forEach((item) => {
+          if (item?.payload?.action === 'saveRecord' && item?.payload?.sheetName === '阻礙與時程提醒' && item.payload.record?.id) {
+            pendingBlk.set(item.payload.record.id, item.payload.record);
+          }
+        });
+        next.blockers = data.blockers.map((b) => {
+          const pov = pendingBlk.get(b.id);
+          return pov ? { ...b, ...pov, syncState: 'pending' } : b;
+        });
+      }
+      if (Array.isArray(data.billingRows) && data.billingRows.length) {
+        let metaRow = null;
+        const parsedItems = [];
+        data.billingRows.forEach((r) => {
+          if (String(r.id || '').trim() === 'BILLING_META') {
+            metaRow = r;
+          } else if (r.id) {
+            const cObj = safeJsonParse(r.cellsJson, {});
+            parsedItems.push({
+              id: r.id,
+              rowNo: Number(r.rowNo || 0),
+              part: r.part || '壹',
+              majorNo: r.majorNo || '',
+              majorName: r.majorName || '',
+              majorWeightPct: Number(r.subWeightPct || 0),
+              subNo: r.subNo || '',
+              subName: r.subName || '',
+              subWeightPct: Number(r.subWeightPct || 0),
+              itemNo: r.itemNo || '',
+              itemName: r.itemName || '',
+              totalPeriods: Number(r.totalPeriods || 1),
+              stagePct: Number(r.stagePct ?? 100),
+              prevPeriods: Number(r.prevPeriods || 0),
+              currentPeriods: Number(r.currentPeriods || 0),
+              baseGrayCount: Number(cObj.baseGrayCount ?? 0),
+              note: r.note || '',
+              cells: Array.isArray(cObj.cells) ? cObj.cells : []
+            });
+          }
+        });
+        if (parsedItems.length) {
+          const metaObj = metaRow ? safeJsonParse(metaRow.cellsJson, {}) : {};
+          const prevBilling = prev.billing || {};
+          // Preserve local non-gray planning colors unless already billed gray on server
+          const prevById = new Map((prevBilling.items || []).map((x) => [x.id, x]));
+          const keepSet = new Set(['current', 'plan_m1', 'plan_m2', 'plan_m3', 'inspected', 'built_uninspected', 'disputed']);
+          const mergedItems = parsedItems.map((it) => {
+            const pIt = prevById.get(it.id);
+            if (!pIt || !Array.isArray(pIt.cells)) return it;
+            return {
+              ...it,
+              cells: it.cells.map((c, idx) => {
+                if (c.status === 'none' && pIt.cells[idx] && keepSet.has(pIt.cells[idx].status)) {
+                  return { ...c, status: pIt.cells[idx].status };
+                }
+                return c;
+              })
+            };
+          });
+          next.billing = {
+            periodLabel: metaObj.periodLabel || prevBilling.periodLabel || '第 31 期 (2026/12)',
+            snapshotDate: metaObj.snapshotDate || prevBilling.snapshotDate || '2026/12/15',
+            planMonths: Array.isArray(metaObj.planMonths) && metaObj.planMonths.length === 3 ? metaObj.planMonths : (prevBilling.planMonths || ['2027/01', '2027/02', '2027/03']),
+            updatedAt: metaRow?.updatedAt || data.syncedAt || nowTimestamp(),
+            updatedBy: metaObj.updatedBy || 'Google 試算表同步',
+            items: mergedItems
+          };
+        }
+      }
+      if (Array.isArray(data.planNotes) && data.planNotes.length) {
+        const cloudPlans = mergeSheetRecords(prev.planNotes, data.planNotes, [
+          ['pinsJson', 'pins', []],
+          ['strokesJson', 'strokes', []]
+        ]);
+        const prevMap = new Map((prev.planNotes || []).map((p) => [p.id, p]));
+        next.planNotes = cloudPlans.map((cp) => {
+          const lp = prevMap.get(cp.id);
+          return (lp && lp.dirty) ? lp : cp;
+        });
       }
       if (Array.isArray(data.docsCatalog) && data.docsCatalog.length) {
         next.docsCatalog = data.docsCatalog
@@ -626,3 +705,14 @@ export async function verifyEditorPassword(password) {
 
   return res;
 }
+
+export async function saveBillingToCloud(billingData) {
+  return postToGas(
+    {
+      action: 'adminSaveBillingData',
+      billing: billingData
+    },
+    { queueOnFailure: false }
+  );
+}
+

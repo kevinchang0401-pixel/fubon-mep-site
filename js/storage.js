@@ -3,7 +3,7 @@ import { buildSeedState } from './seed-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
-const SNAPSHOT_VERSION = '2026-12-15-v4.3';
+const SNAPSHOT_VERSION = '2026-12-15-v4.4';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
@@ -173,6 +173,70 @@ function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = []) {
   return merged;
 }
 
+function mergeUpgradedBlockers(seedBlockers, oldBlockers, offlineQueue = []) {
+  const editedById = new Map();
+  if (Array.isArray(oldBlockers)) {
+    oldBlockers.forEach((b) => {
+      if (b && b.id && (b.status === '已銷案' || b.status === '已解決' || b.latestUpdate || b.closedAt || b.updatedBy || b.syncState === 'pending')) {
+        editedById.set(b.id, b);
+      }
+    });
+  }
+  if (Array.isArray(offlineQueue)) {
+    offlineQueue.forEach((q) => {
+      const rec = q?.payload?.action === 'saveRecord' && q?.payload?.sheetName === '阻礙與時程提醒' ? q.payload.record : null;
+      if (rec && rec.id) {
+        editedById.set(rec.id, { ...(editedById.get(rec.id) || {}), ...rec, syncState: 'pending' });
+      }
+    });
+  }
+  if (!editedById.size) return seedBlockers;
+  return seedBlockers.map((sb) => {
+    const ov = editedById.get(sb.id);
+    return ov
+      ? {
+          ...sb,
+          status: ov.status || sb.status,
+          latestUpdate: ov.latestUpdate !== undefined ? ov.latestUpdate : sb.latestUpdate,
+          closedAt: ov.closedAt !== undefined ? ov.closedAt : sb.closedAt,
+          updatedBy: ov.updatedBy || sb.updatedBy,
+          syncState: ov.syncState || sb.syncState
+        }
+      : sb;
+  });
+}
+
+function hydrateBillingState(seedBilling, savedRaw) {
+  if (!savedRaw || typeof savedRaw !== 'object') return seedBilling;
+  if (savedRaw.billingCustom && Array.isArray(savedRaw.billingCustom.items) && savedRaw.billingCustom.items.length) {
+    return savedRaw.billingCustom;
+  }
+  if (savedRaw.billing && Array.isArray(savedRaw.billing.items) && savedRaw.billing.items.length) {
+    return savedRaw.billing;
+  }
+  const delta = savedRaw._billingDelta;
+  if (!delta || typeof delta !== 'object') return seedBilling;
+  const overrides = delta.cellOverrides || {};
+  const notesMap = delta.notes || {};
+  return {
+    ...seedBilling,
+    periodLabel: delta.periodLabel || seedBilling.periodLabel,
+    planMonths: Array.isArray(delta.planMonths) && delta.planMonths.length === 3 ? delta.planMonths : seedBilling.planMonths,
+    updatedAt: delta.updatedAt || seedBilling.updatedAt,
+    updatedBy: delta.updatedBy || seedBilling.updatedBy,
+    items: (seedBilling.items || []).map((it) => {
+      const ov = overrides[it.id];
+      const nt = notesMap[it.id];
+      if (!ov && nt === undefined) return it;
+      return {
+        ...it,
+        note: nt !== undefined ? nt : it.note,
+        cells: (it.cells || []).map((c, idx) => (ov && ov[idx] ? { ...c, status: ov[idx] } : c))
+      };
+    })
+  };
+}
+
 function normalizeState(raw) {
   const seed = buildSeedState();
   const s = (raw && typeof raw === 'object') ? raw : {};
@@ -235,6 +299,10 @@ function normalizeState(raw) {
   const nextTodos = (needsV4Upgrade || fromCompact)
     ? mergeUpgradedTodos(seed.todos, s.todos, normalizedQueue)
     : (Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos);
+  const nextBlockers = (needsV4Upgrade || fromCompact)
+    ? mergeUpgradedBlockers(seed.blockers, s.blockers, normalizedQueue)
+    : (Array.isArray(s.blockers) && s.blockers.length ? s.blockers : seed.blockers);
+  const nextBilling = hydrateBillingState(seed.billing, s);
 
   return {
     version: 4,
@@ -265,13 +333,14 @@ function normalizeState(raw) {
     vendorLaborLogs: pickArr('vendorLaborLogs', true),
     submittals: pickArr('submittals', true),
     qaItems: pickArr('qaItems', true),
-    blockers: pickArr('blockers', true),
+    blockers: nextBlockers,
     docsCatalog: seed.docsCatalog,
     equipSpecs: Array.isArray(s.equipSpecs) && s.equipSpecs.length ? s.equipSpecs : seed.equipSpecs,
     floorEquipment: seed.floorEquipment,
     adminAuditItems: Array.isArray(s.adminAuditItems) && s.adminAuditItems.length ? s.adminAuditItems : seed.adminAuditItems,
     auditLogs: Array.isArray(s.auditLogs) ? s.auditLogs : seed.auditLogs,
     diaries: mergedDiaries,
+    billing: nextBilling,
     selfChecks: mergedSelfChecks,
     customCheckTemplates: Array.isArray(s.customCheckTemplates) ? s.customCheckTemplates : [],
     inspections: Array.isArray(s.inspections) && s.inspections.length ? s.inspections : seed.inspections,
@@ -285,17 +354,73 @@ function normalizeState(raw) {
   };
 }
 
+function buildCompactBillingFields(billing) {
+  if (!billing || !Array.isArray(billing.items)) return {};
+  if (billing.updatedBy && (billing.updatedBy.includes('上傳') || billing.updatedBy.includes('雲端'))) {
+    return { billingCustom: billing };
+  }
+  const seed = buildSeedState().billing;
+  const seedById = new Map((seed?.items || []).map((it) => [it.id, it]));
+  const cellOverrides = {};
+  const notes = {};
+  (billing.items || []).forEach((it) => {
+    const sit = seedById.get(it.id);
+    if (it.note && (!sit || it.note !== sit.note)) notes[it.id] = it.note;
+    const itemOv = {};
+    let hasOv = false;
+    (it.cells || []).forEach((c, idx) => {
+      const sc = sit?.cells?.[idx];
+      if (!sc || c.status !== sc.status) {
+        itemOv[idx] = c.status;
+        hasOv = true;
+      }
+    });
+    if (hasOv) cellOverrides[it.id] = itemOv;
+  });
+  return {
+    _billingDelta: {
+      periodLabel: billing.periodLabel,
+      planMonths: billing.planMonths,
+      updatedAt: billing.updatedAt,
+      updatedBy: billing.updatedBy,
+      cellOverrides,
+      notes
+    }
+  };
+}
+
+function stripHeavyPhotosFromPlans(plans = []) {
+  return (plans || []).map((p) => ({
+    ...p,
+    imageDataUrl: undefined,
+    pins: (p.pins || []).map((pin) => ({
+      ...pin,
+      photo: (pin.photo && pin.photo.startsWith('data:')) ? '' : (pin.photo || '')
+    })),
+    strokes: (p.strokes || []).map((st) => ({
+      ...st,
+      photo: (st.photo && st.photo.startsWith('data:')) ? '' : (st.photo || '')
+    }))
+  }));
+}
+
 function persistCompactState(state) {
-  // Always keep memoryState complete, while stripping large static snapshots from localStorage so mobile quota never overflows
+  // Always keep memoryState complete, while stripping large static snapshots and inline base64 blobs from localStorage
+  const billingFields = buildCompactBillingFields(state.billing);
   const compact = {
     ...state,
     _compactDelta: true,
     docsCatalog: [],
     floorEquipment: [],
     vendorLaborLogs: [],
-    blockers: [],
     qaItems: [],
     submittals: [],
+    billing: undefined,
+    ...billingFields,
+    planNotes: stripHeavyPhotosFromPlans(state.planNotes),
+    blockers: (state.blockers || []).filter((b) =>
+      b.status === '已銷案' || b.status === '已解決' || b.latestUpdate || b.closedAt || b.updatedBy || b.syncState === 'pending'
+    ),
     todos: (state.todos || []).filter((t) =>
       t.status === '已結案' ||
       t.syncState === 'pending' ||
@@ -306,7 +431,7 @@ function persistCompactState(state) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
   } catch (e) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...compact, equipSpecs: [], boardRows: [], basementRows: [], diaries: (state.diaries || []).slice(0, 10) }));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...compact, billingCustom: undefined, equipSpecs: [], boardRows: [], basementRows: [], diaries: (state.diaries || []).slice(0, 10) }));
     } catch (e2) {
       console.warn('localStorage quota warning:', e2);
     }

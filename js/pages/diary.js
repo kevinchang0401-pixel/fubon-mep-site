@@ -10,10 +10,19 @@ const WEATHERS = ['晴', '多雲', '陰', '雨', '大雨', '颱風'];
 const WORK_STATES = ['正常施工', '上午停工', '下午停工', '全天停工'];
 
 const ui = {
-  tab: 'daily', // daily | cumulative
+  tab: 'daily', // daily | cumulative | matrix
   cumRange: 'ALL', // ALL | 2026-12 | LAST7
   cumOwnerFilter: 'ALL',
-  showLegacyTrades: false
+  showLegacyTrades: false,
+  mtxPreset: 'ALL', // 7 | 14 | 30 | 2026-12 | ALL | CUSTOM
+  mtxFrom: '',
+  mtxTo: '',
+  mtxOwner: 'ALL',
+  mtxGroupMode: 'vendor_sys', // vendor_sys | vendor
+  mtxSelectedKeys: null, // null = Top 5 focus vendors
+  mtxShowTotal: false,
+  mtxShowMgmt: false,
+  lastHashQuery: ''
 };
 
 let draft = null;
@@ -357,7 +366,342 @@ function renderCumulativeStatsHtml(state) {
   };
 }
 
+const MTX_COLORS = ['#00876b', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5'];
+
+function buildCombinedLaborEntries(state) {
+  const byDateVendor = new Map();
+  (state.vendorLaborLogs || []).forEach((l) => {
+    byDateVendor.set(`${l.date}|${l.vendor}|${l.system}`, l);
+  });
+  (state.diaries || []).forEach((d) => {
+    (d.vendorEntries || []).forEach((v) => {
+      const k = `${d.date}|${v.vendor}|${v.system}`;
+      if (!byDateVendor.has(k) || !String(d.reporter || '').includes('Gmail')) {
+        byDateVendor.set(k, {
+          date: d.date,
+          owner: v.owner || '',
+          vendor: v.vendor,
+          system: v.system,
+          workItem: v.workItem,
+          planned: Number(v.planned || 0),
+          actual: Number(v.actual || 0),
+          diff: Number(v.actual || 0) - Number(v.planned || 0)
+        });
+      }
+    });
+  });
+  return Array.from(byDateVendor.values());
+}
+
+function renderVendorMatrixTabHtml(state) {
+  const allEntries = buildCombinedLaborEntries(state);
+  const allDatesAsc = Array.from(new Set(allEntries.map((x) => x.date).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  const owners = Array.from(new Set(allEntries.map((e) => e.owner).filter(Boolean)));
+
+  let scopedDates = allDatesAsc;
+  if (ui.mtxPreset === '7') scopedDates = allDatesAsc.slice(-7);
+  else if (ui.mtxPreset === '14') scopedDates = allDatesAsc.slice(-14);
+  else if (ui.mtxPreset === '30') scopedDates = allDatesAsc.slice(-30);
+  else if (ui.mtxPreset === '2026-12') scopedDates = allDatesAsc.filter((d) => d.startsWith('2026-12'));
+  else if (ui.mtxPreset === 'CUSTOM') {
+    scopedDates = allDatesAsc.filter((d) => (!ui.mtxFrom || d >= ui.mtxFrom) && (!ui.mtxTo || d <= ui.mtxTo));
+  }
+  if (!scopedDates.length && allDatesAsc.length) scopedDates = allDatesAsc;
+
+  const dateFrom = scopedDates[0] || '';
+  const dateTo = scopedDates[scopedDates.length - 1] || '';
+  if (!ui.mtxFrom) ui.mtxFrom = dateFrom;
+  if (!ui.mtxTo) ui.mtxTo = dateTo;
+  const dateSet = new Set(scopedDates);
+
+  const scopedEntries = allEntries.filter((x) => {
+    if (!dateSet.has(x.date)) return false;
+    if (ui.mtxOwner !== 'ALL' && x.owner !== ui.mtxOwner) return false;
+    return true;
+  });
+
+  const rowMap = new Map();
+  scopedEntries.forEach((x) => {
+    const vName = x.vendor || '其他';
+    const sysName = x.system || '綜合';
+    const key = ui.mtxGroupMode === 'vendor' ? vName : `${vName}|${sysName}`;
+    if (!rowMap.has(key)) {
+      rowMap.set(key, {
+        key,
+        vendor: vName,
+        system: ui.mtxGroupMode === 'vendor' ? new Set([sysName]) : sysName,
+        owner: x.owner || '-',
+        byDate: {},
+        total: 0
+      });
+    }
+    const r = rowMap.get(key);
+    if (ui.mtxGroupMode === 'vendor' && sysName) r.system.add(sysName);
+    r.byDate[x.date] = (r.byDate[x.date] || 0) + Number(x.actual || 0);
+    r.total += Number(x.actual || 0);
+  });
+
+  const matrixRows = Array.from(rowMap.values()).map((r) => {
+    const sysLabel = r.system instanceof Set ? Array.from(r.system).join('/') : r.system;
+    const vals = scopedDates.map((d) => Number(r.byDate[d] || 0));
+    const activeDays = vals.filter((n) => n > 0).length;
+    const avgAll = scopedDates.length ? r.total / scopedDates.length : 0;
+    const mid = Math.max(1, Math.floor(vals.length / 2));
+    const firstAvg = vals.slice(0, mid).reduce((a, b) => a + b, 0) / Math.max(1, mid);
+    const secondAvg = vals.slice(mid).reduce((a, b) => a + b, 0) / Math.max(1, vals.length - mid);
+    const delta = vals.length >= 2 ? Number((secondAvg - firstAvg).toFixed(1)) : 0;
+    const trendLabel = delta >= 0.8 ? `📈 加人 (+${delta})` : (delta <= -0.8 ? `📉 減人 (${delta})` : '➖ 持平');
+    return { ...r, systemLabel: sysLabel, activeDays, avgAll: Number(avgAll.toFixed(1)), delta, trendLabel, firstAvg: Number(firstAvg.toFixed(1)), secondAvg: Number(secondAvg.toFixed(1)) };
+  }).sort((a, b) => b.total - a.total || a.vendor.localeCompare(b.vendor));
+
+  // Assign stable chart colors & default selection (Top 5 focus vendors)
+  matrixRows.forEach((r, idx) => { r.color = MTX_COLORS[idx % MTX_COLORS.length]; });
+  if (!(ui.mtxSelectedKeys instanceof Set)) {
+    ui.mtxSelectedKeys = new Set(matrixRows.slice(0, 5).map((r) => r.key));
+  }
+  const selectedRows = matrixRows.filter((r) => ui.mtxSelectedKeys.has(r.key));
+
+  // Compute daily totals, management & ratio aligned to scopedDates
+  const diaryMap = new Map((state.diaries || []).map((d) => [d.date, d]));
+  const totalSeries = scopedDates.map((dt) => matrixRows.reduce((acc, r) => acc + Number(r.byDate[dt] || 0), 0));
+  const mgmtSeries = scopedDates.map((dt) => {
+    const d = diaryMap.get(dt);
+    const mg = d ? getDiaryMgmtBreakdown(d) : { total: null };
+    return mg.total;
+  });
+  const ratioSeries = scopedDates.map((dt, i) => formatRatioValue(totalSeries[i], mgmtSeries[i]));
+
+  // Build SVG Multi-Line Chart
+  const svgW = 880;
+  const svgH = 260;
+  const padL = 44;
+  const padR = 24;
+  const padT = 22;
+  const padB = 38;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const nDates = scopedDates.length;
+
+  let maxY = 10;
+  selectedRows.forEach((r) => scopedDates.forEach((dt) => { maxY = Math.max(maxY, Number(r.byDate[dt] || 0)); }));
+  if (ui.mtxShowTotal) totalSeries.forEach((v) => { maxY = Math.max(maxY, v); });
+  if (ui.mtxShowMgmt) mgmtSeries.forEach((v) => { if (v !== null) maxY = Math.max(maxY, v); });
+  maxY = Math.ceil(maxY / 5) * 5;
+
+  const xPos = (idx) => (nDates <= 1 ? padL + plotW / 2 : padL + (idx / (nDates - 1)) * plotW);
+  const yPos = (val) => padT + plotH - (val / Math.max(maxY, 1)) * plotH;
+
+  const yTicks = [0, Math.round(maxY * 0.25), Math.round(maxY * 0.5), Math.round(maxY * 0.75), maxY];
+  const gridSvg = yTicks.map((t) => {
+    const y = yPos(t).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" /><text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="JetBrains Mono, monospace">${t}</text>`;
+  }).join('');
+
+  const xStep = nDates > 18 ? 3 : (nDates > 10 ? 2 : 1);
+  const xLabelsSvg = scopedDates.map((dt, idx) => {
+    if (idx !== 0 && idx !== nDates - 1 && idx % xStep !== 0) return '';
+    return `<text x="${xPos(idx).toFixed(1)}" y="${svgH - 12}" text-anchor="middle" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">${escapeHtml(dt.slice(5))}</text>`;
+  }).join('');
+
+  const drawPolylineSeries = (vals, color, dashed = false, showAllNums = false) => {
+    let segs = [];
+    let curSeg = [];
+    vals.forEach((v, idx) => {
+      if (v === null || v === undefined) {
+        if (curSeg.length) { segs.push(curSeg); curSeg = []; }
+      } else {
+        curSeg.push({ x: xPos(idx), y: yPos(v), v, idx });
+      }
+    });
+    if (curSeg.length) segs.push(curSeg);
+    return segs.map((seg) => {
+      const pts = seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const circles = seg.map((p, sIdx) => {
+        const showLbl = showAllNums || sIdx === seg.length - 1 || p.v === Math.max(...seg.map((z) => z.v));
+        return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${showAllNums ? 4 : 3}" fill="${color}" stroke="#fff" stroke-width="1.5" />` +
+          (showLbl && p.v > 0 ? `<text x="${p.x.toFixed(1)}" y="${(p.y - 7).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${color}" font-family="JetBrains Mono, monospace">${p.v}</text>` : '');
+      }).join('');
+      return `<polyline fill="none" stroke="${color}" stroke-width="${dashed ? 2 : 2.5}" ${dashed ? 'stroke-dasharray="5,4"' : ''} points="${pts}" />${circles}`;
+    }).join('');
+  };
+
+  const linesSvg = selectedRows.map((r) =>
+    drawPolylineSeries(scopedDates.map((dt) => Number(r.byDate[dt] || 0)), r.color, false, selectedRows.length <= 3)
+  ).join('') +
+    (ui.mtxShowTotal ? drawPolylineSeries(totalSeries, '#0f172a', true, false) : '') +
+    (ui.mtxShowMgmt ? drawPolylineSeries(mgmtSeries, '#f59e0b', true, true) : '');
+
+  const cellHeatStyle = (n) => {
+    const v = Number(n || 0);
+    if (!v) return 'color:#cbd5e1;';
+    if (v >= 15) return 'background:#065f46;color:#fff;font-weight:800;';
+    if (v >= 8) return 'background:#a7f3d0;color:#064e3b;font-weight:800;';
+    if (v >= 4) return 'background:#d1fae5;color:#065f46;font-weight:700;';
+    return 'background:#f0fdf4;color:#047857;font-weight:600;';
+  };
+
+  const html = `
+    <div class="filter-toolbar no-print">
+      <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div class="chips-row scroll-strip">
+          <span style="font-size:0.8rem;font-weight:700;">日期區間：</span>
+          ${[
+            { k: '7', lbl: '近 7 天' },
+            { k: '14', lbl: '近 14 天' },
+            { k: '30', lbl: '近 30 天' },
+            { k: '2026-12', lbl: '本月 (12月)' },
+            { k: 'ALL', lbl: `全部 (${allDatesAsc.length}天)` }
+          ].map((p) => `<button type="button" class="chip-btn ${ui.mtxPreset === p.k ? 'active' : ''}" data-mtx-preset="${p.k}">${p.lbl}</button>`).join('')}
+        </div>
+        <div class="chips-row" style="flex-wrap:wrap;gap:6px;">
+          <input type="date" id="mtx-date-from" class="input mono" value="${escapeHtml(ui.mtxFrom)}" style="width:138px;min-height:32px;padding:4px 8px;font-size:0.8rem;" title="開始日期" />
+          <span>～</span>
+          <input type="date" id="mtx-date-to" class="input mono" value="${escapeHtml(ui.mtxTo)}" style="width:138px;min-height:32px;padding:4px 8px;font-size:0.8rem;" title="結束日期" />
+          <select id="mtx-owner-flt" class="select" style="max-width:140px;">
+            <option value="ALL">全部主辦</option>
+            ${owners.map((o) => `<option value="${escapeHtml(o)}" ${ui.mtxOwner === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+          </select>
+          <select id="mtx-group-mode" class="select" style="max-width:155px;">
+            <option value="vendor_sys" ${ui.mtxGroupMode === 'vendor_sys' ? 'selected' : ''}>依廠商×系統分列</option>
+            <option value="vendor" ${ui.mtxGroupMode === 'vendor' ? 'selected' : ''}>合併同名廠商</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-success" id="btn-mtx-xlsx">📊 匯出篩選矩陣 Excel</button>
+        </div>
+      </div>
+
+      <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:6px;border-top:1px dashed var(--border);">
+        <div class="chips-row scroll-strip" style="gap:5px;">
+          <span style="font-size:0.78rem;font-weight:700;">重點廠商趨勢挑選：</span>
+          <button type="button" class="btn btn-sm" id="btn-mtx-top5">⭐ 前 5 大廠商</button>
+          <button type="button" class="btn btn-sm" id="btn-mtx-all">全選</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-mtx-clear">清除</button>
+          <span style="width:1px;height:18px;background:var(--border);margin:0 2px;"></span>
+          ${matrixRows.map((r) => {
+            const on = ui.mtxSelectedKeys.has(r.key);
+            const title = ui.mtxGroupMode === 'vendor' ? r.vendor : `${r.vendor}(${r.systemLabel})`;
+            return `<button type="button" class="chip-btn ${on ? 'active' : ''}" data-mtx-vendor="${escapeHtml(r.key)}" style="${on ? `background:${r.color};border-color:${r.color};color:#fff;` : ''}display:inline-flex;align-items:center;gap:5px;"><span style="width:8px;height:8px;border-radius:99px;background:${on ? '#fff' : r.color};display:inline-block;"></span>${escapeHtml(title)} (${r.total})</button>`;
+          }).join('')}
+        </div>
+        <div class="chips-row">
+          <button type="button" class="chip-btn ${ui.mtxShowTotal ? 'active' : ''}" id="btn-mtx-toggle-total">⬛ 疊加工班總計</button>
+          <button type="button" class="chip-btn ${ui.mtxShowMgmt ? 'active' : ''}" id="btn-mtx-toggle-mgmt">🟧 疊加管理職</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <h3 class="card-title">📈 重點廠商出工趨勢比較圖 (${escapeHtml(dateFrom)} ～ ${escapeHtml(dateTo)}｜${scopedDates.length} 天)</h3>
+        <div class="chips-row" style="font-size:0.76rem;">
+          ${selectedRows.map((r) => `<span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;background:${r.color};display:inline-block;"></span><strong>${escapeHtml(ui.mtxGroupMode === 'vendor' ? r.vendor : `${r.vendor}(${r.systemLabel})`)}</strong></span>`).join('')}
+          ${ui.mtxShowTotal ? '<span style="color:#0f172a;font-weight:700;">--- 工班總計</span>' : ''}
+          ${ui.mtxShowMgmt ? '<span style="color:#d97706;font-weight:700;">--- 洋基管理職</span>' : ''}
+        </div>
+      </div>
+      <div class="card-body">
+        ${(selectedRows.length || ui.mtxShowTotal || ui.mtxShowMgmt) ? `
+          <div style="width:100%;overflow-x:auto;">
+            <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:560px;height:auto;display:block;">
+              ${gridSvg}
+              ${xLabelsSvg}
+              ${linesSvg}
+            </svg>
+          </div>
+          ${selectedRows.length ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:10px;">
+              ${selectedRows.map((r) => `
+                <div style="border:1px solid var(--border);border-left:4px solid ${r.color};border-radius:8px;padding:8px 10px;background:#f8fafc;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;">
+                    <strong>${escapeHtml(r.vendor)} ${ui.mtxGroupMode === 'vendor' ? '' : `(${escapeHtml(r.systemLabel)})`}</strong>
+                    <span class="mono" style="font-weight:800;color:${r.delta >= 0.8 ? '#059669' : (r.delta <= -0.8 ? '#dc2626' : '#475569')};">${escapeHtml(r.trendLabel)}</span>
+                  </div>
+                  <div class="mono" style="font-size:0.73rem;color:var(--text-muted);margin-top:3px;">
+                    前期均 ${r.firstAvg} → 近期均 ${r.secondAvg} 人/日 · 累計 ${r.total} 人日
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        ` : `<div style="padding:24px;text-align:center;color:var(--text-muted);">請於上方點選至少 1 家重點廠商或開啟疊加總計，即繪製專屬出工趨勢圖。</div>`}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <h3 class="card-title">📋 左廠商 × 上日期 出工統計矩陣表（試算表同步「廠商出工矩陣表」）</h3>
+        <span style="font-size:0.76rem;color:var(--text-muted);">共 ${matrixRows.length} 家廠商 × ${scopedDates.length} 天（左欄鎖定可左右滑動對照日期）</span>
+      </div>
+      <div class="table-scroll-wrap" style="max-height:520px;border:none;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="position:sticky;left:0;z-index:4;background:#0f2942;color:#fff;min-width:96px;">協力廠商</th>
+              <th style="min-width:74px;">系統別</th>
+              <th style="min-width:68px;">主辦</th>
+              <th style="min-width:68px;">合計</th>
+              <th style="min-width:58px;">日均</th>
+              <th style="min-width:105px;">增減趨勢</th>
+              ${scopedDates.map((dt) => `<th class="mono" style="min-width:54px;text-align:center;">${escapeHtml(dt.slice(5))}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${matrixRows.map((r) => `
+              <tr>
+                <td style="position:sticky;left:0;z-index:2;background:#fff;border-right:1px solid var(--border);"><strong>${escapeHtml(r.vendor)}</strong></td>
+                <td><span class="pill pill-blue" style="font-size:0.7rem;">${escapeHtml(r.systemLabel)}</span></td>
+                <td style="font-size:0.78rem;">${escapeHtml(r.owner)}</td>
+                <td class="mono"><strong>${r.total}</strong></td>
+                <td class="mono">${r.avgAll}</td>
+                <td class="mono" style="font-size:0.74rem;white-space:nowrap;">${escapeHtml(r.trendLabel)}</td>
+                ${scopedDates.map((dt) => {
+                  const val = Number(r.byDate[dt] || 0);
+                  return `<td class="mono" style="text-align:center;${cellHeatStyle(val)}">${val > 0 ? val : '·'}</td>`;
+                }).join('')}
+              </tr>
+            `).join('')}
+            <tr style="background:#eff6ff;font-weight:800;">
+              <td style="position:sticky;left:0;z-index:2;background:#eff6ff;border-right:1px solid var(--border);">合計工班出工</td>
+              <td colspan="2">全系統合計</td>
+              <td class="mono">${totalSeries.reduce((a, b) => a + b, 0)}</td>
+              <td class="mono">${scopedDates.length ? (totalSeries.reduce((a, b) => a + b, 0) / scopedDates.length).toFixed(1) : '0'}</td>
+              <td>—</td>
+              ${totalSeries.map((v) => `<td class="mono" style="text-align:center;color:var(--brand-navy);">${v}</td>`).join('')}
+            </tr>
+            <tr style="background:#fffbeb;font-weight:700;">
+              <td style="position:sticky;left:0;z-index:2;background:#fffbeb;border-right:1px solid var(--border);">洋基管理職</td>
+              <td colspan="2">工程／品管／工安</td>
+              <td class="mono">${mgmtSeries.filter((x) => x !== null).reduce((a, b) => a + b, 0)}</td>
+              <td class="mono">${mgmtSeries.filter((x) => x !== null).length ? (mgmtSeries.filter((x) => x !== null).reduce((a, b) => a + b, 0) / mgmtSeries.filter((x) => x !== null).length).toFixed(1) : '—'}</td>
+              <td>—</td>
+              ${mgmtSeries.map((v) => `<td class="mono" style="text-align:center;color:#b45309;">${v !== null ? v : '—'}</td>`).join('')}
+            </tr>
+            <tr style="background:#ecfdf5;font-weight:700;">
+              <td style="position:sticky;left:0;z-index:2;background:#ecfdf5;border-right:1px solid var(--border);">工班÷管理職比值</td>
+              <td colspan="2">每日比值</td>
+              <td class="mono">—</td>
+              <td class="mono">—</td>
+              <td>—</td>
+              ${ratioSeries.map((rv) => `<td class="mono" style="text-align:center;color:#047857;">${escapeHtml(rv)}</td>`).join('')}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  return { html, matrixRows, scopedDates, scopedEntries, totalSeries, mgmtSeries, ratioSeries, dateFrom, dateTo };
+}
+
 export function renderDiary(container, state) {
+  const hashQ = (window.location.hash || '').split('?')[1] || '';
+  if (hashQ) {
+    const reqTab = new URLSearchParams(hashQ).get('tab');
+    if (reqTab === 'matrix' || reqTab === 'cumulative' || reqTab === 'daily') {
+      ui.tab = reqTab;
+    }
+    try { window.history.replaceState(null, '', '#/diary'); } catch (_) {}
+  }
+
   const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const trades = tplMeta.trades || [];
   const machineryList = tplMeta.machinery || [];
@@ -369,18 +713,102 @@ export function renderDiary(container, state) {
     selectedId = draft.id;
   }
 
+  const tabsHtml = `
+    <div class="tabs-bar">
+      <button type="button" class="tab-btn ${ui.tab === 'daily' ? 'active' : ''}" data-dl-tab="daily">📝 每日施工日報與分廠商出工</button>
+      <button type="button" class="tab-btn ${ui.tab === 'matrix' ? 'active' : ''}" data-dl-tab="matrix">📈 廠商日期矩陣與趨勢比較</button>
+      <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計・管理職比值總表 (${sorted.length}天)</button>
+    </div>
+  `;
+
+  if (ui.tab === 'matrix') {
+    const mtx = renderVendorMatrixTabHtml(state);
+    container.innerHTML = `${tabsHtml}${mtx.html}`;
+
+    container.querySelectorAll('[data-dl-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.dlTab; renderDiary(container, getState()); }));
+    container.querySelectorAll('[data-mtx-preset]').forEach((b) => b.addEventListener('click', () => {
+      ui.mtxPreset = b.dataset.mtxPreset;
+      ui.mtxFrom = '';
+      ui.mtxTo = '';
+      renderDiary(container, getState());
+    }));
+    const applyCustomDates = () => {
+      ui.mtxPreset = 'CUSTOM';
+      ui.mtxFrom = document.getElementById('mtx-date-from')?.value || '';
+      ui.mtxTo = document.getElementById('mtx-date-to')?.value || '';
+      renderDiary(container, getState());
+    };
+    document.getElementById('mtx-date-from')?.addEventListener('change', applyCustomDates);
+    document.getElementById('mtx-date-to')?.addEventListener('change', applyCustomDates);
+    document.getElementById('mtx-owner-flt')?.addEventListener('change', (e) => {
+      ui.mtxOwner = e.target.value;
+      ui.mtxSelectedKeys = null;
+      renderDiary(container, getState());
+    });
+    document.getElementById('mtx-group-mode')?.addEventListener('change', (e) => {
+      ui.mtxGroupMode = e.target.value;
+      ui.mtxSelectedKeys = null;
+      renderDiary(container, getState());
+    });
+    container.querySelectorAll('[data-mtx-vendor]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.mtxVendor;
+      if (ui.mtxSelectedKeys.has(k)) ui.mtxSelectedKeys.delete(k);
+      else ui.mtxSelectedKeys.add(k);
+      renderDiary(container, getState());
+    }));
+    document.getElementById('btn-mtx-top5')?.addEventListener('click', () => {
+      ui.mtxSelectedKeys = new Set(mtx.matrixRows.slice(0, 5).map((r) => r.key));
+      renderDiary(container, getState());
+    });
+    document.getElementById('btn-mtx-all')?.addEventListener('click', () => {
+      ui.mtxSelectedKeys = new Set(mtx.matrixRows.map((r) => r.key));
+      renderDiary(container, getState());
+    });
+    document.getElementById('btn-mtx-clear')?.addEventListener('click', () => {
+      ui.mtxSelectedKeys = new Set();
+      renderDiary(container, getState());
+    });
+    document.getElementById('btn-mtx-toggle-total')?.addEventListener('click', () => {
+      ui.mtxShowTotal = !ui.mtxShowTotal;
+      renderDiary(container, getState());
+    });
+    document.getElementById('btn-mtx-toggle-mgmt')?.addEventListener('click', () => {
+      ui.mtxShowMgmt = !ui.mtxShowMgmt;
+      renderDiary(container, getState());
+    });
+    document.getElementById('btn-mtx-xlsx')?.addEventListener('click', () => {
+      const matSheet = [
+        ['協力廠商', '系統別', '主辦', '區間合計', '日均人數', '增減趨勢', ...mtx.scopedDates],
+        ...mtx.matrixRows.map((r) => [r.vendor, r.systemLabel, r.owner, r.total, r.avgAll, r.trendLabel, ...mtx.scopedDates.map((dt) => Number(r.byDate[dt] || 0))]),
+        ['合計工班出工', '全系統合計', '-', mtx.totalSeries.reduce((a, b) => a + b, 0), '-', '-', ...mtx.totalSeries],
+        ['洋基管理職', '工程/品管/工安', '洋基工程', mtx.mgmtSeries.filter((x) => x !== null).reduce((a, b) => a + b, 0), '-', '-', ...mtx.mgmtSeries.map((x) => x ?? '')],
+        ['工班÷管理職比值', '-', '-', '-', '-', '-', ...mtx.ratioSeries]
+      ];
+      const selectedRows = mtx.matrixRows.filter((r) => ui.mtxSelectedKeys.has(r.key));
+      const focusRows = selectedRows.length ? selectedRows : mtx.matrixRows.slice(0, 5);
+      const trendSheet = [
+        ['重點廠商', '系統別', '主辦', '前半段日均', '後半段日均', '人力增減判斷', '區間合計人日', ...mtx.scopedDates],
+        ...focusRows.map((r) => [r.vendor, r.systemLabel, r.owner, r.firstAvg, r.secondAvg, r.trendLabel, r.total, ...mtx.scopedDates.map((dt) => Number(r.byDate[dt] || 0))])
+      ];
+      const detailSheet = [
+        ['日期', '主辦', '廠商', '系統', '施作工項', '預計', '實際', '差異'],
+        ...mtx.scopedEntries.map((x) => [x.date, x.owner, x.vendor, x.system, x.workItem, x.planned, x.actual, x.diff])
+      ];
+      exportWorkbook([
+        { name: '廠商日期矩陣', rows: matSheet },
+        { name: '重點廠商趨勢比較', rows: trendSheet },
+        { name: '區間出工明細', rows: detailSheet }
+      ], `YKE_台北富邦Y2225701_廠商出工矩陣與趨勢_${mtx.dateFrom}_${mtx.dateTo}.xlsx`);
+    });
+    return;
+  }
+
   let bodyHtml = '';
   if (ui.tab === 'cumulative') {
     const cumData = renderCumulativeStatsHtml(state);
     bodyHtml = cumData.html;
 
-    container.innerHTML = `
-      <div class="tabs-bar">
-        <button type="button" class="tab-btn ${ui.tab === 'daily' ? 'active' : ''}" data-dl-tab="daily">📝 每日施工日報與分廠商出工</button>
-        <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計・管理職比值總表 (${sorted.length}天)</button>
-      </div>
-      ${bodyHtml}
-    `;
+    container.innerHTML = `${tabsHtml}${bodyHtml}`;
 
     container.querySelectorAll('[data-dl-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.dlTab; renderDiary(container, getState()); }));
     container.querySelectorAll('[data-cum-range]').forEach((b) => b.addEventListener('click', () => { ui.cumRange = b.dataset.cumRange; renderDiary(container, getState()); }));
@@ -402,10 +830,7 @@ export function renderDiary(container, state) {
   const ratioStr = formatRatioValue(totalMen, mgmtInfo.total);
 
   container.innerHTML = `
-    <div class="tabs-bar">
-      <button type="button" class="tab-btn ${ui.tab === 'daily' ? 'active' : ''}" data-dl-tab="daily">📝 每日施工日報與分廠商出工</button>
-      <button type="button" class="tab-btn ${ui.tab === 'cumulative' ? 'active' : ''}" data-dl-tab="cumulative">📊 廠商累計・管理職比值總表 (${sorted.length}天)</button>
-    </div>
+    ${tabsHtml}
 
     <div class="split-2col">
       <div class="card sticky-panel no-print">
@@ -488,15 +913,15 @@ export function renderDiary(container, state) {
                 </span>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:8px;">
               ${[
                 { key: 'mgmtEng', label: '工程（工務）' },
                 { key: 'mgmtQa', label: '品管' },
                 { key: 'mgmtHse', label: '工安' }
               ].map((m) => `
                 <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                  <span style="font-size:0.84rem;font-weight:700;color:var(--brand-navy);">${m.label}</span>
-                  <div class="chips-row" style="align-items:center;gap:4px;">
+                  <span style="font-size:0.84rem;font-weight:700;color:var(--brand-navy);white-space:nowrap;">${m.label}</span>
+                  <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn btn-sm" style="min-height:28px;padding:0 8px;" data-mgmt-dec="${m.key}">−</button>
                     <span class="mono" style="min-width:26px;text-align:center;font-weight:800;">${mgmtInfo[m.key === 'mgmtEng' ? 'eng' : (m.key === 'mgmtQa' ? 'qa' : 'hse')] ?? '—'}</span>
                     <button type="button" class="btn btn-sm" style="min-height:28px;padding:0 8px;" data-mgmt-inc="${m.key}">＋</button>

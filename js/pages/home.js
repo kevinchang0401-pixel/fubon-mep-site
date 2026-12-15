@@ -1,7 +1,111 @@
 import { PROJECT, getStatusLight } from '../config.js';
 import { getTemplateMeta, templateIncludes } from '../templates.js';
 import { SPEC_REFERENCE } from '../seed-data.js';
+import { computeBillingSummary } from '../billing-engine.js';
+import { isBlockerClosed } from './blockers.js';
 import { escapeHtml } from '../utils.js';
+
+function get14DayLaborChartData(state) {
+  const byDate = new Map();
+  (state.vendorLaborLogs || []).forEach((l) => {
+    if (!l?.date) return;
+    if (!byDate.has(l.date)) byDate.set(l.date, { date: l.date, workers: 0, mgmt: null });
+    byDate.get(l.date).workers += Number(l.actual || 0);
+  });
+  (state.diaries || []).forEach((d) => {
+    if (!d?.date) return;
+    const entryMen = Array.isArray(d.vendorEntries) && d.vendorEntries.length
+      ? d.vendorEntries.reduce((acc, v) => acc + Number(v.actual || 0), 0)
+      : (Number(d.workerTotal || 0) || Object.values(d.workforce || {}).reduce((a, v) => a + Number(v || 0), 0));
+    const eng = d.mgmtEng === '' || d.mgmtEng === null || d.mgmtEng === undefined ? null : Number(d.mgmtEng);
+    const qa = d.mgmtQa === '' || d.mgmtQa === null || d.mgmtQa === undefined ? null : Number(d.mgmtQa);
+    const hse = d.mgmtHse === '' || d.mgmtHse === null || d.mgmtHse === undefined ? null : Number(d.mgmtHse);
+    const explicit = d.mgmtTotal === '' || d.mgmtTotal === null || d.mgmtTotal === undefined ? null : Number(d.mgmtTotal);
+    const mgmt = (eng !== null || qa !== null || hse !== null)
+      ? ((eng || 0) + (qa || 0) + (hse || 0))
+      : explicit;
+    const prev = byDate.get(d.date) || { date: d.date, workers: 0, mgmt: null };
+    byDate.set(d.date, {
+      date: d.date,
+      workers: prev.workers > 0 ? prev.workers : entryMen,
+      mgmt: Number.isFinite(mgmt) ? mgmt : prev.mgmt
+    });
+  });
+
+  return Array.from(byDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-14);
+}
+
+function render14DayLaborTrendSvg(days) {
+  if (!days.length) {
+    return '<div style="padding:20px;text-align:center;color:var(--text-muted);">尚無近 14 日出工統計資料</div>';
+  }
+  const svgW = 860;
+  const svgH = 235;
+  const padL = 42;
+  const padR = 24;
+  const padT = 24;
+  const padB = 34;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const maxVal = Math.max(20, ...days.map((d) => Math.max(d.workers || 0, d.mgmt || 0)));
+  const yMax = Math.ceil(maxVal / 10) * 10;
+  const slotW = plotW / Math.max(days.length, 1);
+  const barW = Math.min(30, Math.max(14, slotW * 0.48));
+  const yPos = (v) => padT + plotH - (v / yMax) * plotH;
+
+  const yTicks = [0, Math.round(yMax * 0.25), Math.round(yMax * 0.5), Math.round(yMax * 0.75), yMax];
+  const gridSvg = yTicks.map((t) => {
+    const y = yPos(t).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" />
+      <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="JetBrains Mono, monospace">${t}</text>`;
+  }).join('');
+
+  const barsSvg = days.map((d, idx) => {
+    const cx = padL + idx * slotW + slotW / 2;
+    const x = cx - barW / 2;
+    const y = yPos(d.workers);
+    const h = Math.max(2, padT + plotH - y);
+    return `
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="#00a884" opacity="0.88" />
+      <text x="${cx.toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="#00755c" font-family="JetBrains Mono, monospace">${d.workers}</text>
+      <text x="${cx.toFixed(1)}" y="${svgH - 10}" text-anchor="middle" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">${escapeHtml(d.date.slice(5))}</text>
+    `;
+  }).join('');
+
+  // Break orange polyline on days missing management data (never fake 0)
+  const segments = [];
+  let curSeg = [];
+  days.forEach((d, idx) => {
+    if (d.mgmt === null || d.mgmt === undefined) {
+      if (curSeg.length) { segments.push(curSeg); curSeg = []; }
+    } else {
+      const cx = padL + idx * slotW + slotW / 2;
+      curSeg.push({ x: cx, y: yPos(d.mgmt), val: d.mgmt });
+    }
+  });
+  if (curSeg.length) segments.push(curSeg);
+
+  const mgmtSvg = segments.map((seg) => {
+    const pts = seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const dots = seg.map((p) => `
+      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#fff" stroke-width="1.8" />
+      <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#b45309" font-family="JetBrains Mono, monospace">${p.val}</text>
+    `).join('');
+    return `<polyline fill="none" stroke="#f59e0b" stroke-width="2.6" points="${pts}" />${dots}`;
+  }).join('');
+
+  return `
+    <div style="width:100%;overflow-x:auto;">
+      <svg id="home-14d-labor-svg" viewBox="0 0 ${svgW} ${svgH}" style="width:100%;min-width:520px;height:auto;display:block;">
+        ${gridSvg}
+        ${barsSvg}
+        ${mgmtSvg}
+      </svg>
+    </div>
+  `;
+}
 
 export function renderHome(container, state) {
   const tplMeta = getTemplateMeta(state.settings.activeTemplate);
@@ -13,7 +117,7 @@ export function renderHome(container, state) {
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
   const todoOwnersCount = new Set((state.todos || []).map((t) => t.owner).filter(Boolean)).size;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
-  const blockerCount = (state.blockers || []).length;
+  const openBlockers = (state.blockers || []).filter((b) => !isBlockerClosed(b)).length;
   const calCount = (state.calendarEvents || []).length;
   const subCount = (state.submittals || []).length;
   const qaCount = (state.qaItems || []).length;
@@ -22,7 +126,20 @@ export function renderHome(container, state) {
   const specCount = (state.equipSpecs || []).filter((s) => templateIncludes(state.settings.activeTemplate, s.template)).length;
   const floorKbCount = (state.floorEquipment || []).length;
 
+  const billingSummary = computeBillingSummary(state.billing);
+  const trend14Days = get14DayLaborChartData(state);
+  const latestTrend = trend14Days[trend14Days.length - 1] || null;
+  const latestRatioStr = (latestTrend && latestTrend.mgmt > 0) ? (latestTrend.workers / latestTrend.mgmt).toFixed(2) : '—';
+
   const tools = [
+    {
+      href: '#/billing',
+      icon: '💰',
+      bg: '#fef3c7',
+      title: '工程計價與三個月請款比例',
+      desc: '無金額純百分比估驗矩陣：灰/橘計價模擬、未來三個月目標色標與已查驗／未查驗／業主不同意差異追蹤。',
+      meta: `${billingSummary.periodLabel} • 已請 ${billingSummary.prevPct.toFixed(2)}%`
+    },
     {
       href: '#/assistant',
       icon: '🤖',
@@ -76,16 +193,16 @@ export function renderHome(container, state) {
       icon: '🚨',
       bg: '#fee2e2',
       title: '阻礙與時程預警總表',
-      desc: '依 Mail 日報自動彙整 W1–W3 緊急提醒、BF–RF 14 日卡關阻礙、廠商障礙與 P1–P8 逾期請購追蹤。',
-      meta: `${blockerCount} 項阻礙預警 • 自動同步`
+      desc: '依 Mail 日報彙整 W1–W3 提醒、14 日卡關與逾時叫料，支援勾選、更新處置進度與一鍵／批次銷案。',
+      meta: `${openBlockers} 項待處理阻礙 • 支援批次銷案`
     },
     {
       href: '#/diary',
       icon: '👷',
       bg: '#dcfce7',
-      title: '施工日報・管理職比值＆天候',
-      desc: '優先同步正式「出工人數」信件、自動抓取台北當天天氣，並納入工程/品管/工安人數與每日工班÷管理職比值。',
-      meta: `已彙整 ${laborDays} 日出工 • 即時天候與比值分析`
+      title: '施工日報・廠商矩陣＆比值',
+      desc: '左廠商 × 上日期出工矩陣與重點廠商趨勢圖、正式出工優先彙入、台北即時天氣與工班÷管理職比值。',
+      meta: `已彙整 ${laborDays} 日出工 • 廠商趨勢比較與 Excel`
     },
     {
       href: '#/docs',
@@ -115,8 +232,8 @@ export function renderHome(container, state) {
       href: '#/plans',
       icon: '📐',
       bg: '#e2e8f0',
-      title: '實圖平面巡查 & 機電疊圖',
-      desc: '直接選取 Google Drive 現場實際平面施工圖，於圖面手繪標註、框選與釘選缺失座標點位。',
+      title: '實圖平面巡查 & 缺失照片',
+      desc: '於實圖手繪標註、支援復原/重做/誤畫刪除、挑選筆跡定位銷案與附加缺失現場照片。',
       meta: `實圖巡查 ${state.planNotes.length} 份 • 疊圖 ${state.overlayProjects.length} 組`
     },
     {
@@ -133,7 +250,7 @@ export function renderHome(container, state) {
     <section class="hero-banner">
       <div>
         <div class="ark-pillars">
-          <span>YKE ARK v4.3</span>
+          <span>YKE ARK v4.4</span>
           <span>•</span>
           <span>ACTIVE 積極主動</span>
           <span>•</span>
@@ -143,26 +260,31 @@ export function renderHome(container, state) {
         </div>
         <h2 class="hero-title">${PROJECT.brandName} — ${escapeHtml(PROJECT.name)}</h2>
         <p class="hero-sub">
-          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（12/15 彙報全面同步）。已連動官方 Google 試算表與近 2 日 Mail 報告，新增月曆衝突預警、品管管制、送審追蹤、條列式阻礙看板、廠商累計出工與實圖繪製。
+          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（12/15 彙報全面同步）。整合近 14 日工班與管理職趨勢、廠商×日期矩陣比較、無金額工程計價比例與三個月預測、阻礙批次銷案與圖面手繪筆跡追蹤。
         </p>
       </div>
       <div class="hero-cta-row">
-        <a href="#/assistant" class="btn btn-primary">🤖 問 YKE 助理</a>
-        <a href="#/board" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📷 現場照片牆</a>
-        <a href="#/calendar" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">📅 進料月曆</a>
+        <a href="#/billing" class="btn btn-primary">💰 計價請款 (${billingSummary.prevPct.toFixed(2)}%)</a>
+        <a href="#/diary?tab=matrix" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📈 廠商出工矩陣</a>
+        <a href="#/assistant" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">🤖 問助理</a>
       </div>
     </section>
 
     <section class="kpi-grid">
+      <a href="#/billing" class="kpi-card" style="border-top:3px solid #d97706;text-decoration:none;color:inherit;cursor:pointer;">
+        <span class="kpi-label">💰 目前累計請款佔比 (${escapeHtml(billingSummary.periodLabel.split(' ')[1] || '31')}期)</span>
+        <span class="kpi-value mono" style="color:#d97706;">${billingSummary.prevPct.toFixed(2)}%</span>
+        <span class="kpi-foot">壹機電 ${billingSummary.part1PrevPct.toFixed(2)}% ＋ 貳管理 ${billingSummary.part2PrevPct.toFixed(2)}%${billingSummary.currentPct > 0 ? ` ｜ 模擬 +${billingSummary.currentPct.toFixed(2)}%` : ''}</span>
+      </a>
       <div class="kpi-card" style="border-top:3px solid var(--brand-ark);">
         <span class="kpi-label">⚡ 全棟工程現況進度</span>
         <span class="kpi-value" style="color:var(--brand-ark-dark);">${mepProgress}%</span>
-        <span class="kpi-foot">🟢 ${greenCount} 區完工 ｜ 📷 ${photoCount} 張實況照片</span>
+        <span class="kpi-foot">🟢 ${greenCount} 區完工 ｜ 🔴 ${redCount} 卡關 ｜ 📷 ${photoCount} 張照</span>
       </div>
       <div class="kpi-card" style="border-top:3px solid var(--status-amber);">
         <span class="kpi-label">📌 全員待辦 (${state.todos.length}) & 阻礙</span>
         <span class="kpi-value" style="color:var(--status-amber);">${activeTodos} 項</span>
-        <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${blockerCount} 項阻礙 ｜ ${state.meetings.length} 場會議</span>
+        <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${openBlockers} 待處理阻礙 ｜ ${state.meetings.length} 場會議</span>
       </div>
       <div class="kpi-card" style="border-top:3px solid #0284c7;">
         <span class="kpi-label">👷 廠商出工 & 進料月曆</span>
@@ -176,12 +298,31 @@ export function renderHome(container, state) {
       </div>
     </section>
 
+    <section class="card" style="margin-bottom:16px;border-top:3px solid #00a884;">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <div>
+          <h3 class="card-title">📈 近 14 個工作日出工趨勢圖（工班實出 vs 洋基管理職）</h3>
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;">
+            ${latestTrend ? `最新 ${escapeHtml(latestTrend.date)}：工班 <strong>${latestTrend.workers}</strong> 人 ／ 管理職 <strong>${latestTrend.mgmt ?? '—'}</strong> 人 · 比值 <strong>${latestRatioStr}</strong>` : '彙整每日實際出工與管理職比例'}
+          </div>
+        </div>
+        <div class="chips-row" style="font-size:0.78rem;">
+          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:12px;height:10px;border-radius:2px;background:#00a884;display:inline-block;"></span> <strong>工班實出人數</strong></span>
+          <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:10px;border-radius:99px;background:#f59e0b;display:inline-block;"></span> <strong>洋基管理職人數</strong></span>
+          <a href="#/diary?tab=matrix" class="btn btn-sm btn-primary">📊 廠商日期矩陣與趨勢比較 →</a>
+        </div>
+      </div>
+      <div class="card-body">
+        ${render14DayLaborTrendSvg(trend14Days)}
+      </div>
+    </section>
+
     ${(state.todayHighlights || []).length ? `
       <section class="card" style="margin-bottom:16px;border-left:4px solid var(--brand-ark);">
         <div class="card-header">
           <h3 class="card-title">⚡ 今日現場戰術重點快報 (12/15 彙整)</h3>
           <div class="chips-row">
-            <a href="#/blockers" class="btn btn-sm btn-danger">🚨 阻礙提醒 (${blockerCount})</a>
+            <a href="#/blockers" class="btn btn-sm btn-danger">🚨 阻礙提醒 (${openBlockers})</a>
             <a href="#/tracker" class="btn btn-sm btn-primary">📌 查看待辦與會議 →</a>
           </div>
         </div>
@@ -235,8 +376,8 @@ export function renderHome(container, state) {
         </div>
         <div class="card-body">
           <ul style="margin:0;padding-left:18px;font-size:0.85rem;color:var(--text-secondary);display:flex;flex-direction:column;gap:7px;">
-            <li><strong>現場人員免受限作業</strong>：可瀏覽全部圖面/規範/規格、上傳現場照片、填寫出工人數、施工日誌、自主檢查 (✓/✗/數值)、查驗單與更新待辦進度。</li>
-            <li><strong>核心基準僅管理者可改</strong>：核定時程、工程圖面連結、設備管材規格標準與 EPC 模板切換（辦公大樓／無塵室／土建）均已鎖定保護。</li>
+            <li><strong>現場人員免受限作業</strong>：可瀏覽圖面/規範/規格、填寫日誌、自主檢查、阻礙進度銷案、平面圖手繪標註與計價請款模擬。</li>
+            <li><strong>核心基準僅管理者可改</strong>：核定時程、工程圖面連結、每月估驗 Excel 上傳同步與 EPC 模板切換均已鎖定保護。</li>
             <li><strong>防亂改歷史快照</strong>：每次變更皆自動保留變更前後紀錄於後台，確保工程資料安全可追溯。</li>
           </ul>
         </div>

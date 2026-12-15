@@ -21,7 +21,9 @@ import { renderSettings } from './pages/settings.js';
 import { renderCalendar } from './pages/calendar.js';
 import { renderQa } from './pages/qa.js';
 import { renderSubmittals } from './pages/submittals.js';
-import { renderBlockers } from './pages/blockers.js';
+import { renderBlockers, isBlockerClosed } from './pages/blockers.js';
+import { renderBilling } from './pages/billing.js';
+import { computeBillingSummary } from './billing-engine.js';
 
 const ROUTE_HANDLERS = {
   '/': renderHome,
@@ -34,6 +36,7 @@ const ROUTE_HANDLERS = {
   '/specs': renderSpecs,
   '/submittals': renderSubmittals,
   '/diary': renderDiary,
+  '/billing': renderBilling,
   '/self-check': renderSelfCheck,
   '/qa': renderQa,
   '/inspect': renderInspect,
@@ -62,13 +65,15 @@ function getLiveBadges(state) {
   const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
-  const urgentBlk = (state.blockers || []).filter((b) => b.severity === '高').length;
+  const urgentBlk = (state.blockers || []).filter((b) => !isBlockerClosed(b) && b.severity === '高').length;
   const pendingSub = (state.submittals || []).filter((s) => s.statusCategory !== '已完成').length;
+  const billingPct = state.billing ? computeBillingSummary(state.billing).prevPct : 0;
   return {
     '/blockers': urgentBlk > 0 ? `🔥 ${urgentBlk}` : '',
     '/board': redCount > 0 ? `🔴 ${redCount}` : '',
     '/tracker': activeTodos > 0 ? `${activeTodos}` : '',
     '/calendar': (state.calendarEvents || []).length ? `${state.calendarEvents.length}` : '',
+    '/billing': billingPct > 0 ? `${billingPct.toFixed(1)}%` : '',
     '/docs': state.docsCatalog.length ? `${state.docsCatalog.length}` : '',
     '/submittals': pendingSub > 0 ? `${pendingSub}` : '',
     '/qa': (state.qaItems || []).length ? `${state.qaItems.length}` : '',
@@ -267,12 +272,12 @@ export function openSyncGuideModal() {
         </div>
         <ol style="margin:0;padding-left:1.25rem;display:flex;flex-direction:column;gap:6px;color:var(--text-primary);">
           <li>開啟官方試算表 <strong>「台北富邦_工地現況看板」</strong>，點上方選單 <strong>擴充功能 → Apps Script</strong>。</li>
-          <li>全選清空右側舊版 <span class="mono">Code.gs</span>，貼上最新 <strong>v4.3 Code.gs</strong> 後按儲存（Ctrl+S / Cmd+S）。</li>
+          <li>全選清空右側舊版 <span class="mono">Code.gs</span>，貼上最新 <strong>v4.4 Code.gs</strong> 後按儲存（Ctrl+S / Cmd+S）。</li>
           <li>點右上角 <strong>部署 → 管理部署作業 → 點擊原部署右側「✏️ 編輯（鉛筆）」→ 版本選「建立新版本」→ 點「部署」</strong>（網址維持完全不變！）。</li>
         </ol>
         ${isAdmin ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px;">
-            <button type="button" class="btn btn-primary" id="btn-sg-copy-code">📋 一鍵複製最新版 Code.gs (v4.3)</button>
+            <button type="button" class="btn btn-primary" id="btn-sg-copy-code">📋 一鍵複製最新版 Code.gs (v4.4)</button>
             <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" class="btn">📑 開啟官方試算表 ↗</a>
           </div>
         ` : `
@@ -298,7 +303,7 @@ export function openSyncGuideModal() {
         try {
           const { GAS_CODE_SOURCE } = await import('./gas-source.js');
           const ok = await copyText(GAS_CODE_SOURCE);
-          toast(ok ? '已複製最新版 v4.3 Code.gs 完整程式碼！請至 Apps Script 貼上並「建立新版本」部署。' : '複製失敗', ok ? 'success' : 'error', 4800);
+          toast(ok ? '已複製最新版 v4.4 Code.gs 完整程式碼！請至 Apps Script 貼上並「建立新版本」部署。' : '複製失敗', ok ? 'success' : 'error', 4800);
         } catch (err) {
           toast('載入 Code.gs 失敗：' + (err.message || err), 'error');
         }
@@ -321,7 +326,7 @@ export function openSyncGuideModal() {
           toast(`🎉 連線成功！已自動補傳 ${f.flushed} 筆變更至 Google 試算表`, f.remaining === 0 ? 'success' : 'warn', 4200);
         } else {
           await syncFromCloud({ nocache: true });
-          toast(`🎉 已連線新版雲端 API（${p.service || 'v4.3'}）`, 'success', 3600);
+          toast(`🎉 已連線新版雲端 API（${p.service || 'v4.4'}）`, 'success', 3600);
         }
         closeModal();
       });

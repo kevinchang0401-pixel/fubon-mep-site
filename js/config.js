@@ -9,7 +9,7 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v4.3.0'
+  version: 'v4.4.0'
 };
 
 export const BOARD_COLUMNS = [
@@ -119,6 +119,7 @@ export const NAV_ROUTES = [
   { path: '/tracker',    label: '會議與待辦追蹤', short: '會議待辦', icon: '📌', section: '工地現場同步' },
   { path: '/calendar',   label: '進料與施工月曆', short: '進料月曆', icon: '📅', section: '工地現場同步' },
   { path: '/diary',      label: '每日施工與出工', short: '每日出工', icon: '📝', section: '工地現場同步' },
+  { path: '/billing',    label: '工程計價與請款比例', short: '計價比例', icon: '💰', section: '工地現場同步' },
   { path: '/docs',       label: '圖面・規範・週報', short: '圖面週報', icon: '📁', section: '工程標準與送審' },
   { path: '/specs',      label: '樓層設備知識庫', short: '設備知識庫', icon: '📚', section: '工程標準與送審' },
   { path: '/submittals', label: '送審追蹤與歷程', short: '送審追蹤', icon: '📑', section: '工程標準與送審' },

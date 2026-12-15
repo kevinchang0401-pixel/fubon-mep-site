@@ -1,6 +1,7 @@
 import { BOARD_FLOORS } from './config.js';
 import { LIVE_SNAPSHOT } from './live-snapshot.js';
 import { EXTRA_SELF_CHECK_TEMPLATES } from './templates.js';
+import { INITIAL_BILLING_DATA } from './billing-data.js';
 
 export const SELF_CHECK_TEMPLATES = [
   {
@@ -535,15 +536,16 @@ export function buildSeedState() {
       {
         備份時間: '2026/12/15 18:30',
         工作表: '系統初始化',
-        鍵值: 'Y2225701-v4.3',
-        動作: '全面匯入 12/15 正式出工人數（50人＋管理職9人＝比值5.56）、40 日台北實況天候、445 筆主辦待辦與條列式阻礙提醒',
+        鍵值: 'Y2225701-v4.4',
+        動作: '全面整合 12/15 正式出工人數與廠商日期矩陣、工程計價百分比與三個月預測、阻礙批次銷案與平面巡查缺失定位照片',
         操作角色: '管理者',
         操作者: '系統建置',
-        變更前舊值: 'v4.2.0 快照',
-        變更後新值: 'v4.3.0 正式出工比值與即時天候同步就緒'
+        變更前舊值: 'v4.3.0 快照',
+        變更後新值: 'v4.4.0 計價模擬・出工矩陣・圖面筆跡銷案就緒'
       }
     ],
     diaries,
+    billing: JSON.parse(JSON.stringify(INITIAL_BILLING_DATA)),
     selfChecks,
     inspections,
     defects,
