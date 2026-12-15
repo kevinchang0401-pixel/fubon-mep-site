@@ -102,8 +102,130 @@ export function renderBlockers(container, state) {
                   <span class="mono" style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(b.dateWindow || '')}</span>
                 </div>
               </div>
-              <div style="font-size:0.84rem;line-height:1.6;background:var(--bg-muted);padding:10px 12px;border-radius:8px;color:var(--text-primary);">
-                ${escapeHtml(b.detail)}
+              <div class="blk-body">
+                ${((item) => {
+                  const raw = String(item.detail || '').replace(/\r/g, '').trim();
+                  if (!raw) return '<div class="blk-box">尚無詳細說明</div>';
+
+                  const splitOutsideParens = (txt, { splitCommas = false, splitSlash = false } = {}) => {
+                    const out = [];
+                    let buf = '';
+                    let depth = 0;
+                    const src = String(txt || '');
+                    const flush = () => {
+                      const c = buf.replace(/^[•●▪▸\-\s]+/, '').replace(/^\d+\.\s*/, '').trim();
+                      if (c) out.push(c);
+                      buf = '';
+                    };
+                    for (let i = 0; i < src.length; i++) {
+                      const ch = src[i];
+                      if (ch === '（' || ch === '(') { depth += 1; buf += ch; continue; }
+                      if (ch === '）' || ch === ')') { depth = Math.max(0, depth - 1); buf += ch; continue; }
+                      if (depth === 0) {
+                        if (ch === '\n' || ch === '；' || ch === ';' || ch === '。') {
+                          flush();
+                          continue;
+                        }
+                        if (splitSlash && ch === '/' && !(/\d/.test(src[i - 1] || '') && /\d/.test(src[i + 1] || ''))) {
+                          flush();
+                          continue;
+                        }
+                        if (ch === '、' && i > 0 && (src[i - 1] === '）' || src[i - 1] === ')')) {
+                          const tail = src.slice(i + 1).trim();
+                          if (tail.length >= 8) {
+                            flush();
+                            continue;
+                          }
+                        }
+                        if (splitCommas && ch === '，') {
+                          const leftClean = buf.trim();
+                          const rest = src.slice(i + 1);
+                          const rightClause = rest.split(/[；;\n。]/)[0].trim();
+                          if (leftClean.length >= 10 && rightClause.length >= 8) {
+                            flush();
+                            continue;
+                          }
+                        }
+                      }
+                      buf += ch;
+                    }
+                    flush();
+                    return out;
+                  };
+
+                  const renderOl = (items) => items.length
+                    ? `<ol class="blk-list">${items.map((t, idx) => `<li><span class="blk-idx">${idx + 1}</span><span>${escapeHtml(t)}</span></li>`).join('')}</ol>`
+                    : '';
+
+                  if (item.groupType === 'material_overdue') {
+                    const items = splitOutsideParens(raw);
+                    return `<div class="blk-box"><div class="blk-section-label">📦 待叫料清單（一行一項）</div>${renderOl(items)}</div>`;
+                  }
+
+                  const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+                  let windowText = '';
+                  const obstacleLines = [];
+                  const schedLines = [];
+                  const latestLines = [];
+                  let mode = 'obs';
+
+                  lines.forEach((line) => {
+                    if (/^【未解決障礙】$/.test(line)) { mode = 'obs'; return; }
+                    if (/^【未來\s*14\s*天排程節點】$/.test(line)) { mode = 'sched'; return; }
+                    if (/^【時程窗口】$/.test(line)) { mode = 'win'; return; }
+                    if (/^【追蹤過程】$/.test(line)) { mode = 'obs'; return; }
+                    if (/^【最新狀態】$/.test(line)) { mode = 'latest'; return; }
+                    if (/^時程窗口[：:]/.test(line)) {
+                      windowText = line.replace(/^時程窗口[：:]\s*/, '').trim();
+                      return;
+                    }
+                    if (/^(?:➔|->)?\s*最新狀態[：:]/.test(line)) {
+                      latestLines.push(line.replace(/^(?:➔|->)?\s*最新狀態[：:]\s*/, '').trim());
+                      mode = 'latest';
+                      return;
+                    }
+                    if (/^過程[：:]/.test(line)) {
+                      obstacleLines.push(line.replace(/^過程[：:]\s*/, '').trim());
+                      mode = 'obs';
+                      return;
+                    }
+                    if (mode === 'win') {
+                      windowText = windowText ? `${windowText} / ${line.replace(/^[•●▪▸\-]\s*/, '')}` : line.replace(/^[•●▪▸\-]\s*/, '');
+                    } else if (mode === 'sched') {
+                      schedLines.push(line);
+                    } else if (mode === 'latest') {
+                      latestLines.push(line);
+                    } else {
+                      obstacleLines.push(line);
+                    }
+                  });
+
+                  const parts = [];
+                  if (windowText) {
+                    const winPills = splitOutsideParens(windowText, { splitSlash: true });
+                    parts.push(
+                      `<div class="blk-window-row">${(winPills.length ? winPills : [windowText]).map((w) => `<span class="blk-window-pill">⏱️ ${escapeHtml(w)}</span>`).join('')}</div>`
+                    );
+                  }
+                  const isFloor14 = item.groupType === 'floor_14d';
+                  const obsBullets = splitOutsideParens(obstacleLines.join('\n'), { splitCommas: !isFloor14 });
+                  if (obsBullets.length) {
+                    const obsTitle = isFloor14 ? '🚧 未解決障礙' : '📌 追蹤過程與問題點';
+                    parts.push(`<div class="blk-box"><div class="blk-section-label">${obsTitle}</div>${renderOl(obsBullets)}</div>`);
+                  }
+                  const schedBullets = splitOutsideParens(schedLines.join('\n'), { splitCommas: false });
+                  if (schedBullets.length) {
+                    parts.push(`<div class="blk-sched-box"><div class="blk-section-label">🗓️ 未來 14 天排程節點</div>${renderOl(schedBullets)}</div>`);
+                  }
+                  const latestBullets = splitOutsideParens(latestLines.join('\n'), { splitCommas: true });
+                  if (latestBullets.length) {
+                    parts.push(`<div class="blk-latest-box"><div class="blk-section-label">🎯 最新狀態／處置對策</div>${renderOl(latestBullets)}</div>`);
+                  }
+                  if (!parts.length) {
+                    parts.push(`<div class="blk-box">${renderOl(splitOutsideParens(raw, { splitCommas: true }))}</div>`);
+                  }
+                  return parts.join('');
+                })(b)}
               </div>
             </div>
           </div>

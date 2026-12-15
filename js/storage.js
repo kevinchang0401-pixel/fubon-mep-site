@@ -3,7 +3,7 @@ import { buildSeedState } from './seed-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
-const SNAPSHOT_VERSION = '2026-12-10-v4.1';
+const SNAPSHOT_VERSION = '2026-12-15-v4.2';
 const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
@@ -81,24 +81,94 @@ export function notifyStateChange(reason = 'update') {
   });
 }
 
-function mergeUpgradedTodos(seedTodos, oldTodos) {
-  if (!Array.isArray(oldTodos) || !oldTodos.length) return seedTodos;
-  const closedByKey = new Map();
-  const seenSeed = new Set();
-  oldTodos.forEach((t) => {
-    if (t && (t.status === '已結案' || (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整'))) {
-      closedByKey.set(`${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, ''), t);
+function queueEntityKeyForStorage(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const act = String(payload.action || '').trim();
+  if (act === 'updateTodoStatus') {
+    const td = payload.todo || {};
+    if (td.owner && td.title) return `todo:${String(td.owner).trim()}|${String(td.title).trim()}`.replace(/\s+/g, '');
+    return td.id ? `todoId:${String(td.id).trim()}` : null;
+  }
+  if (act === 'updateBoardCell') return `board:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
+  if (act === 'updateBasementCell') return `basement:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
+  if (act === 'saveRecord') return `rec:${payload.sheet || ''}:${payload.record?.id || ''}`;
+  if (act === 'deleteSelfCheck') return `delsc:${payload.id || ''}`;
+  return null;
+}
+
+function normalizeOfflineQueue(queue, seedTodos = []) {
+  if (!Array.isArray(queue) || !queue.length) return [];
+  const seedIdByKey = new Map();
+  seedTodos.forEach((st) => {
+    if (st && st.owner && st.title && st.id) {
+      seedIdByKey.set(`${st.owner}|${st.title}`.replace(/\s+/g, ''), st.id);
     }
   });
-  if (!closedByKey.size) return seedTodos;
+  const seen = new Map();
+  const ordered = [];
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const item = queue[i];
+    if (!item || !item.payload) continue;
+    let payload = item.payload;
+    if (payload.action === 'updateTodoStatus' && payload.todo?.owner && payload.todo?.title) {
+      const nk = `${payload.todo.owner}|${payload.todo.title}`.replace(/\s+/g, '');
+      const matchedSeedId = seedIdByKey.get(nk);
+      if (matchedSeedId && matchedSeedId !== payload.todo.id) {
+        payload = { ...payload, todo: { ...payload.todo, id: matchedSeedId } };
+      }
+    }
+    const key = queueEntityKeyForStorage(payload);
+    if (key) {
+      if (seen.has(key)) continue;
+      seen.set(key, true);
+    }
+    ordered.push({ ...item, payload });
+  }
+  return ordered.reverse();
+}
+
+function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = []) {
+  const closedOrEdited = new Map();
+  const seenSeed = new Set();
+  if (Array.isArray(oldTodos)) {
+    oldTodos.forEach((t) => {
+      if (t && (t.status === '已結案' || t.syncState === 'pending' || (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整'))) {
+        closedOrEdited.set(`${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, ''), t);
+      }
+    });
+  }
+  if (Array.isArray(offlineQueue)) {
+    offlineQueue.forEach((q) => {
+      const td = q?.payload?.action === 'updateTodoStatus' ? q.payload.todo : null;
+      if (td && (td.owner || td.title)) {
+        const nk = `${td.owner || ''}|${td.title || ''}`.replace(/\s+/g, '');
+        const prev = closedOrEdited.get(nk) || {};
+        closedOrEdited.set(nk, {
+          ...prev,
+          ...td,
+          syncState: 'pending'
+        });
+      }
+    });
+  }
+  if (!closedOrEdited.size) return seedTodos;
   const merged = seedTodos.map((st) => {
     const k = `${st.owner || ''}|${st.title || ''}`.replace(/\s+/g, '');
     seenSeed.add(k);
-    const ov = closedByKey.get(k);
-    return ov ? { ...st, status: ov.status, latestUpdate: ov.latestUpdate || st.latestUpdate, closedAt: ov.closedAt || st.closedAt, updatedBy: ov.updatedBy } : st;
+    const ov = closedOrEdited.get(k);
+    return ov
+      ? {
+          ...st,
+          status: ov.status || st.status,
+          latestUpdate: ov.latestUpdate !== undefined && ov.latestUpdate !== '' ? ov.latestUpdate : st.latestUpdate,
+          closedAt: ov.closedAt !== undefined ? ov.closedAt : st.closedAt,
+          updatedBy: ov.updatedBy || st.updatedBy,
+          syncState: ov.syncState || st.syncState
+        }
+      : st;
   });
-  closedByKey.forEach((ov, k) => {
-    if (!seenSeed.has(k)) merged.unshift(ov);
+  closedOrEdited.forEach((ov, k) => {
+    if (!seenSeed.has(k) && ov.id && ov.title) merged.unshift(ov);
   });
   return merged;
 }
@@ -132,7 +202,12 @@ function normalizeState(raw) {
     const map = new Map();
     seed.diaries.forEach((d) => map.set(d.id, d));
     s.diaries.forEach((d) => {
-      if (d?.id && !String(d.reporter || '').includes('範例')) map.set(d.id, d);
+      if (!d?.id) return;
+      const rep = String(d.reporter || '');
+      const isManual = !rep.includes('Gmail') && !rep.includes('範例');
+      if (isManual && (!map.has(d.id) || (Array.isArray(d.photos) && d.photos.length > 0))) {
+        map.set(d.id, d);
+      }
     });
     mergedDiaries = Array.from(map.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
@@ -156,8 +231,9 @@ function normalizeState(raw) {
     }));
   }
 
+  const normalizedQueue = normalizeOfflineQueue(s.offlineQueue, seed.todos);
   const nextTodos = (needsV4Upgrade || fromCompact)
-    ? mergeUpgradedTodos(seed.todos, s.todos)
+    ? mergeUpgradedTodos(seed.todos, s.todos, normalizedQueue)
     : (Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos);
 
   return {
@@ -205,7 +281,7 @@ function normalizeState(raw) {
     overlayProjects: Array.isArray(s.overlayProjects) ? s.overlayProjects : seed.overlayProjects,
     recipients: Array.isArray(s.recipients) && s.recipients.length ? s.recipients : seed.recipients,
     mailLogs: Array.isArray(s.mailLogs) ? s.mailLogs : [],
-    offlineQueue: Array.isArray(s.offlineQueue) ? s.offlineQueue : []
+    offlineQueue: normalizedQueue
   };
 }
 
@@ -220,7 +296,11 @@ function persistCompactState(state) {
     blockers: [],
     qaItems: [],
     submittals: [],
-    todos: (state.todos || []).filter((t) => t.status === '已結案' || (t.updatedBy && !String(t.updatedBy).includes('Gmail')))
+    todos: (state.todos || []).filter((t) =>
+      t.status === '已結案' ||
+      t.syncState === 'pending' ||
+      (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整')
+    )
   };
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
@@ -237,7 +317,15 @@ export function getState() {
   if (memoryState) return memoryState;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    memoryState = normalizeState(raw ? JSON.parse(raw) : null);
+    const parsed = raw ? JSON.parse(raw) : null;
+    memoryState = normalizeState(parsed);
+    if (
+      parsed &&
+      (parsed.snapshotVersion !== memoryState.snapshotVersion ||
+        (Array.isArray(parsed.offlineQueue) && parsed.offlineQueue.length !== (memoryState.offlineQueue || []).length))
+    ) {
+      persistCompactState(memoryState);
+    }
   } catch (e) {
     memoryState = normalizeState(null);
   }

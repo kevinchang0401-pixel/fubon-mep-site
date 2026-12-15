@@ -522,7 +522,10 @@ export function renderDiary(container, state) {
       renderDiary(container, getState());
       toast('已同步最新出工紀錄！', 'success');
     } else {
-      toast('已使用內建 12/10 實出 50 人完整出工快照', 'info');
+      const latestD = [...(getState().diaries || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+      const dLabel = latestD?.date ? latestD.date.slice(5).replace('-', '/') : '12/15';
+      const dMen = latestD ? getDiaryTotalMen(latestD) : 47;
+      toast(`已使用內建 ${dLabel} 實出 ${dMen} 人（${(getState().diaries || []).length} 日完整出工）最新快照`, 'info');
     }
   });
 

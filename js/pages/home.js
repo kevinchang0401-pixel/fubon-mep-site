@@ -92,7 +92,7 @@ export function renderHome(container, state) {
       icon: '📁',
       bg: '#ede9fe',
       title: '圖面・規範・工程週報',
-      desc: '修正 BF 筏基精準篩選，分類呈現合約圖、CSD/施工圖、規範書與 53 份歷次工程週報，一鍵開檔。',
+      desc: `修正 BF 筏基精準篩選，分類呈現合約圖、CSD/施工圖、規範書與 ${weeklyCount} 份歷次工程週報，一鍵開檔。`,
       meta: `${weeklyCount} 份週報＋全棟圖說 共 ${state.docsCatalog.length} 份`
     },
     {
@@ -133,7 +133,7 @@ export function renderHome(container, state) {
     <section class="hero-banner">
       <div>
         <div class="ark-pillars">
-          <span>YKE ARK v4.0</span>
+          <span>YKE ARK v4.2</span>
           <span>•</span>
           <span>ACTIVE 積極主動</span>
           <span>•</span>
@@ -143,7 +143,7 @@ export function renderHome(container, state) {
         </div>
         <h2 class="hero-title">${PROJECT.brandName} — ${escapeHtml(PROJECT.name)}</h2>
         <p class="hero-sub">
-          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（12/10 彙報全面同步）。已連動官方 Google 試算表與近 2 日 Mail 報告，新增月曆衝突預警、品管管制、送審追蹤、阻礙看板、廠商累計出工與實圖繪製。
+          ${escapeHtml(tplMeta.icon)} 現行工作模板：<strong>${escapeHtml(tplMeta.name)}</strong>（12/15 彙報全面同步）。已連動官方 Google 試算表與近 2 日 Mail 報告，新增月曆衝突預警、品管管制、送審追蹤、條列式阻礙看板、廠商累計出工與實圖繪製。
         </p>
       </div>
       <div class="hero-cta-row">
@@ -179,7 +179,7 @@ export function renderHome(container, state) {
     ${(state.todayHighlights || []).length ? `
       <section class="card" style="margin-bottom:16px;border-left:4px solid var(--brand-ark);">
         <div class="card-header">
-          <h3 class="card-title">⚡ 今日現場戰術重點快報 (12/10 彙整)</h3>
+          <h3 class="card-title">⚡ 今日現場戰術重點快報 (12/15 彙整)</h3>
           <div class="chips-row">
             <a href="#/blockers" class="btn btn-sm btn-danger">🚨 阻礙提醒 (${blockerCount})</a>
             <a href="#/tracker" class="btn btn-sm btn-primary">📌 查看待辦與會議 →</a>

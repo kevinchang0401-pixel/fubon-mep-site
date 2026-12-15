@@ -264,7 +264,7 @@ export async function renderSettings(container, state) {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
             <span class="pill ${state.offlineQueue.length ? 'pill-amber' : 'pill-green'}">待補傳離線寫入：${state.offlineQueue.length} 筆</span>
             ${state.offlineQueue.length ? `<button type="button" class="btn btn-sm btn-primary" id="btn-set-flush">☁️ 立即補傳至雲端</button>` : ''}
-            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建 12/10 v4.0 實料快照 (171圖 + 415待辦 + 37樓設備)')}</span>
+            <span style="font-size:0.8rem;color:var(--text-muted);">最後同步：${escapeHtml(state.settings.lastSyncAt || '已內建 12/15 v4.2 實料快照 (171圖 + 445待辦 + 37樓設備)')}</span>
           </div>
         </div>
       </section>
@@ -449,7 +449,7 @@ export async function renderSettings(container, state) {
       }
       renderSettings(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('已載入內建 12/10 v4.0 實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
+      toast('已載入內建 12/15 v4.2 實料快照；請管理者於 Apps Script 原地更新新版 Code.gs 以啟用即時雙向 API。', 'info', 4800);
       renderSettings(container, getState());
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error', 4200);
@@ -458,7 +458,11 @@ export async function renderSettings(container, state) {
 
   document.getElementById('btn-set-flush')?.addEventListener('click', async () => {
     const res = await flushOfflineQueue();
-    toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+    if (res.pendingUpgrade) {
+      toast(`Apps Script 尚未更新新版 Code.gs，${res.remaining} 筆已去重並保留於本機`, 'warn', 4800);
+    } else {
+      toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+    }
     renderSettings(container, getState());
   });
 
@@ -498,7 +502,7 @@ export async function renderSettings(container, state) {
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
     if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
     resetToDemoState();
-    toast('已還原為初始 171 張照片與 12/10 v4.0 專案實料快照', 'info');
+    toast('已還原為初始 171 張照片與 12/15 v4.2 專案實料快照', 'info');
     renderSettings(container, getState());
   });
 }

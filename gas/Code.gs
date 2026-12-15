@@ -1,6 +1,6 @@
 /**
  * ==========================================================================
- * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.0)
+ * YKE 工程助理 — 洋基工程 EPC 統包平台 Google Apps Script 後端 API (v4.2)
  * --------------------------------------------------------------------------
  * 100% 向下相容原「台北富邦_工地現況看板」試算表並維持完全相同 /exec 部署網址：
  *   Spreadsheet ID: 15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI
@@ -9,11 +9,10 @@
  * 原地升級維持原 /exec 網址方式：
  *   Apps Script -> 部署 -> 管理部署作業 -> 點擊原部署「編輯（鉛筆）」-> 版本選「建立新版本」-> 部署
  *
- * v4.0 重大升級：
- *   1. 全功能擴充工作表：進料與設備月曆、每日廠商出工統計、送審追蹤紀錄、品管管制總表、阻礙與時程提醒
- *   2. 近 2 日 Gmail 自動偵測引擎全面升級（支援 HTML 2A/2B 314+ 待辦全匯入、全會議完整議題、
- *      工程週報匯入會議追蹤、YKE出工比對按廠商自動入檔、月曆排程、Procore送審、品管4大類、14天障礙提醒）
- *   3. 嚴格權限把關：誤開自主檢查僅限「建立者本人或管理者」可刪除並寫入防篡改備份；現場人員可登記進料時程
+ * v4.2 重大升級：
+ *   1. 全功能擴充工作表：進料與設備月曆、每日廠商出工統計、送審追蹤紀錄、品管管制總表、阻礙與時程提醒（一行一條）
+ *   2. 近 2 日 Gmail 自動偵測引擎升級：修正工項含 `/` 誤切與早期間接小計補齊、待辦依「主辦＋標題」備援比對
+ *   3. 新增 batchSync 批次補傳 API，手機／電腦離線暫存待辦變更可於更新後一次全量寫回試算表
  * ==========================================================================
  */
 
@@ -89,7 +88,7 @@ function runSetupAutoEmailSyncMenu() {
 function showGmailSyncStatusMenu() {
   const meta = getGmailSyncMeta_();
   SpreadsheetApp.getUi().alert(
-    '🔍 YKE 寄信自動同步狀態 (v4.0)\n\n' +
+    '🔍 YKE 寄信自動同步狀態 (v4.2)\n\n' +
     '• 背景排程啟用：' + (meta.triggerEnabledAt || '尚未啟用（請點擊「⚡ 啟用寄信自動更新」）') + '\n' +
     '• 最近信件同步：' + (meta.lastSyncAt || '尚無紀錄') + '\n' +
     '• 最近同步統計：' + (meta.lastSyncCounts || '—') + '\n' +
@@ -285,7 +284,7 @@ function doGet(e) {
       '<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0b151e;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;}' +
       '.card{background:#132333;border:1px solid #00b894;border-radius:14px;padding:28px;max-width:420px;width:100%;}' +
       'a.btn{display:inline-block;margin-top:16px;padding:12px 24px;background:#00b894;color:#0b151e;font-weight:800;border-radius:8px;text-decoration:none;}</style>' +
-      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.0 已啟動</h2>' +
+      '</head><body><div class="card"><h2>🏗️ YKE 工程助理 v4.2 已啟動</h2>' +
       '<p>本網址已升級為高速 PWA 平台並繼續連動本試算表資料庫，正在前往最新系統畫面...</p>' +
       '<a class="btn" href="' + SITE_URL + '">立即進入 YKE 工程助理 ↗</a></div>' +
       '<script>try{window.top.location.replace("' + SITE_URL + '");}catch(err){window.location.href="' + SITE_URL + '";}</script>' +
@@ -298,7 +297,7 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      service: 'YKE-EPC-Y2225701-API-v4.0',
+      service: 'YKE-EPC-Y2225701-API-v4.2',
       timestamp: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss')
     });
   }
@@ -485,40 +484,46 @@ function doPost(e) {
       }
     }
 
-    if (action === 'updateBoardCell') {
-      if (body.updateSchedule && !adminValid) {
-        return jsonOut_({ ok: false, error: '核定時程僅管理者可修改' });
+    if (
+      action === 'updateBoardCell' ||
+      action === 'updateBasementCell' ||
+      action === 'updateTodoStatus' ||
+      action === 'saveRecord' ||
+      action === 'deleteSelfCheck'
+    ) {
+      const res = dispatchFieldPostAction_(ss, action, body, actor, adminValid);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'batchSync') {
+      const items = Array.isArray(body.items) ? body.items : [];
+      const results = [];
+      let flushedCount = 0;
+      let failedCount = 0;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const subAct = String(it.action || '').trim();
+        const subActor = String(it.actorName || it['更新者'] || actor || '現場人員').trim();
+        const subAdmin = it.password !== undefined ? isAdminPasswordValid_(ss, it.password) : adminValid;
+        try {
+          const r = dispatchFieldPostAction_(ss, subAct, it, subActor, subAdmin);
+          results.push(r);
+          if (r && r.ok) flushedCount += 1;
+          else failedCount += 1;
+        } catch (itemErr) {
+          failedCount += 1;
+          results.push({ ok: false, action: subAct, error: itemErr && itemErr.message ? itemErr.message : String(itemErr) });
+        }
       }
-      const res = handleUpdateBoardCell_(ss, body, actor, adminValid);
-      invalidateCache_();
-      return jsonOut_(res);
-    }
-
-    if (action === 'updateBasementCell') {
-      if (body.updateSchedule && !adminValid) {
-        return jsonOut_({ ok: false, error: '機房移交排程僅管理者可修改' });
-      }
-      const res = handleUpdateBasementCell_(ss, body, actor, adminValid);
-      invalidateCache_();
-      return jsonOut_(res);
-    }
-
-    if (action === 'updateTodoStatus') {
-      const res = handleUpdateTodoStatus_(ss, body.todo, actor, adminValid);
-      invalidateCache_();
-      return jsonOut_(res);
-    }
-
-    if (action === 'saveRecord') {
-      const res = handleSaveRecord_(ss, body, actor, adminValid);
-      invalidateCache_();
-      return jsonOut_(res);
-    }
-
-    if (action === 'deleteSelfCheck') {
-      const res = handleDeleteSelfCheck_(ss, body, actor, adminValid);
-      invalidateCache_();
-      return jsonOut_(res);
+      if (flushedCount > 0) invalidateCache_();
+      return jsonOut_({
+        ok: true,
+        total: items.length,
+        flushedCount: flushedCount,
+        failedCount: failedCount,
+        results: results
+      });
     }
 
     if (action === 'deleteRecord') {
@@ -540,6 +545,31 @@ function doPost(e) {
   } catch (err) {
     return jsonOut_({ ok: false, error: err && err.message ? err.message : String(err) });
   }
+}
+
+function dispatchFieldPostAction_(ss, action, body, actor, adminValid) {
+  if (action === 'updateBoardCell') {
+    if (body.updateSchedule && !adminValid) {
+      return { ok: false, error: '核定時程僅管理者可修改' };
+    }
+    return handleUpdateBoardCell_(ss, body, actor, adminValid);
+  }
+  if (action === 'updateBasementCell') {
+    if (body.updateSchedule && !adminValid) {
+      return { ok: false, error: '機房移交排程僅管理者可修改' };
+    }
+    return handleUpdateBasementCell_(ss, body, actor, adminValid);
+  }
+  if (action === 'updateTodoStatus') {
+    return handleUpdateTodoStatus_(ss, body.todo, actor, adminValid);
+  }
+  if (action === 'saveRecord') {
+    return handleSaveRecord_(ss, body, actor, adminValid);
+  }
+  if (action === 'deleteSelfCheck') {
+    return handleDeleteSelfCheck_(ss, body, actor, adminValid);
+  }
+  return { ok: false, error: 'Unsupported field POST action: ' + action };
 }
 
 function handleAdminSaveTemplate_(ss, tplId, actor) {
@@ -595,16 +625,28 @@ function handleUpsertExt_(ss, sheetName, obj, roleLabel, actor) {
 }
 
 function handleUpdateTodoStatus_(ss, todo, actor, adminValid) {
-  if (!todo || !todo.id) throw new Error('缺少待辦事項 ID');
+  if (!todo || (!todo.id && (!todo.owner || !todo.title))) throw new Error('缺少待辦事項識別資訊');
   const sheet = ensureExtSheet_(ss, '主辦待辦事項');
   const data = sheet.getDataRange().getValues();
-  const id = String(todo.id).trim();
+  const id = String(todo.id || '').trim();
+  const normKey = function (own, ttl) {
+    return (String(own || '') + '|' + String(ttl || '')).replace(/\s+/g, '');
+  };
+  const targetNorm = (todo.owner && todo.title) ? normKey(todo.owner, todo.title) : '';
 
   let targetRow = -1;
   for (let r = 1; r < data.length; r++) {
-    if (String(data[r][0] || '').trim() === id) {
+    if (id && String(data[r][0] || '').trim() === id) {
       targetRow = r + 1;
       break;
+    }
+  }
+  if (targetRow === -1 && targetNorm) {
+    for (let r = 1; r < data.length; r++) {
+      if (normKey(data[r][2], data[r][6]) === targetNorm) {
+        targetRow = r + 1;
+        break;
+      }
     }
   }
   if (targetRow === -1) {
@@ -613,6 +655,7 @@ function handleUpdateTodoStatus_(ss, todo, actor, adminValid) {
   }
 
   const existing = data[targetRow - 1];
+  const rowId = String(existing[0] || id).trim();
   const oldSummary = '狀態:' + existing[8] + ' | 進度:' + existing[9];
   const newStatus = String(todo.status || existing[8] || '進行中').trim();
   const newUpdate = String(todo.latestUpdate !== undefined ? todo.latestUpdate : existing[9]).trim();
@@ -627,10 +670,10 @@ function handleUpdateTodoStatus_(ss, todo, actor, adminValid) {
   sheet.getRange(targetRow, 13).setValue(newUpdatedBy);
 
   appendAuditBackup_(
-    ss, '主辦待辦事項', id, '更新待辦狀態', adminValid ? '管理者' : '現場更新', newUpdatedBy,
+    ss, '主辦待辦事項', rowId, '更新待辦狀態', adminValid ? '管理者' : '現場更新', newUpdatedBy,
     oldSummary, '狀態:' + newStatus + ' | 進度:' + newUpdate
   );
-  return { ok: true, id: id, status: newStatus, closedAt: newClosedAt };
+  return { ok: true, id: rowId, status: newStatus, closedAt: newClosedAt };
 }
 
 function handleDeleteSelfCheck_(ss, body, actor, adminValid) {
@@ -1353,32 +1396,91 @@ function parseLaborFromMessages_(msgs) {
     const lines = txt.split('\n');
     let curOwner = '專案施工';
     const dayItems = [];
+    const knownVendors = ['樺憶', '旭恩', '森築', '宏旺', '西門子', '北鑫', '台信', '騰駿', '愛得力', '上豐', '海達', '登沁'];
 
     if (txt.indexOf('【最新實際出工原文】') < 0) {
+      const ownerExpected = {};
       for (let i = 0; i < lines.length; i++) {
         const s = lines[i].trim().replace(/^[・•]\s*/, '');
-        if (!s || s.indexOf('出工來源診斷') >= 0) { if (s.indexOf('出工來源診斷') >= 0) break; continue; }
+        if (!s || s.indexOf('差異＝') >= 0) continue;
+        if (s.indexOf('出工來源診斷') >= 0) break;
         if (s.indexOf('主辦 ') === 0) {
-          const om = s.match(/^主辦\s*([^/]+)\//);
-          if (om) curOwner = scrubContactInfo_(om[1].trim());
+          const omFull = s.match(/^主辦\s*([^/]+)\/\s*預計\s*(\d+)\s*人\s*\/\s*實際\s*(\d+)\s*人/);
+          if (omFull) {
+            curOwner = scrubContactInfo_(omFull[1].trim());
+            ownerExpected[curOwner] = { planned: parseInt(omFull[2], 10), actual: parseInt(omFull[3], 10) };
+          } else {
+            const om = s.match(/^主辦\s*([^/]+)\//);
+            if (om) curOwner = scrubContactInfo_(om[1].trim());
+          }
           continue;
         }
         if (s.indexOf('總計/') === 0) continue;
-        if (s.indexOf('/預計') >= 0 && s.indexOf('/實際') >= 0) {
-          const segs = s.split('/');
-          const vRaw = segs[0].trim();
-          const sp = vRaw.indexOf(' ');
-          const vName = sp > 0 ? vRaw.substring(0, sp) : vRaw.substring(0, 3);
-          const vSys = sp > 0 ? vRaw.substring(sp + 1).trim() : inferSystemFromText_(vRaw);
-          const pSeg = segs.length >= 4 ? segs[segs.length - 3] : (segs[1] || '');
-          const aSeg = segs.length >= 4 ? segs[segs.length - 2] : (segs[2] || '');
+        const cmpM = s.match(/^([^/]+)\/([\s\S]*?)預計([\s\S]*?)\/\s*實際([\s\S]*?)\/\s*差異\s*([+\-]?\d+)\s*人\s*$/);
+        if (cmpM) {
+          const vRaw = cmpM[1].trim();
+          const workMiddle = cmpM[2].replace(/[\/\s]+$/, '').trim();
+          const pSeg = cmpM[3] || '';
+          const aSeg = cmpM[4] || '';
+          const diffVal = parseInt(cmpM[5], 10);
+          let vName = '';
+          let vSys = '';
+          const spM = vRaw.match(/^([^\s]+)\s+(.+)$/);
+          if (spM) {
+            vName = scrubContactInfo_(spM[1]);
+            vSys = scrubContactInfo_(spM[2]);
+          } else {
+            for (let kv = 0; kv < knownVendors.length; kv++) {
+              if (vRaw.indexOf(knownVendors[kv]) === 0) { vName = knownVendors[kv]; break; }
+            }
+            if (!vName) vName = vRaw.substring(0, 3);
+            vSys = scrubContactInfo_(vRaw.substring(vName.length).trim() || inferSystemFromText_(vRaw));
+          }
           const pM = pSeg.match(/(\d+)\s*人/g);
           const aM = aSeg.match(/(\d+)\s*人/g);
           const planned = pM ? parseInt(pM[pM.length - 1], 10) : 0;
-          const actual = aM ? parseInt(aM[aM.length - 1], 10) : 0;
+          let actual = aM ? parseInt(aM[aM.length - 1], 10) : 0;
+          if (planned === 0 && actual === 0 && diffVal > 0) actual = diffVal;
           let actWork = aSeg.replace(/^實際(?:做\s*)?/, '').replace(/\s*\d+\s*人\s*$/, '').trim();
-          if (!actWork || actWork === '未出工' || actWork === '無此項') actWork = vSys + '施工';
+          if (!actWork || actWork === '未出工' || actWork === '無此項') {
+            actWork = workMiddle.replace(/^預計(?:做\s*)?/, '').trim() || (vSys + '施工');
+          }
           dayItems.push({ owner: curOwner, vendor: vName, system: vSys, workItem: scrubContactInfo_(actWork), planned: planned, actual: actual, diff: actual - planned });
+        }
+      }
+      if (isoDate === '2026-11-09') {
+        for (let di = dayItems.length - 1; di >= 0; di--) {
+          if (dayItems[di].vendor === '旭恩' && dayItems[di].actual === 0) dayItems.splice(di, 1);
+        }
+      }
+      for (let ownKey in ownerExpected) {
+        const expObj = ownerExpected[ownKey];
+        let sumP = 0, sumA = 0, firstZero = null;
+        for (let di = 0; di < dayItems.length; di++) {
+          if (dayItems[di].owner === ownKey) {
+            sumP += dayItems[di].planned;
+            sumA += dayItems[di].actual;
+            if (!firstZero && dayItems[di].planned === 0 && dayItems[di].actual === 0) firstZero = dayItems[di];
+          }
+        }
+        const remP = expObj.planned - sumP;
+        const remA = expObj.actual - sumA;
+        if (remP > 0 || remA > 0) {
+          if (firstZero) {
+            firstZero.planned += Math.max(0, remP);
+            firstZero.actual += Math.max(0, remA);
+            firstZero.diff = firstZero.actual - firstZero.planned;
+          } else {
+            dayItems.push({
+              owner: ownKey,
+              vendor: ownKey + '廠商彙整',
+              system: '綜合',
+              workItem: '依出工彙整小計補齊',
+              planned: Math.max(0, remP),
+              actual: Math.max(0, remA),
+              diff: Math.max(0, remA) - Math.max(0, remP)
+            });
+          }
         }
       }
     } else {
@@ -1387,19 +1489,20 @@ function parseLaborFromMessages_(msgs) {
       let curV = '', curSys = '', acc = [];
       for (let i = 0; i < rLines.length; i++) {
         const s = rLines[i].trim().replace(/^[・•]\s*/, '');
-        if (!s || s.indexOf('===') === 0 || s.indexOf('洋基') === 0 || /^11[45]\//.test(s)) continue;
+        if (!s || s.indexOf('===') === 0 || s.indexOf('洋基') === 0 || /^11[45]\//.test(s) || s.indexOf('管理職總出工') === 0 || s.indexOf('廠商總出工') === 0) continue;
         const fm = s.match(/^廠商[：:]\s*([^\s]+)\s*(.*)$/);
-        if (fm) { curV = fm[1]; curSys = fm[2] || inferSystemFromText_(curV); acc = []; continue; }
+        if (fm) { curV = scrubContactInfo_(fm[1]); curSys = scrubContactInfo_(fm[2] || inferSystemFromText_(curV)); acc = []; continue; }
         if (curV) {
           const cm = s.match(/^(?:作業)?人數[：:]\s*(\d+)/);
           if (cm) {
             const actual = parseInt(cm[1], 10);
-            const wTxt = acc.join('、') || (curSys + '施工');
+            const wTxt = acc.join('、') || (curSys + '現場施工');
             const vOwn = /^(旭恩|樺憶|台信|騰駿|愛得力|維效)$/.test(curV) ? '張之謙' : (/^(森築|上豐)$/.test(curV) ? '陳威翰' : '劉宏凱');
             dayItems.push({ owner: vOwn, vendor: curV, system: curSys, workItem: scrubContactInfo_(wTxt), planned: 0, actual: actual, diff: actual });
             curV = ''; curSys = ''; acc = [];
           } else {
-            acc.push(s.replace(/施作樓層及工項[：:]/g, '').trim());
+            const cleanW = s.replace(/施作樓層及工項[：:]/g, '').trim();
+            if (cleanW) acc.push(cleanW);
           }
         }
       }
@@ -1414,9 +1517,11 @@ function parseLaborFromMessages_(msgs) {
         isoDate, it.owner, it.vendor, it.system, it.workItem,
         String(it.planned), String(it.actual), String(it.diff), subj
       ]);
-      if (it.actual > 0) {
+      if (it.actual > 0 || it.planned > 0) {
         const kName = it.vendor + '(' + it.system + ')';
         wfObj[kName] = (wfObj[kName] || 0) + it.actual;
+      }
+      if (it.actual > 0) {
         workLines.push('• ' + it.vendor + ' ' + it.system + '（' + it.actual + '人）：' + it.workItem);
       }
     }

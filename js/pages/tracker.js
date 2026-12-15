@@ -1,6 +1,7 @@
 import { PROJECT } from '../config.js';
 import { getState, saveState } from '../storage.js';
-import { postToGas, syncFromCloud, getCloudApiStatus } from '../api.js';
+import { postToGas, syncFromCloud, getCloudApiStatus, getPendingEntityKeys } from '../api.js';
+import { openSyncGuideModal } from '../app.js';
 import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso, openReadOnlyDocViewer } from '../utils.js';
 
 const ui = {
@@ -289,38 +290,48 @@ export function renderTracker(container, state) {
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
-        ${shownTodos.length ? shownTodos.map((t) => {
-          const isClosed = t.status === '已結案';
-          const pillCls = isClosed ? 'pill-green' : Number(t.overdueDays || 0) > 0 ? 'pill-red' : 'pill-amber';
-          return `
-            <div class="card" style="border-left:4px solid ${isClosed ? 'var(--status-green)' : Number(t.overdueDays || 0) > 0 ? 'var(--status-red)' : 'var(--status-amber)'};">
-              <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-                  <div>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
-                      <span class="pill pill-dark">${escapeHtml(t.owner)}</span>
-                      <span class="pill pill-blue">${escapeHtml(t.systemGroup)}</span>
-                      <span style="font-size:0.76rem;color:var(--text-muted);">廠商：${escapeHtml(t.vendor)}</span>
+        ${(() => {
+          const pendingKeys = getPendingEntityKeys(state);
+          return shownTodos.length ? shownTodos.map((t) => {
+            const isClosed = t.status === '已結案';
+            const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
+            const isPending = pendingKeys.has(`todo:${nk}`) || pendingKeys.has(`todoId:${String(t.id || '').trim()}`) || t.syncState === 'pending';
+            const isSynced = !isPending && t.syncState === 'synced';
+            const pillCls = isClosed ? 'pill-green' : Number(t.overdueDays || 0) > 0 ? 'pill-red' : 'pill-amber';
+            const syncBadge = isPending
+              ? '<span class="pill pill-amber" title="已寫入本機暫存，待 Apps Script 更新新版 Code.gs 後一次寫回試算表">⏳ 待補傳試算表</span>'
+              : (isSynced ? '<span class="pill pill-green" title="已寫入 Google 試算表">☁️ 已同步試算表</span>' : '');
+            return `
+              <div class="card" style="border-left:4px solid ${isClosed ? 'var(--status-green)' : Number(t.overdueDays || 0) > 0 ? 'var(--status-red)' : 'var(--status-amber)'};">
+                <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+                    <div>
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                        <span class="pill pill-dark">${escapeHtml(t.owner)}</span>
+                        <span class="pill pill-blue">${escapeHtml(t.systemGroup)}</span>
+                        <span style="font-size:0.76rem;color:var(--text-muted);">廠商：${escapeHtml(t.vendor)}</span>
+                      </div>
+                      <div style="font-weight:800;font-size:0.95rem;">${escapeHtml(t.title)}</div>
                     </div>
-                    <div style="font-weight:800;font-size:0.95rem;">${escapeHtml(t.title)}</div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="pill ${pillCls}">
+                        ${isClosed ? '✓ 已結案' : (Number(t.overdueDays || 0) > 0 ? `逾期 ${t.overdueDays} 天` : t.status)}
+                      </span>
+                      ${syncBadge}
+                      <button type="button" class="btn btn-sm btn-primary no-print" data-td-edit="${escapeHtml(t.id)}">✎ 更新 / 結案</button>
+                    </div>
                   </div>
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <span class="pill ${pillCls}">
-                      ${isClosed ? '✓ 已結案' : (Number(t.overdueDays || 0) > 0 ? `逾期 ${t.overdueDays} 天` : t.status)}
-                    </span>
-                    <button type="button" class="btn btn-sm btn-primary no-print" data-td-edit="${escapeHtml(t.id)}">✎ 更新 / 結案</button>
+                  <div style="font-size:0.84rem;background:var(--bg-muted);padding:8px 10px;border-radius:8px;color:var(--text-primary);">
+                    <strong>最新現況：</strong>${escapeHtml(t.latestUpdate || t.process || '—')}
                   </div>
-                </div>
-                <div style="font-size:0.84rem;background:var(--bg-muted);padding:8px 10px;border-radius:8px;color:var(--text-primary);">
-                  <strong>最新現況：</strong>${escapeHtml(t.latestUpdate || t.process || '—')}
-                </div>
-                <div style="font-size:0.75rem;color:var(--text-muted);">
-                  提出日：${escapeHtml(t.raiseDate)} ｜ ${escapeHtml(t.dept)} ${t.closedAt ? `｜ 結案日：${escapeHtml(t.closedAt)}` : ''}（更新者：${escapeHtml(t.updatedBy || '系統彙整')}）
+                  <div style="font-size:0.75rem;color:var(--text-muted);">
+                    提出日：${escapeHtml(t.raiseDate)} ｜ ${escapeHtml(t.dept)} ${t.closedAt ? `｜ 結案日：${escapeHtml(t.closedAt)}` : ''}（更新者：${escapeHtml(t.updatedBy || '系統彙整')}）
+                  </div>
                 </div>
               </div>
-            </div>
-          `;
-        }).join('') : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);">查無符合篩選條件的待辦事項</div></div>`}
+            `;
+          }).join('') : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);">查無符合篩選條件的待辦事項</div></div>`;
+        })()}
         ${filtered.length > shownTodos.length ? `
           <button type="button" class="btn btn-navy" id="btn-td-more" style="align-self:center;min-width:240px;">
             載入更多待辦（還有 ${filtered.length - shownTodos.length} 筆）
@@ -335,11 +346,11 @@ export function renderTracker(container, state) {
   const isAdmin = Boolean(state.settings.isAdminUnlocked);
 
   container.innerHTML = `
-    <div class="card" style="margin-bottom:12px;border-left:4px solid ${cloudStatus === 'connected' ? 'var(--status-green)' : 'var(--brand-ark)'};">
+    <div class="card" style="margin-bottom:12px;border-left:4px solid ${cloudStatus === 'connected' ? 'var(--status-green)' : (cloudStatus === 'pending_upgrade' ? 'var(--status-amber)' : 'var(--brand-ark)')};">
       <div class="card-body" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.82rem;">
-          <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : 'pill-blue'}">
-            ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : '📑 已匯入 12/10 Gmail 完整彙報'}
+          <span class="pill ${cloudStatus === 'connected' ? 'pill-green' : (cloudStatus === 'pending_upgrade' ? 'pill-amber' : 'pill-blue')}">
+            ${cloudStatus === 'connected' ? '🟢 即時試算表已連線' : (cloudStatus === 'pending_upgrade' ? '🟠 待更新 Apps Script（目前僅暫存本機）' : '📑 已匯入 12/15 Gmail 完整彙報')}
           </span>
           ${isAdmin
             ? `<a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" style="font-weight:700;color:var(--brand-navy);">📑 試算表：台北富邦_工地現況看板 ↗</a>`
@@ -347,8 +358,9 @@ export function renderTracker(container, state) {
           ${gmailMeta.lastSyncAt ? `<span class="pill pill-gray mono" style="font-size:0.74rem;">📧 寄信更新：${escapeHtml(gmailMeta.lastSyncAt)}</span>` : ''}
         </div>
         <div class="chips-row no-print">
+          ${cloudStatus !== 'connected' ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-open-guide">🛠️ 開通即時同步</button>` : ''}
           <button type="button" class="btn btn-sm" id="btn-tk-sync">↻ 同步試算表</button>
-          ${isAdmin ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-gmail-sync">📥 偵測近2日新寄信</button>` : ''}
+          ${isAdmin ? `<button type="button" class="btn btn-sm btn-navy" id="btn-tk-gmail-sync">📥 偵測近2日新寄信</button>` : ''}
         </div>
       </div>
     </div>
@@ -361,6 +373,8 @@ export function renderTracker(container, state) {
     ${bodyHtml}
   `;
 
+  document.getElementById('btn-tk-open-guide')?.addEventListener('click', () => openSyncGuideModal());
+
   document.getElementById('btn-tk-sync')?.addEventListener('click', async () => {
     toast('正在同步 Google 試算表最新會議與待辦...', 'info', 1800);
     const res = await syncFromCloud({ nocache: true });
@@ -368,7 +382,8 @@ export function renderTracker(container, state) {
       toast(`已同步試算表 (${res.syncedAt})`, 'success');
       renderTracker(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('Apps Script 尚未原地更新新版 Code.gs，目前顯示內建 12/10 最新實料快照。', 'info', 4200);
+      toast('試算表 Apps Script 尚未更新新版 Code.gs，目前顯示內建 12/15 最新實料快照。', 'warn', 4200);
+      renderTracker(container, getState());
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error');
     }
@@ -382,7 +397,7 @@ export function renderTracker(container, state) {
       toast(`已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、出工 ${res.laborUpdated || 0} 筆）`, 'success', 4200);
       renderTracker(container, getState());
     } else {
-      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.0 Code.gs', 'warn', 4200);
+      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.2 Code.gs', 'warn', 4200);
     }
   });
 
@@ -476,7 +491,7 @@ export function renderTracker(container, state) {
               const note = document.getElementById('td-m-note').value.trim();
               const who = document.getElementById('td-m-who').value.trim() || '現場人員';
               const closedAt = status === '已結案' ? (todo.closedAt || nowTimestamp()) : '';
-              const updated = { ...todo, status, latestUpdate: note, closedAt, updatedBy: who };
+              const updated = { ...todo, status, latestUpdate: note, closedAt, updatedBy: who, syncState: 'pending' };
 
               saveState((prev) => ({
                 ...prev,
@@ -486,10 +501,20 @@ export function renderTracker(container, state) {
               renderTracker(container, getState());
 
               const res = await postToGas({ action: 'updateTodoStatus', todo: updated });
-              toast(
-                res.localOnly ? `已更新待辦（本機）：${status}` : (res.queued ? '已離線暫存待辦更新' : `已同步試算表：${todo.owner}（${status}）`),
-                res.queued ? 'warn' : 'success'
-              );
+              if (res.ok && !res.queued) {
+                saveState((prev) => ({
+                  ...prev,
+                  todos: prev.todos.map((x) => x.id === todo.id ? { ...x, syncState: 'synced' } : x)
+                }), 'todo-sync');
+                renderTracker(container, getState());
+                toast(`已同步試算表：${todo.owner}（${status}）`, 'success');
+              } else if (res.pendingUpgrade) {
+                renderTracker(container, getState());
+                toast('已暫存於本機待補傳（試算表 Apps Script 尚未更新新版 Code.gs，點上方「🛠️ 開通即時同步」後可一次寫入）', 'warn', 5200);
+              } else {
+                renderTracker(container, getState());
+                toast(res.queued ? '目前離線，已暫存於本機待補傳' : `已於本機儲存（${res.error || '待連線同步'}）`, 'warn', 4000);
+              }
             };
             document.getElementById('td-m-cancel')?.addEventListener('click', closeModal);
             document.getElementById('td-m-save')?.addEventListener('click', () => commit(false));

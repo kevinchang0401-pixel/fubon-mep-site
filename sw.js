@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yke-epc-y2225701-v4.1.3';
+const CACHE_NAME = 'yke-epc-y2225701-v4.2.0';
 const APP_SHELL = [
   './',
   './index.html',

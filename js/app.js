@@ -1,8 +1,8 @@
 import { NAV_ROUTES, PROJECT, getStatusLight } from './config.js';
 import { getTemplateMeta } from './templates.js';
 import { getState, saveState, subscribeState, exportBackupJson, importBackupJson } from './storage.js';
-import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus } from './api.js';
-import { escapeHtml, toast, openModal, closeModal, downloadBlob } from './utils.js';
+import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus, probeCloudApi } from './api.js';
+import { escapeHtml, toast, openModal, closeModal, downloadBlob, copyText } from './utils.js';
 
 import { renderHome } from './pages/home.js';
 import { renderAssistant } from './pages/assistant.js';
@@ -102,7 +102,9 @@ function renderSidebar(activePath, state) {
   const cloudStatus = getCloudApiStatus();
   const statusLabel = cloudStatus === 'connected'
     ? '🟢 雲端雙向已連線'
-    : (cloudStatus === 'offline' ? '📡 本機離線快取中' : '🟢 固定綁定原試算表 API');
+    : (cloudStatus === 'offline'
+      ? '📡 本機離線快取中'
+      : (cloudStatus === 'pending_upgrade' ? '🟠 待更新 Apps Script（僅暫存本機）' : '🔄 檢測雲端連線中...'));
 
   sidebar.innerHTML = `
     <div class="sidebar-brand">
@@ -245,10 +247,93 @@ function renderBottomNav(activePath) {
   });
 }
 
+export function openSyncGuideModal() {
+  const state = getState();
+  const isAdmin = Boolean(state.settings.isAdminUnlocked);
+  const qLen = state.offlineQueue?.length || 0;
+  const cloudStatus = getCloudApiStatus();
+
+  openModal({
+    title: '🛠️ 開通 Google 試算表即時雙向同步（30 秒一次性設定）',
+    maxWidth: '600px',
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:0.86rem;line-height:1.6;">
+        <div style="padding:10px 12px;border-radius:8px;background:${cloudStatus === 'connected' ? '#ecfdf5' : '#fffbeb'};border:1px solid ${cloudStatus === 'connected' ? '#a7f3d0' : '#fde68a'};">
+          <strong>目前連線狀態：</strong>
+          ${cloudStatus === 'connected'
+            ? '<span style="color:#065f46;font-weight:700;">🟢 雲端 JSON API 已開通並完成雙向連動！</span>'
+            : '<span style="color:#92400e;font-weight:700;">🟠 試算表原 /exec 網址目前仍回傳舊版網頁 HTML，尚未更新新版 Code.gs API。</span>'}
+          ${qLen > 0 ? `<div style="margin-top:4px;color:var(--text-secondary);">目前本機共有 <strong>${qLen} 筆</strong>待補傳變更，更新 Apps Script 後點擊下方補傳即可一次全數寫入 Google 試算表。</div>` : ''}
+        </div>
+        <ol style="margin:0;padding-left:1.25rem;display:flex;flex-direction:column;gap:6px;color:var(--text-primary);">
+          <li>開啟官方試算表 <strong>「台北富邦_工地現況看板」</strong>，點上方選單 <strong>擴充功能 → Apps Script</strong>。</li>
+          <li>全選清空右側舊版 <span class="mono">Code.gs</span>，貼上最新 <strong>v4.2 Code.gs</strong> 後按儲存（Ctrl+S / Cmd+S）。</li>
+          <li>點右上角 <strong>部署 → 管理部署作業 → 點擊原部署右側「✏️ 編輯（鉛筆）」→ 版本選「建立新版本」→ 點「部署」</strong>（網址維持完全不變！）。</li>
+        </ol>
+        ${isAdmin ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px;">
+            <button type="button" class="btn btn-primary" id="btn-sg-copy-code">📋 一鍵複製最新版 Code.gs (v4.2)</button>
+            <a href="${escapeHtml(PROJECT.sheetUrl)}" target="_blank" rel="noopener" class="btn">📑 開啟官方試算表 ↗</a>
+          </div>
+        ` : `
+          <div style="padding:10px 12px;border-radius:8px;background:var(--bg-muted);border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span style="font-size:0.82rem;color:var(--text-secondary);">🔒 複製新版 Code.gs 與開啟後台試算表僅限管理者操作，請先驗證管理者密碼。</span>
+            <button type="button" class="btn btn-sm btn-navy" id="btn-sg-unlock">🔑 管理者解鎖</button>
+          </div>
+        `}
+        <div id="sg-probe-result" style="font-size:0.8rem;color:var(--text-muted);"></div>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn" id="btn-sg-close">關閉</button>
+      <button type="button" class="btn btn-navy" id="btn-sg-test">☁️ 立即重新檢測並補傳</button>
+    `,
+    onMount: () => {
+      document.getElementById('btn-sg-close')?.addEventListener('click', closeModal);
+      document.getElementById('btn-sg-unlock')?.addEventListener('click', () => {
+        closeModal();
+        openUnlockModal();
+      });
+      document.getElementById('btn-sg-copy-code')?.addEventListener('click', async () => {
+        try {
+          const { GAS_CODE_SOURCE } = await import('./gas-source.js');
+          const ok = await copyText(GAS_CODE_SOURCE);
+          toast(ok ? '已複製最新版 v4.2 Code.gs 完整程式碼！請至 Apps Script 貼上並「建立新版本」部署。' : '複製失敗', ok ? 'success' : 'error', 4800);
+        } catch (err) {
+          toast('載入 Code.gs 失敗：' + (err.message || err), 'error');
+        }
+      });
+      document.getElementById('btn-sg-test')?.addEventListener('click', async () => {
+        const resEl = document.getElementById('sg-probe-result');
+        if (resEl) resEl.textContent = '⏳ 正在檢測原 /exec API 連線狀態...';
+        const p = await probeCloudApi();
+        renderSidebar(currentRoutePath, getState());
+        renderTopbar(currentRoutePath, getState());
+        renderSyncBanner(getState());
+        if (!p.ok) {
+          if (resEl) resEl.innerHTML = '<span style="color:#b45309;font-weight:700;">⚠️ 目前 /exec 仍回傳舊版網頁 HTML，請確認 Apps Script 已點選「建立新版本」並按下「部署」。</span>';
+          toast('Apps Script 尚未切換至新版本', 'warn', 3600);
+          return;
+        }
+        const curQ = getState().offlineQueue?.length || 0;
+        if (curQ > 0) {
+          const f = await flushOfflineQueue();
+          toast(`🎉 連線成功！已自動補傳 ${f.flushed} 筆變更至 Google 試算表`, f.remaining === 0 ? 'success' : 'warn', 4200);
+        } else {
+          await syncFromCloud({ nocache: true });
+          toast(`🎉 已連線新版雲端 API（${p.service || 'v4.2'}）`, 'success', 3600);
+        }
+        closeModal();
+      });
+    }
+  });
+}
+
 function renderSyncBanner(state) {
   const banner = document.getElementById('sync-banner');
   if (!banner) return;
   const qLen = state.offlineQueue?.length || 0;
+  const cloudStatus = getCloudApiStatus();
   if (qLen === 0 && navigator.onLine) {
     banner.classList.add('hidden');
     return;
@@ -257,13 +342,30 @@ function renderSyncBanner(state) {
   banner.innerHTML = `
     <div>
       ${!navigator.onLine ? '📡 <strong>目前無網路連線</strong>：您的紀錄與照片已安全暫存於本機。' : ''}
-      ${qLen > 0 ? `⏳ 尚有 <strong>${qLen} 筆</strong>離線變更待同步至 Google 試算表。` : ''}
+      ${qLen > 0
+        ? (cloudStatus === 'pending_upgrade'
+          ? `⏳ 尚有 <strong>${qLen} 筆</strong>待辦／工地變更暫存本機（試算表 Apps Script 尚未更新新版 Code.gs，暫無法寫回雲端）。`
+          : `⏳ 尚有 <strong>${qLen} 筆</strong>離線變更待同步至 Google 試算表。`)
+        : ''}
     </div>
-    ${qLen > 0 && navigator.onLine ? `<button type="button" class="btn btn-sm btn-navy" id="btn-flush-queue">☁️ 立即補傳</button>` : ''}
+    ${qLen > 0 && navigator.onLine ? `
+      <div class="chips-row">
+        <button type="button" class="btn btn-sm btn-navy" id="btn-flush-queue">☁️ 測試連線並補傳</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-open-sync-guide">🛠️ 30 秒開通同步</button>
+      </div>
+    ` : ''}
   `;
+  document.getElementById('btn-open-sync-guide')?.addEventListener('click', openSyncGuideModal);
   document.getElementById('btn-flush-queue')?.addEventListener('click', async () => {
     const res = await flushOfflineQueue();
-    toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+    if (res.pendingUpgrade) {
+      toast(`Apps Script 尚未更新新版 Code.gs，${res.remaining} 筆已安全保留於本機`, 'warn', 4200);
+      openSyncGuideModal();
+    } else if (res.offline) {
+      toast('目前無網路連線，待連線後自動補傳', 'warn');
+    } else {
+      toast(`已補傳 ${res.flushed} 筆，剩餘 ${res.remaining} 筆`, res.remaining === 0 ? 'success' : 'warn');
+    }
   });
 }
 
@@ -271,13 +373,24 @@ async function handleManualSync() {
   const state = getState();
   toast('正在與官方 Google 試算表同步...', 'info', 1800);
   if (state.offlineQueue?.length) {
-    await flushOfflineQueue();
+    const fRes = await flushOfflineQueue();
+    if (fRes.flushed > 0) {
+      toast(`已同步補傳 ${fRes.flushed} 筆變更至試算表`, 'success', 2600);
+    }
   }
   const res = await syncFromCloud({ nocache: true });
+  renderSidebar(currentRoutePath, getState());
+  renderTopbar(currentRoutePath, getState());
+  renderSyncBanner(getState());
   if (res.ok) {
     toast(`同步完成 (${res.syncedAt})`, 'success');
   } else if (res.reason === 'pending_upgrade') {
-    toast('已啟用內建 12/09 最新實料快照；管理者於 Apps Script 原地更新新版 Code.gs 後即可雙向即時同步。', 'info', 4200);
+    if (getState().offlineQueue?.length) {
+      toast(`已啟用內建 12/15 最新實料快照；因試算表 Apps Script 尚未更新，${getState().offlineQueue.length} 筆待辦暫存本機。`, 'warn', 4800);
+      openSyncGuideModal();
+    } else {
+      toast('已啟用內建 12/15 最新實料快照；管理者於 Apps Script 原地更新新版 Code.gs 後即可雙向即時同步。', 'info', 4200);
+    }
   } else {
     toast(`同步失敗：${res.error || res.reason}`, 'error');
   }
@@ -457,7 +570,7 @@ function bootstrap() {
     renderSidebar(currentRoutePath, state);
     renderTopbar(currentRoutePath, state);
     renderSyncBanner(state);
-    if (reason === 'cloud-sync' || reason === 'reset' || reason === 'import' || reason === 'auth' || reason === 'template-switch') {
+    if (reason === 'cloud-sync' || reason === 'queue-flush' || reason === 'reset' || reason === 'import' || reason === 'auth' || reason === 'template-switch') {
       const main = document.getElementById('app-main');
       if (main) ROUTE_HANDLERS[currentRoutePath]?.(main, state);
     }
@@ -475,7 +588,22 @@ function bootstrap() {
   });
   window.addEventListener('offline', () => renderSyncBanner(getState()));
 
-  syncFromCloud();
+  syncFromCloud().then(async (res) => {
+    const curState = getState();
+    renderSidebar(currentRoutePath, curState);
+    renderTopbar(currentRoutePath, curState);
+    renderSyncBanner(curState);
+    if (res?.reason === 'pending_upgrade') {
+      const main = document.getElementById('app-main');
+      if (main && currentRoutePath === '/tracker') ROUTE_HANDLERS[currentRoutePath]?.(main, curState);
+    }
+    if (res?.ok && curState.offlineQueue?.length) {
+      const f = await flushOfflineQueue();
+      if (f.flushed > 0) {
+        toast(`已自動補傳先前暫存的 ${f.flushed} 筆變更至 Google 試算表！`, 'success', 4200);
+      }
+    }
+  });
 
   let lastAutoSyncMs = Date.now();
   document.addEventListener('visibilitychange', () => {

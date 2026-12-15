@@ -31,6 +31,77 @@ async function verifyOfflineAdminHash(cleanPwd) {
   }
 }
 
+export function getQueueEntityKey(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const act = String(payload.action || '').trim();
+  if (act === 'updateTodoStatus') {
+    const td = payload.todo || {};
+    if (td.owner && td.title) {
+      return `todo:${String(td.owner).trim()}|${String(td.title).trim()}`.replace(/\s+/g, '');
+    }
+    return td.id ? `todoId:${String(td.id).trim()}` : null;
+  }
+  if (act === 'updateBoardCell') return `board:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
+  if (act === 'updateBasementCell') return `basement:${payload['樓層'] || ''}|${payload['區域'] || ''}`;
+  if (act === 'saveRecord') return `rec:${payload.sheet || ''}:${payload.record?.id || ''}`;
+  if (act === 'deleteSelfCheck') return `delsc:${payload.id || ''}`;
+  return null;
+}
+
+export function dedupeOfflineQueue(queue) {
+  if (!Array.isArray(queue) || !queue.length) return [];
+  const keyedLatest = new Map();
+  const ordered = [];
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const item = queue[i];
+    if (!item || !item.payload) continue;
+    const key = getQueueEntityKey(item.payload);
+    if (key) {
+      if (keyedLatest.has(key)) continue;
+      keyedLatest.set(key, true);
+    }
+    ordered.push(item);
+  }
+  return ordered.reverse();
+}
+
+export function getPendingEntityKeys(state = getState()) {
+  const keys = new Set();
+  (state.offlineQueue || []).forEach((item) => {
+    const p = item?.payload;
+    if (!p) return;
+    const k = getQueueEntityKey(p);
+    if (k) keys.add(k);
+    if (p.action === 'updateTodoStatus' && p.todo?.id) {
+      keys.add(`todoId:${String(p.todo.id).trim()}`);
+    }
+  });
+  return keys;
+}
+
+export async function probeCloudApi() {
+  const apiUrl = getGasApiUrl();
+  if (!navigator.onLine) {
+    cloudApiStatus = 'offline';
+    return { ok: false, status: 'offline', service: '' };
+  }
+  try {
+    const sep = apiUrl.includes('?') ? '&' : '?';
+    const res = await fetch(`${apiUrl}${sep}action=ping&_t=${Date.now()}`, { method: 'GET', redirect: 'follow' });
+    const text = await res.text();
+    const json = tryParseJsonResponse(text);
+    if (json && json.ok) {
+      cloudApiStatus = 'connected';
+      return { ok: true, status: 'connected', service: json.service || '' };
+    }
+    cloudApiStatus = 'pending_upgrade';
+    return { ok: false, status: 'pending_upgrade', service: '' };
+  } catch (err) {
+    cloudApiStatus = navigator.onLine ? 'pending_upgrade' : 'offline';
+    return { ok: false, status: cloudApiStatus, error: err.message || String(err), service: '' };
+  }
+}
+
 export function isSyncing() {
   return syncing;
 }
@@ -125,8 +196,37 @@ export async function syncFromCloud({ nocache = false } = {}) {
           ['itemsJson', 'items', []]
         ]);
       }
+      const dedupedQ = dedupeOfflineQueue(prev.offlineQueue || []);
+      next.offlineQueue = dedupedQ;
+
       if (Array.isArray(data.todos) && data.todos.length) {
-        next.todos = data.todos.map((t) => ({ ...t, overdueDays: Number(t.overdueDays || 0) }));
+        const pendingByKey = new Map();
+        const pendingById = new Map();
+        dedupedQ.forEach((item) => {
+          if (item?.payload?.action === 'updateTodoStatus' && item.payload.todo) {
+            const td = item.payload.todo;
+            if (td.id) pendingById.set(String(td.id).trim(), td);
+            if (td.owner && td.title) {
+              pendingByKey.set(`${td.owner}|${td.title}`.replace(/\s+/g, ''), td);
+            }
+          }
+        });
+        next.todos = data.todos.map((t) => {
+          const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
+          const pendingOv = pendingById.get(String(t.id || '').trim()) || pendingByKey.get(nk);
+          if (pendingOv) {
+            return {
+              ...t,
+              status: pendingOv.status || t.status,
+              latestUpdate: pendingOv.latestUpdate !== undefined ? pendingOv.latestUpdate : t.latestUpdate,
+              closedAt: pendingOv.closedAt !== undefined ? pendingOv.closedAt : t.closedAt,
+              updatedBy: pendingOv.updatedBy || t.updatedBy,
+              overdueDays: Number(t.overdueDays || 0),
+              syncState: 'pending'
+            };
+          }
+          return { ...t, overdueDays: Number(t.overdueDays || 0), syncState: 'synced' };
+        });
       }
       if (Array.isArray(data.groupUpdates) && data.groupUpdates.length) {
         next.groupUpdates = data.groupUpdates;
@@ -195,8 +295,25 @@ export async function syncFromCloud({ nocache = false } = {}) {
           ['photosJson', 'photos', []]
         ]);
         const seedById = new Map((prev.diaries || []).map((d) => [d.id, d]));
+        const laborByDate = new Map();
+        (next.vendorLaborLogs || []).forEach((l) => {
+          if (!l.date) return;
+          if (!laborByDate.has(l.date)) laborByDate.set(l.date, []);
+          laborByDate.get(l.date).push({
+            owner: l.owner || '',
+            vendor: l.vendor || '',
+            system: l.system || '',
+            workItem: l.workItem || '',
+            planned: Number(l.planned || 0),
+            actual: Number(l.actual || 0)
+          });
+        });
         next.diaries = cloudDiaries.map((d) => {
           const prevD = seedById.get(d.id);
+          const entriesFromLabor = d.date ? laborByDate.get(d.date) : null;
+          if (entriesFromLabor && entriesFromLabor.length) {
+            return { ...d, vendorEntries: entriesFromLabor };
+          }
           return (!d.vendorEntries && prevD?.vendorEntries) ? { ...d, vendorEntries: prevD.vendorEntries } : d;
         });
       }
@@ -285,37 +402,105 @@ export async function postToGas(payload, { queueOnFailure = true } = {}) {
 }
 
 export function enqueueOfflineWrite(payload) {
-  saveState((prev) => ({
-    ...prev,
-    offlineQueue: [
-      ...prev.offlineQueue,
-      {
-        qid: 'Q-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        queuedAt: nowTimestamp(),
-        payload
-      }
-    ]
-  }), 'queue');
+  const key = getQueueEntityKey(payload);
+  const newItem = {
+    qid: 'Q-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    queuedAt: nowTimestamp(),
+    payload
+  };
+  saveState((prev) => {
+    const filtered = key
+      ? (prev.offlineQueue || []).filter((it) => getQueueEntityKey(it?.payload) !== key)
+      : (prev.offlineQueue || []);
+    return {
+      ...prev,
+      offlineQueue: dedupeOfflineQueue([...filtered, newItem])
+    };
+  }, 'queue');
 }
 
 export async function flushOfflineQueue() {
   const state = getState();
-  if (!navigator.onLine || !state.offlineQueue.length) {
-    return { flushed: 0, remaining: state.offlineQueue.length };
+  const deduped = dedupeOfflineQueue(state.offlineQueue || []);
+  if (deduped.length !== (state.offlineQueue || []).length) {
+    saveState((prev) => ({ ...prev, offlineQueue: deduped }), 'queue-dedupe');
+  }
+  if (!navigator.onLine) {
+    cloudApiStatus = 'offline';
+    return { flushed: 0, remaining: deduped.length, offline: true };
+  }
+  if (!deduped.length) {
+    return { flushed: 0, remaining: 0 };
   }
 
-  const queue = [...state.offlineQueue];
-  const remaining = [];
-  let flushed = 0;
-
-  for (const item of queue) {
-    const res = await postToGas(item.payload, { queueOnFailure: false });
-    if (res && res.ok) flushed += 1;
-    else remaining.push(item);
+  // Fast-fail health probe (<1s) before attempting bulk POSTs
+  const probe = await probeCloudApi();
+  if (!probe.ok) {
+    return {
+      flushed: 0,
+      remaining: deduped.length,
+      pendingUpgrade: probe.status === 'pending_upgrade',
+      offline: probe.status === 'offline'
+    };
   }
 
-  saveState((prev) => ({ ...prev, offlineQueue: remaining }), 'queue-flush');
-  return { flushed, remaining: remaining.length };
+  let remaining = [];
+  const flushedTodoKeys = new Set();
+  const flushedTodoIds = new Set();
+
+  const batchRes = await postToGas(
+    { action: 'batchSync', items: deduped.map((q) => q.payload) },
+    { queueOnFailure: false }
+  );
+
+  if (batchRes && batchRes.ok && Array.isArray(batchRes.results)) {
+    deduped.forEach((item, idx) => {
+      const r = batchRes.results[idx];
+      if (r && r.ok) {
+        if (item.payload?.action === 'updateTodoStatus' && item.payload.todo) {
+          const td = item.payload.todo;
+          if (td.id) flushedTodoIds.add(String(td.id).trim());
+          if (td.owner && td.title) flushedTodoKeys.add(`${td.owner}|${td.title}`.replace(/\s+/g, ''));
+        }
+      } else {
+        remaining.push(item);
+      }
+    });
+  } else {
+    // Fallback sequentially for legacy v4.0 JSON API without batchSync
+    for (const item of deduped) {
+      const res = await postToGas(item.payload, { queueOnFailure: false });
+      if (res && res.ok) {
+        if (item.payload?.action === 'updateTodoStatus' && item.payload.todo) {
+          const td = item.payload.todo;
+          if (td.id) flushedTodoIds.add(String(td.id).trim());
+          if (td.owner && td.title) flushedTodoKeys.add(`${td.owner}|${td.title}`.replace(/\s+/g, ''));
+        }
+      } else {
+        remaining.push(item);
+      }
+    }
+  }
+
+  const flushed = deduped.length - remaining.length;
+  saveState((prev) => ({
+    ...prev,
+    offlineQueue: remaining,
+    todos: flushedTodoKeys.size || flushedTodoIds.size
+      ? (prev.todos || []).map((t) => {
+          const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
+          if (flushedTodoIds.has(String(t.id || '').trim()) || flushedTodoKeys.has(nk)) {
+            return { ...t, syncState: 'synced' };
+          }
+          return t;
+        })
+      : prev.todos
+  }), 'queue-flush');
+
+  if (flushed > 0) {
+    await syncFromCloud({ nocache: true });
+  }
+  return { flushed, remaining: remaining.length, pendingUpgrade: false };
 }
 
 export async function verifyEditorPassword(password) {

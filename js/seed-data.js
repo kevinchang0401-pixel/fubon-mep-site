@@ -388,7 +388,7 @@ export function buildSeedState() {
         tomorrowPlan: '',
         reporter: 'Gmail YKE出工比對 自動匯入',
         photos: [],
-        updatedAt: '2026/12/10 09:45'
+        updatedAt: '2026/12/15 09:45'
       }
     ];
 
@@ -533,14 +533,14 @@ export function buildSeedState() {
     adminAuditItems: LIVE_SNAPSHOT.adminAuditItems,
     auditLogs: [
       {
-        備份時間: '2026/12/10 09:50',
+        備份時間: '2026/12/15 09:50',
         工作表: '系統初始化',
-        鍵值: 'Y2225701-v4.0',
-        動作: '全面匯入 12/10 Gmail 415 筆主辦待辦、27 日廠商出工、月曆、品管與阻礙提醒',
+        鍵值: 'Y2225701-v4.2',
+        動作: '全面匯入 12/15 Gmail 445 筆主辦待辦、31 日廠商出工、月曆、品管與條列式阻礙提醒',
         操作角色: '管理者',
         操作者: '系統建置',
-        變更前舊值: 'v3.5.1 快照',
-        變更後新值: 'v4.0.0 全模組與近2日寄信自動同步就緒'
+        變更前舊值: 'v4.1.3 快照',
+        變更後新值: 'v4.2.0 全模組與近2日寄信自動同步就緒'
       }
     ],
     diaries,
