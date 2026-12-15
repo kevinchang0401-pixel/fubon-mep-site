@@ -128,17 +128,17 @@ export function renderBilling(container, state) {
       ` : ''}
     </div>
 
-    <div class="card" style="margin-bottom:10px;">
-      <div class="card-header" style="padding:8px 12px;flex-wrap:wrap;gap:6px;">
-        <h3 class="card-title" style="font-size:0.88rem;">📊 各系統大項計價進度（點選可篩選明細）</h3>
-        <div class="chips-row" style="font-size:0.74rem;gap:4px;">
-          <span>三個月標籤：</span>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="card-header" style="padding:5px 10px;flex-wrap:wrap;gap:6px;">
+        <h3 class="card-title" style="font-size:0.82rem;">📊 各系統大項進度（點選篩選）</h3>
+        <div class="chips-row" style="font-size:0.71rem;gap:4px;">
+          <span>三個月：</span>
           ${planMonths.map((m, idx) => `
-            <input type="text" class="input mono" data-plan-month="${idx}" value="${escapeHtml(m)}" style="width:72px;min-height:24px;padding:1px 5px;font-size:0.73rem;" title="第 ${idx + 1} 個月標籤" ${canEditPlans ? '' : 'readonly'} />
+            <input type="text" class="input mono" data-plan-month="${idx}" value="${escapeHtml(m)}" style="width:66px;min-height:22px;padding:1px 4px;font-size:0.7rem;" title="第 ${idx + 1} 個月標籤" ${canEditPlans ? '' : 'readonly'} />
           `).join('')}
         </div>
       </div>
-      <div class="card-body" style="padding:8px 10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:6px;">
+      <div class="card-body" style="padding:6px 8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:4px;">
         ${summary.majorBreakdown.map((mj) => {
           const k = `${mj.part}|${mj.majorNo}|${mj.majorName}`;
           const active = ui.majorFilter === k;
@@ -149,21 +149,21 @@ export function renderBilling(container, state) {
           const pBlu = Math.min(100 - pGray - pOrg - pGrn, (mj.inspectedPct / w) * 100);
           const pRed = Math.min(100 - pGray - pOrg - pGrn - pBlu, (mj.disputedPct / w) * 100);
           return `
-            <button type="button" data-pick-major="${escapeHtml(k)}" style="text-align:left;background:${active ? '#ecfdf5' : '#fff'};border:1.5px solid ${active ? 'var(--brand-ark-dark)' : 'var(--border)'};border-radius:8px;padding:6px 8px;cursor:pointer;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:4px;">
-                <strong style="font-size:0.77rem;color:var(--brand-navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(mj.part === '貳' ? '貳' : mj.majorNo)} ${escapeHtml(mj.majorName)}</strong>
-                <span class="mono" style="font-size:0.7rem;color:var(--text-muted);flex-shrink:0;">${mj.weightPct.toFixed(1)}%</span>
+            <button type="button" data-pick-major="${escapeHtml(k)}" style="text-align:left;background:${active ? '#ecfdf5' : '#fff'};border:1.5px solid ${active ? 'var(--brand-ark-dark)' : 'var(--border)'};border-radius:6px;padding:4px 6px;cursor:pointer;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:3px;margin-bottom:2px;">
+                <strong style="font-size:0.71rem;color:var(--brand-navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(mj.part === '貳' ? '貳' : mj.majorNo)} ${escapeHtml(mj.majorName)}</strong>
+                <span class="mono" style="font-size:0.66rem;color:var(--text-muted);flex-shrink:0;">${mj.weightPct.toFixed(1)}%</span>
               </div>
-              <div style="height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;display:flex;margin-bottom:4px;">
-                ${pGray > 0 ? `<div style="width:${pGray.toFixed(2)}%;background:#64748b;" title="已請 ${mj.prevPct.toFixed(2)}%"></div>` : ''}
-                ${pOrg > 0 ? `<div style="width:${pOrg.toFixed(2)}%;background:#f59e0b;" title="本期 ${mj.currentPct.toFixed(2)}%"></div>` : ''}
-                ${pGrn > 0 ? `<div style="width:${pGrn.toFixed(2)}%;background:#10b981;" title="3月預計 ${mj.plan3mPct.toFixed(2)}%"></div>` : ''}
-                ${pBlu > 0 ? `<div style="width:${pBlu.toFixed(2)}%;background:#2563eb;" title="已查驗 ${mj.inspectedPct.toFixed(2)}%"></div>` : ''}
-                ${pRed > 0 ? `<div style="width:${pRed.toFixed(2)}%;background:#dc2626;" title="不同意 ${mj.disputedPct.toFixed(2)}%"></div>` : ''}
+              <div style="height:4px;background:#e2e8f0;border-radius:99px;overflow:hidden;display:flex;margin-bottom:2px;">
+                ${pGray > 0 ? `<div style="width:${pGray.toFixed(2)}%;background:#64748b;"></div>` : ''}
+                ${pOrg > 0 ? `<div style="width:${pOrg.toFixed(2)}%;background:#f59e0b;"></div>` : ''}
+                ${pGrn > 0 ? `<div style="width:${pGrn.toFixed(2)}%;background:#10b981;"></div>` : ''}
+                ${pBlu > 0 ? `<div style="width:${pBlu.toFixed(2)}%;background:#2563eb;"></div>` : ''}
+                ${pRed > 0 ? `<div style="width:${pRed.toFixed(2)}%;background:#dc2626;"></div>` : ''}
               </div>
-              <div class="mono" style="font-size:0.69rem;color:var(--text-secondary);display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px;">
-                <span>已 ${mj.prevPct.toFixed(2)}%${mj.currentPct > 0 ? ` <strong style="color:#d97706;">+${mj.currentPct.toFixed(2)}%</strong>` : ''}${mj.plan3mPct > 0 ? ` <strong style="color:#059669;">3月+${mj.plan3mPct.toFixed(2)}%</strong>` : ''}</span>
-                <span>${mj.completionPct.toFixed(1)}%</span>
+              <div class="mono" style="font-size:0.65rem;color:var(--text-secondary);display:flex;justify-content:space-between;gap:2px;">
+                <span>已${mj.prevPct.toFixed(1)}%${mj.currentPct > 0 ? `<strong style="color:#d97706;">+${mj.currentPct.toFixed(1)}</strong>` : ''}${mj.plan3mPct > 0 ? `<strong style="color:#059669;"> 3m+${mj.plan3mPct.toFixed(1)}</strong>` : ''}</span>
+                <span>${mj.completionPct.toFixed(0)}%</span>
               </div>
             </button>
           `;
@@ -172,54 +172,55 @@ export function renderBilling(container, state) {
     </div>
 
     <div id="billing-sticky-dock" class="billing-sticky-dock">
-      <section class="kpi-grid" style="margin-bottom:8px;gap:8px;">
-        <div class="kpi-card" style="border-top:3px solid #64748b;padding:10px 12px;">
-          <span class="kpi-label">⬛ 至上期累計已請款佔比</span>
-          <span class="kpi-value mono" style="color:var(--brand-navy);font-size:1.38rem;">${summary.prevPct.toFixed(2)}%</span>
-          <span class="kpi-foot">壹機電 ${summary.part1PrevPct.toFixed(2)}% ＋ 貳管理 ${summary.part2PrevPct.toFixed(2)}%</span>
+      <section class="kpi-grid" style="margin-bottom:5px;gap:6px;">
+        <div class="kpi-card" style="border-top:2.5px solid #64748b;padding:6px 10px;gap:1px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px;">
+            <span class="kpi-label" style="font-size:0.71rem;">⬛ 至上期已請</span>
+            <span class="kpi-value mono" style="color:var(--brand-navy);font-size:1.12rem;">${summary.prevPct.toFixed(2)}%</span>
+          </div>
+          <span class="kpi-foot" style="font-size:0.68rem;">壹 ${summary.part1PrevPct.toFixed(2)}% ＋ 貳 ${summary.part2PrevPct.toFixed(2)}%</span>
         </div>
-        <div class="kpi-card" style="border-top:3px solid #f59e0b;padding:10px 12px;">
-          <span class="kpi-label">🟧 本次模擬計價 ＆ 累計</span>
-          <span class="kpi-value mono" style="color:#d97706;font-size:1.38rem;">+${summary.currentPct.toFixed(2)}%</span>
-          <span class="kpi-foot">模擬累計：<strong>${summary.cumWithCurrentPct.toFixed(2)}%</strong>（未請 ${(Math.max(0, 100 - summary.cumWithCurrentPct)).toFixed(2)}%）</span>
+        <div class="kpi-card" style="border-top:2.5px solid #f59e0b;padding:6px 10px;gap:1px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px;">
+            <span class="kpi-label" style="font-size:0.71rem;">🟧 本次模擬</span>
+            <span class="kpi-value mono" style="color:#d97706;font-size:1.12rem;">+${summary.currentPct.toFixed(2)}%</span>
+          </div>
+          <span class="kpi-foot" style="font-size:0.68rem;">累計：<strong>${summary.cumWithCurrentPct.toFixed(2)}%</strong>（未請 ${(Math.max(0, 100 - summary.cumWithCurrentPct)).toFixed(2)}%）</span>
         </div>
-        <div class="kpi-card" style="border-top:3px solid #10b981;padding:10px 12px;">
-          <span class="kpi-label">🗓️ 未來 3 個月預計請款佔比</span>
-          <span class="kpi-value mono" style="color:#059669;font-size:1.38rem;">+${summary.plan3mPct.toFixed(2)}%</span>
-          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;font-size:0.72rem;">
-            <span class="pill mono" style="background:#10b981;color:#fff;padding:1px 6px;">${escapeHtml(planMonths[0])} +${summary.m1Pct.toFixed(2)}%</span>
-            <span class="pill mono" style="background:#0d9488;color:#fff;padding:1px 6px;">${escapeHtml(planMonths[1])} +${summary.m2Pct.toFixed(2)}%</span>
-            <span class="pill mono" style="background:#65a30d;color:#fff;padding:1px 6px;">${escapeHtml(planMonths[2])} +${summary.m3Pct.toFixed(2)}%</span>
+        <div class="kpi-card" style="border-top:2.5px solid #10b981;padding:6px 10px;gap:2px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px;">
+            <span class="kpi-label" style="font-size:0.71rem;">🗓️ 3 個月預計</span>
+            <span class="kpi-value mono" style="color:#059669;font-size:1.12rem;">+${summary.plan3mPct.toFixed(2)}%</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:3px;font-size:0.65rem;">
+            <span class="pill mono" style="background:#10b981;color:#fff;padding:0 5px;">${escapeHtml(planMonths[0].replace(/^\d{4}\//, ''))} +${summary.m1Pct.toFixed(2)}%</span>
+            <span class="pill mono" style="background:#0d9488;color:#fff;padding:0 5px;">${escapeHtml(planMonths[1].replace(/^\d{4}\//, ''))} +${summary.m2Pct.toFixed(2)}%</span>
+            <span class="pill mono" style="background:#65a30d;color:#fff;padding:0 5px;">${escapeHtml(planMonths[2].replace(/^\d{4}\//, ''))} +${summary.m3Pct.toFixed(2)}%</span>
           </div>
         </div>
-        <div class="kpi-card" style="border-top:3px solid #2563eb;padding:10px 12px;">
-          <span class="kpi-label">🎯 動態執行差異與爭議追蹤</span>
-          <span class="kpi-value mono" style="color:${summary.planVsActualDiffPct >= 0 ? '#059669' : '#dc2626'};font-size:1.38rem;">${diffSign}${summary.planVsActualDiffPct.toFixed(2)}%</span>
-          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;font-size:0.71rem;">
-            <span class="pill mono" style="background:#2563eb;color:#fff;padding:1px 6px;">🟦 已查驗 ${summary.inspectedPct.toFixed(2)}%</span>
-            <span class="pill mono" style="background:#eab308;color:#1e293b;padding:1px 6px;">🟨 做未驗 ${summary.uninspectedPct.toFixed(2)}%</span>
-            <span class="pill mono" style="background:#dc2626;color:#fff;padding:1px 6px;">🟥 不同意 ${summary.disputedPct.toFixed(2)}%</span>
+        <div class="kpi-card" style="border-top:2.5px solid #2563eb;padding:6px 10px;gap:2px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px;">
+            <span class="kpi-label" style="font-size:0.71rem;">🎯 執行差異</span>
+            <span class="kpi-value mono" style="color:${summary.planVsActualDiffPct >= 0 ? '#059669' : '#dc2626'};font-size:1.12rem;">${diffSign}${summary.planVsActualDiffPct.toFixed(2)}%</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:3px;font-size:0.65rem;">
+            <span class="pill mono" style="background:#2563eb;color:#fff;padding:0 5px;">🟦 ${summary.inspectedPct.toFixed(2)}%</span>
+            <span class="pill mono" style="background:#eab308;color:#1e293b;padding:0 5px;">🟨 ${summary.uninspectedPct.toFixed(2)}%</span>
+            <span class="pill mono" style="background:#dc2626;color:#fff;padding:0 5px;">🟥 ${summary.disputedPct.toFixed(2)}%</span>
           </div>
         </div>
       </section>
 
-      <div class="card" style="margin-bottom:8px;box-shadow:var(--shadow-sm);border:1.5px solid #cbd5e1;">
-        <div class="card-body" style="padding:8px 12px;display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-            <div style="font-size:0.82rem;font-weight:800;color:var(--brand-navy);">
-              🖌️ 互動計價／三個月預測畫筆（點選樓層格即著色重算，上方 KPI 即時更新）：
-            </div>
-            <span class="pill mono" style="background:${activeBrush.bg};color:${activeBrush.fg};border:1px solid ${activeBrush.border};font-weight:800;">
-              ${activeBrush.icon} 目前畫筆：${activeBrush.label}
-            </span>
-          </div>
-          <div class="chips-row scroll-strip" style="gap:6px;">
+      <div class="card" style="margin-bottom:5px;box-shadow:var(--shadow-sm);border:1px solid #cbd5e1;">
+        <div class="card-body" style="padding:5px 10px;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;">
+          <span style="font-size:0.74rem;font-weight:800;color:var(--brand-navy);white-space:nowrap;">🖌️ 畫筆：</span>
+          <div class="chips-row scroll-strip" style="gap:4px;flex-wrap:nowrap;">
             ${BILLING_PALETTE_ORDER.map((k) => {
               const st = BILLING_STATUSES[k];
               const isSel = ui.brush === k;
-              const labelTxt = k === 'plan_m1' ? `M1(${planMonths[0]})` : (k === 'plan_m2' ? `M2(${planMonths[1]})` : (k === 'plan_m3' ? `M3(${planMonths[2]})` : st.label));
+              const labelTxt = k === 'plan_m1' ? `M1(${planMonths[0].replace(/^\d{4}\//, '')})` : (k === 'plan_m2' ? `M2(${planMonths[1].replace(/^\d{4}\//, '')})` : (k === 'plan_m3' ? `M3(${planMonths[2].replace(/^\d{4}\//, '')})` : st.label));
               return `
-                <button type="button" class="btn btn-sm" data-brush="${k}" style="background:${st.bg};color:${st.fg};border:${isSel ? '2.5px solid #0f172a' : `1px solid ${st.border}`};box-shadow:${isSel ? '0 0 0 2px rgba(0,184,148,0.45)' : 'none'};font-weight:${isSel ? '800' : '600'};white-space:nowrap;">
+                <button type="button" class="btn btn-sm" data-brush="${k}" style="min-height:24px;padding:1px 7px;font-size:0.71rem;background:${st.bg};color:${st.fg};border:${isSel ? '2px solid #0f172a' : `1px solid ${st.border}`};box-shadow:${isSel ? '0 0 0 1.5px rgba(0,184,148,0.45)' : 'none'};font-weight:${isSel ? '800' : '600'};white-space:nowrap;">
                   ${st.icon} ${escapeHtml(labelTxt)}
                 </button>
               `;
@@ -228,28 +229,28 @@ export function renderBilling(container, state) {
         </div>
       </div>
 
-      <div class="filter-toolbar" style="margin-bottom:0;padding:8px 12px;">
-        <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
-          <div class="chips-row" style="flex:1;min-width:240px;">
-            <select id="billing-major-flt" class="select" style="max-width:220px;">
-              <option value="ALL">全部系統大項 (${items.length} 項)</option>
+      <div class="filter-toolbar" style="margin-bottom:0;padding:5px 10px;">
+        <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:5px;">
+          <div class="chips-row" style="gap:5px;">
+            <select id="billing-major-flt" class="select" style="max-width:175px;min-height:28px;padding:2px 8px;font-size:0.75rem;">
+              <option value="ALL">全部大項 (${items.length})</option>
               ${majors.map((m) => `<option value="${escapeHtml(m.key)}" ${ui.majorFilter === m.key ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
             </select>
-            <input type="search" id="billing-search" class="input" placeholder="🔍 搜尋子項目（如：低壓分電箱、冰水主機、撒水）..." value="${escapeHtml(ui.search)}" style="max-width:260px;" />
-            <button type="button" class="chip-btn ${summary.autoFeeByProgress ? 'active' : ''}" id="btn-toggle-auto-fee" title="開啟時，管理費(FEE)會依壹項機電工程進度比例自動計算連動">
-              🔗 管理費依工程進度連動：${summary.autoFeeByProgress ? '開啟' : '手動'}
+            <input type="search" id="billing-search" class="input" placeholder="🔍 搜尋子項..." value="${escapeHtml(ui.search)}" style="max-width:165px;min-height:28px;padding:2px 8px;font-size:0.75rem;" />
+            <button type="button" class="chip-btn ${summary.autoFeeByProgress ? 'active' : ''}" id="btn-toggle-auto-fee" style="padding:2px 8px;font-size:0.72rem;" title="開啟時，管理費(FEE)會依壹項機電工程進度比例自動計算連動">
+              🔗 管理費連動：${summary.autoFeeByProgress ? '開' : '關'}
             </button>
           </div>
-          <div class="chips-row scroll-strip">
+          <div class="chips-row scroll-strip" style="gap:4px;">
             ${[
-              { k: 'ALL', lbl: `全部 (${items.length})` },
-              { k: 'current', lbl: '🟧 本期計價' },
-              { k: 'plan3m', lbl: '🟢 三個月目標' },
+              { k: 'ALL', lbl: `全部(${items.length})` },
+              { k: 'current', lbl: '🟧 本期' },
+              { k: 'plan3m', lbl: '🟢 3個月' },
               { k: 'inspected', lbl: '🟦 已查驗' },
               { k: 'uninspected', lbl: '🟨 做未驗' },
               { k: 'disputed', lbl: '🟥 不同意' },
-              { k: 'unbilled', lbl: '⬜ 尚有未計' }
-            ].map((f) => `<button type="button" class="chip-btn ${ui.statusFilter === f.k ? 'active' : ''}" data-bill-stflt="${f.k}">${f.lbl}</button>`).join('')}
+              { k: 'unbilled', lbl: '⬜ 未計' }
+            ].map((f) => `<button type="button" class="chip-btn ${ui.statusFilter === f.k ? 'active' : ''}" data-bill-stflt="${f.k}" style="padding:2px 8px;font-size:0.72rem;">${f.lbl}</button>`).join('')}
           </div>
         </div>
       </div>
