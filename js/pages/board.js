@@ -1,6 +1,6 @@
 import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
-  getStatusLight, getLightBadgeClass
+  getStatusLight, getLightBadgeClass, isPublicReadOnly
 } from '../config.js';
 import { saveState } from '../storage.js';
 import { postToGas } from '../api.js';
@@ -70,7 +70,7 @@ function matchPhotoArea(item, areaFilter) {
 }
 
 function openPhotoItemEditorModal(container, state, item) {
-  if (!item) return;
+  if (!item || isPublicReadOnly()) return;
   const isBasement = Boolean(item._isBasement);
   if (isBasement) {
     ui.selectedBasementKey = `${item['樓層']}|${item['區域']}`;
@@ -85,9 +85,54 @@ function openPhotoItemEditorModal(container, state, item) {
   });
 }
 
+function openReadOnlyDetailModal(item, isBasement = false) {
+  if (!item) return;
+  const light = getStatusLight(item['目前現況']);
+  const hasImg = Boolean(item['照片連結']);
+  const schedHtml = isBasement
+    ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
+    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 油漆：${escapeHtml(item['達欣油漆'] || '-')}`;
+
+  openModal({
+    title: `📊 ${item['樓層']} ${item['區域']} — 現場進度詳情`,
+    maxWidth: hasImg ? '860px' : '540px',
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        ${hasImg ? `
+          <div style="background:#0b151e;border-radius:10px;overflow:hidden;border:1px solid var(--border-strong);text-align:center;">
+            <img src="${escapeHtml(item['照片連結'])}" referrerpolicy="no-referrer" alt="${escapeHtml(item['樓層'] + ' ' + item['區域'])}" style="width:100%;max-height:60vh;object-fit:contain;margin:0 auto;" />
+          </div>
+        ` : `<div style="padding:18px;border-radius:10px;background:var(--bg-muted);border:1px dashed var(--border-strong);text-align:center;color:var(--text-muted);font-size:0.86rem;">📷 本區尚無現場照片</div>`}
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <strong style="font-size:1rem;color:var(--brand-navy);">${escapeHtml(item['樓層'])} ${escapeHtml(item['區域'])} ${isBasement ? '（地下室／機房）' : `（${escapeHtml(item['分區'] || '')}）`}</strong>
+          <span class="pill ${getLightBadgeClass(light)}">${escapeHtml(item['目前現況'] || '未設定')}</span>
+        </div>
+        <div class="p-sched" style="font-size:0.82rem;">${schedHtml}</div>
+        <div class="p-note-box" style="font-size:0.84rem;"><strong>備註事項：</strong>${escapeHtml(item['備註'] || '尚無紀錄')}</div>
+        <div style="font-size:0.78rem;color:var(--text-muted);">
+          更新時間：<span class="mono">${escapeHtml(item['更新時間'] || '—')}</span>${item['更新者'] ? ` ｜ 更新者：${escapeHtml(item['更新者'])}` : ''}
+        </div>
+      </div>
+    `,
+    footerHtml: `
+      ${hasImg ? `<a href="${escapeHtml(item['照片連結'])}" target="_blank" rel="noopener" class="btn btn-sm">🔗 開啟原圖 ↗</a>` : ''}
+      <button type="button" class="btn btn-sm btn-navy" id="btn-ro-close">關閉</button>
+    `,
+    onMount: () => {
+      document.getElementById('btn-ro-close')?.addEventListener('click', closeModal);
+    }
+  });
+}
+
 function openPhotoLightboxModal(container, state, item) {
-  if (!item || !item['照片連結']) {
-    openPhotoItemEditorModal(container, state, item);
+  if (!item) return;
+  const readOnly = isPublicReadOnly();
+  if (!item['照片連結']) {
+    if (readOnly) {
+      openReadOnlyDetailModal(item, Boolean(item._isBasement));
+    } else {
+      openPhotoItemEditorModal(container, state, item);
+    }
     return;
   }
   const isBasement = Boolean(item._isBasement);
@@ -117,15 +162,17 @@ function openPhotoLightboxModal(container, state, item) {
     `,
     footerHtml: `
       <a href="${escapeHtml(item['照片連結'])}" target="_blank" rel="noopener" class="btn btn-sm">🔗 開啟原圖 ↗</a>
-      <button type="button" class="btn btn-sm btn-primary" id="btn-lb-edit">✎ 編輯此區現況</button>
+      ${readOnly ? '' : '<button type="button" class="btn btn-sm btn-primary" id="btn-lb-edit">✎ 編輯此區現況</button>'}
       <button type="button" class="btn btn-sm" id="btn-lb-close">關閉</button>
     `,
     onMount: () => {
       document.getElementById('btn-lb-close')?.addEventListener('click', closeModal);
-      document.getElementById('btn-lb-edit')?.addEventListener('click', () => {
-        closeModal();
-        openPhotoItemEditorModal(container, getCurrentStateSafe(), item);
-      });
+      if (!readOnly) {
+        document.getElementById('btn-lb-edit')?.addEventListener('click', () => {
+          closeModal();
+          openPhotoItemEditorModal(container, getCurrentStateSafe(), item);
+        });
+      }
     }
   });
 }
@@ -425,6 +472,7 @@ function buildBoardReportHtml(state) {
 }
 
 export function renderBoard(container, state) {
+  const readOnly = isPublicReadOnly();
   if (isPhoneView() && (!ui.userPickedTab || ui.subTab === 'basement')) {
     ui.subTab = 'photos';
   }
@@ -472,7 +520,7 @@ export function renderBoard(container, state) {
                 ${flCells.map((cell) => {
                   const key = getCellKey(cell);
                   const light = getStatusLight(cell['目前現況']);
-                  const selected = key === ui.selectedKey ? 'selected' : '';
+                  const selected = !readOnly && key === ui.selectedKey ? 'selected' : '';
                   const lightBadgeCls = getLightBadgeClass(light);
                   return `
                     <button type="button" class="zone-tile light-${light} ${selected}" data-cell-key="${escapeHtml(key)}">
@@ -481,7 +529,7 @@ export function renderBoard(container, state) {
                         ${cell['照片連結'] ? `<span style="font-size:0.72rem;">📷</span>` : ''}
                       </div>
                       <div><span class="pill ${lightBadgeCls}" style="font-size:0.68rem;padding:1px 6px;">${escapeHtml(cell['目前現況'] || '未設定')}</span></div>
-                      <div style="font-size:0.7rem;color:var(--text-muted);" class="mono">${escapeHtml(cell['洋基機電配管'] || cell['達欣單面板'] || '點擊更新現況')}</div>
+                      <div style="font-size:0.7rem;color:var(--text-muted);" class="mono">${escapeHtml(cell['洋基機電配管'] || cell['達欣單面板'] || (readOnly ? '點擊檢視詳情' : '點擊更新現況'))}</div>
                       ${cell['備註'] ? `<div class="zone-tile-note">${escapeHtml(cell['備註'])}</div>` : ''}
                     </button>
                   `;
@@ -579,16 +627,18 @@ export function renderBoard(container, state) {
             </button>
             <button type="button" class="btn btn-sm btn-success" id="btn-board-xlsx">📊 匯出 Excel</button>
             <button type="button" class="btn btn-sm hide-mobile" id="btn-board-print">🖨 列印大表</button>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-board-email">📧 寄出異常摘要</button>
+            ${readOnly ? '' : '<button type="button" class="btn btn-sm btn-primary" id="btn-board-email">📧 寄出異常摘要</button>'}
           </div>
         </div>
       </div>
 
       <div class="board-workspace">
         ${ui.viewMode === 'cards' ? cardsHtml : matrixTableHtml}
-        <div id="board-desktop-editor" class="board-side-editor">
-          ${renderEditorCardHtml(selectedRow, state, false)}
-        </div>
+        ${readOnly ? '' : `
+          <div id="board-desktop-editor" class="board-side-editor">
+            ${renderEditorCardHtml(selectedRow, state, false)}
+          </div>
+        `}
       </div>
     `;
   } else if (ui.subTab === 'basement') {
@@ -609,7 +659,7 @@ export function renderBoard(container, state) {
                   ${state.basementRows.map((b) => {
                     const key = `${b['樓層']}|${b['區域']}`;
                     const light = getStatusLight(b['目前現況']);
-                    const isSel = key === ui.selectedBasementKey;
+                    const isSel = !readOnly && key === ui.selectedBasementKey;
                     return `
                       <tr data-basement-key="${escapeHtml(key)}" style="cursor:pointer;${isSel ? 'background:#f0f9ff;' : ''}">
                         <td class="mono"><strong>${escapeHtml(b['樓層'])}</strong></td>
@@ -649,9 +699,11 @@ export function renderBoard(container, state) {
             </div>
           </div>
         </div>
-        <div id="basement-desktop-editor" class="board-side-editor">
-          ${renderEditorCardHtml(selectedBasementRow, state, true)}
-        </div>
+        ${readOnly ? '' : `
+          <div id="basement-desktop-editor" class="board-side-editor">
+            ${renderEditorCardHtml(selectedBasementRow, state, true)}
+          </div>
+        `}
       </div>
     `;
   } else if (ui.subTab === 'photos') {
@@ -761,7 +813,7 @@ export function renderBoard(container, state) {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">📷 現場照片牆（顯示 ${photoFilteredItems.length} 筆／含照片 ${withImgCount} 張）</h3>
-          <span style="font-size:0.78rem;color:var(--text-muted);">點擊圖片放大檢視 · 點擊「✎ 編輯」可原地更新狀態／備註／拍照</span>
+          <span style="font-size:0.78rem;color:var(--text-muted);">${readOnly ? '點擊圖片放大檢視現場實況（外部唯讀模式）' : '點擊圖片放大檢視 · 點擊「✎ 編輯」可原地更新狀態／備註／拍照'}</span>
         </div>
         <div class="card-body">
           ${photoFilteredItems.length ? `
@@ -774,10 +826,10 @@ export function renderBoard(container, state) {
                   : `單：${escapeHtml(p['達欣單面板'] || '-')} ｜ 配：${escapeHtml(p['洋基機電配管'] || '-')}<br>雙：${escapeHtml(p['達欣雙面板'] || '-')} ｜ 漆：${escapeHtml(p['達欣油漆'] || '-')}`;
                 return `
                   <article class="p-card light-${light}">
-                    <div class="p-img-box ${hasImg ? '' : 'no-photo'}" data-photo-zoom="${idx}" title="${hasImg ? '點擊放大照片與詳情' : '尚無照片，點擊立即拍照上傳'}">
+                    <div class="p-img-box ${hasImg ? '' : 'no-photo'}" data-photo-zoom="${idx}" title="${hasImg ? '點擊放大照片與詳情' : (readOnly ? '點擊檢視詳情' : '尚無照片，點擊立即拍照上傳')}">
                       ${hasImg
                         ? `<img src="${escapeHtml(p['照片連結'])}" referrerpolicy="no-referrer" loading="lazy" alt="${escapeHtml(p['樓層'] + ' ' + p['區域'])}" /><span class="p-img-zoom-tag">🔍 放大</span>`
-                        : `<span>📷 尚無現場照片（點擊拍照上傳）</span>`}
+                        : `<span>${readOnly ? '📷 尚無現場照片' : '📷 尚無現場照片（點擊拍照上傳）'}</span>`}
                     </div>
                     <div class="p-body">
                       <div class="p-head">
@@ -788,7 +840,7 @@ export function renderBoard(container, state) {
                       <div class="p-note-box"><strong>備註事項：</strong>${escapeHtml(p['備註'] || '尚無紀錄')}</div>
                       <div class="p-foot">
                         <span>${escapeHtml(p['更新時間'] || '—')}${p['更新者'] ? ' · ' + escapeHtml(p['更新者']) : ''}</span>
-                        <button type="button" class="btn btn-sm" style="min-height:28px;padding:2px 9px;font-size:0.75rem;" data-photo-edit="${idx}">✎ 編輯</button>
+                        ${readOnly ? '' : `<button type="button" class="btn btn-sm" style="min-height:28px;padding:2px 9px;font-size:0.75rem;" data-photo-edit="${idx}">✎ 編輯</button>`}
                       </div>
                     </div>
                   </article>
@@ -922,6 +974,10 @@ export function renderBoard(container, state) {
         ui.selectedKey = td.dataset.cellKey;
         ui.pendingPhotoBase64 = '';
         const targetRow = state.boardRows.find((r) => getCellKey(r) === ui.selectedKey);
+        if (readOnly) {
+          if (targetRow) openReadOnlyDetailModal(targetRow, false);
+          return;
+        }
         if (usesModalEditor() && targetRow) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
@@ -934,7 +990,7 @@ export function renderBoard(container, state) {
       });
     });
 
-    if (!usesModalEditor()) {
+    if (!readOnly && !usesModalEditor()) {
       bindEditorEvents(container, state, selectedRow, false, false);
     }
   } else if (ui.subTab === 'basement') {
@@ -951,6 +1007,10 @@ export function renderBoard(container, state) {
         ui.selectedBasementKey = tr.dataset.basementKey;
         ui.pendingPhotoBase64 = '';
         const targetRow = state.basementRows.find((b) => `${b['樓層']}|${b['區域']}` === ui.selectedBasementKey);
+        if (readOnly) {
+          if (targetRow) openReadOnlyDetailModal(targetRow, true);
+          return;
+        }
         if (usesModalEditor() && targetRow) {
           openModal({
             title: `編輯 ${targetRow['樓層']} ${targetRow['區域']}`,
@@ -962,7 +1022,7 @@ export function renderBoard(container, state) {
         }
       });
     });
-    if (!usesModalEditor()) {
+    if (!readOnly && !usesModalEditor()) {
       bindEditorEvents(container, state, selectedBasementRow, true, false);
     }
   } else if (ui.subTab === 'photos') {

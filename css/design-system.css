@@ -294,6 +294,16 @@ body.sidebar-collapsed .main-wrap {
   margin-left: 0;
 }
 
+body.public-readonly .sidebar,
+body.public-readonly .sidebar-backdrop,
+body.public-readonly .bottom-nav {
+  display: none !important;
+}
+body.public-readonly .main-wrap {
+  margin-left: 0 !important;
+  padding-bottom: 16px !important;
+}
+
 .sidebar-toggle-btn {
   display: inline-flex;
   align-items: center;

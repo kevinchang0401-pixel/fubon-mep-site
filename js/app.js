@@ -1,4 +1,4 @@
-import { NAV_ROUTES, PROJECT, getStatusLight } from './config.js';
+import { NAV_ROUTES, PROJECT, getStatusLight, isPublicReadOnly } from './config.js';
 import { getTemplateMeta } from './templates.js';
 import { getState, saveState, subscribeState, exportBackupJson, importBackupJson } from './storage.js';
 import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus, probeCloudApi, removeOfflineQueueItem, clearOfflineQueue } from './api.js';
@@ -50,6 +50,16 @@ const ROUTE_HANDLERS = {
 let currentRoutePath = '/';
 
 export function parseHashRoute() {
+  if (isPublicReadOnly()) {
+    if (window.location.hash !== '#/board') {
+      try {
+        window.history.replaceState(null, '', '#/board');
+      } catch (_) {
+        window.location.hash = '#/board';
+      }
+    }
+    return '/board';
+  }
   let raw = window.location.hash || '#/';
   if (raw.startsWith('#')) raw = raw.slice(1);
   const pathPart = raw.split('?')[0] || '/';
@@ -58,6 +68,10 @@ export function parseHashRoute() {
 }
 
 export function navigate(path) {
+  if (isPublicReadOnly()) {
+    window.location.hash = '#/board';
+    return;
+  }
   window.location.hash = '#' + path;
 }
 
@@ -83,6 +97,7 @@ function getLiveBadges(state) {
 }
 
 function renderSidebar(activePath, state) {
+  if (isPublicReadOnly()) return;
   const sidebar = document.getElementById('app-sidebar');
   if (!sidebar) return;
   const badges = getLiveBadges(state);
@@ -146,11 +161,34 @@ function renderSidebar(activePath, state) {
 function renderTopbar(activePath, state) {
   const header = document.getElementById('app-header');
   if (!header) return;
+  const publicMode = isPublicReadOnly();
   const meta = NAV_ROUTES.find((r) => r.path === activePath) || NAV_ROUTES[0];
   const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const online = navigator.onLine;
   const cloudStatus = getCloudApiStatus();
   const unlocked = state.settings.isAdminUnlocked;
+
+  if (publicMode) {
+    header.innerHTML = `
+      <div class="topbar-left">
+        <a href="#/board" class="mobile-brand-link" style="display:inline-flex;" aria-label="工地現況看板">
+          <img src="./assets/yke-logo.png?v=4.1.2" alt="洋基工程 YKE" />
+        </a>
+        <div class="page-title-block">
+          <h1 class="page-title">📊 工地現況看板</h1>
+          <div class="page-subtitle hide-mobile">${escapeHtml(PROJECT.companyName)} ・ ${escapeHtml(PROJECT.name)} (${PROJECT.code})</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill pill-blue" style="font-size:0.78rem;">👁️ 外部唯讀</span>
+        <button type="button" class="btn btn-sm" id="btn-top-sync" title="重新整理最新看板資料">
+          ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="full-label">${isSyncing() ? '更新中' : (!online ? '離線' : '重新整理')}</span><span class="compact-label">${isSyncing() ? '更新中' : (!online ? '離線' : '更新')}</span>
+        </button>
+      </div>
+    `;
+    document.getElementById('btn-top-sync')?.addEventListener('click', handleManualSync);
+    return;
+  }
 
   header.innerHTML = `
     <div class="topbar-left">
@@ -189,6 +227,7 @@ function renderTopbar(activePath, state) {
 }
 
 function renderBottomNav(activePath) {
+  if (isPublicReadOnly()) return;
   const nav = document.getElementById('app-bottom-nav');
   if (!nav) return;
   const items = [
@@ -434,6 +473,15 @@ export function openPendingQueueModal() {
 function renderSyncBanner(state) {
   const banner = document.getElementById('sync-banner');
   if (!banner) return;
+  if (isPublicReadOnly()) {
+    if (navigator.onLine) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    banner.innerHTML = `<div>📡 <strong>目前無網路連線</strong>：目前顯示本機快取之看板資料。</div>`;
+    return;
+  }
   const qLen = state.offlineQueue?.length || 0;
   const cloudStatus = getCloudApiStatus();
   if (qLen === 0 && navigator.onLine) {
@@ -479,6 +527,20 @@ function renderSyncBanner(state) {
 }
 
 async function handleManualSync() {
+  if (isPublicReadOnly()) {
+    toast('正在重新整理最新看板資料...', 'info', 1800);
+    const res = await syncFromCloud({ nocache: true });
+    renderTopbar(currentRoutePath, getState());
+    renderSyncBanner(getState());
+    if (res.ok) {
+      toast(`已更新最新看板 (${res.syncedAt})`, 'success');
+    } else if (res.reason === 'pending_upgrade') {
+      toast('目前已顯示最新看板快照資料', 'info', 2600);
+    } else {
+      toast(`更新失敗：${res.error || res.reason}`, 'error');
+    }
+    return;
+  }
   const state = getState();
   toast('正在與官方 Google 試算表同步...', 'info', 1800);
   if (state.offlineQueue?.length) {
@@ -689,6 +751,10 @@ function bootstrap() {
 
   window.addEventListener('online', async () => {
     renderSyncBanner(getState());
+    if (isPublicReadOnly()) {
+      syncFromCloud({ nocache: true });
+      return;
+    }
     const res = await flushOfflineQueue();
     if (res.flushed > 0) {
       toast(`網路已恢復，自動補傳 ${res.flushed} 筆離線資料！`, 'success');
@@ -702,6 +768,7 @@ function bootstrap() {
     renderSidebar(currentRoutePath, curState);
     renderTopbar(currentRoutePath, curState);
     renderSyncBanner(curState);
+    if (isPublicReadOnly()) return;
     if (res?.reason === 'pending_upgrade') {
       const main = document.getElementById('app-main');
       if (main && currentRoutePath === '/tracker') ROUTE_HANDLERS[currentRoutePath]?.(main, curState);
