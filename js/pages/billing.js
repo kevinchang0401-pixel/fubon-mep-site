@@ -26,10 +26,10 @@ function renderCellButton(item, cell, idx) {
   const st = BILLING_STATUSES[cell.status] || BILLING_STATUSES.none;
   const isGray = cell.status === 'billed';
   const hatchStyle = isGray
-    ? 'background:repeating-linear-gradient(135deg,#64748b,#64748b 3px,#475569 3px,#475569 6px);color:#fff;'
-    : `background:${st.bg};color:${st.fg};`;
-  const titleTxt = `${item.subName} - ${item.itemName}｜${cell.label}：${st.label}`;
-  return `<button type="button" class="bill-cell" data-bill-cell="${escapeHtml(item.id)}:${idx}" title="${escapeHtml(titleTxt)}" style="${hatchStyle}border:1px solid ${st.border};border-radius:4px;min-width:29px;height:24px;padding:0 5px;font-size:0.72rem;font-weight:700;cursor:pointer;line-height:1;">${escapeHtml(cell.label)}</button>`;
+    ? 'background:repeating-linear-gradient(135deg,#64748b,#64748b 3px,#475569 3px,#475569 6px);color:#fff;cursor:not-allowed;'
+    : `background:${st.bg};color:${st.fg};cursor:pointer;`;
+  const titleTxt = `${item.subName} - ${item.itemName}｜${cell.label}：${st.label}${isGray ? '（前期已計價鎖定，不可修改）' : ''}`;
+  return `<button type="button" class="bill-cell" data-bill-cell="${escapeHtml(item.id)}:${idx}" title="${escapeHtml(titleTxt)}" style="${hatchStyle}border:1px solid ${st.border};border-radius:4px;min-width:29px;height:24px;padding:0 5px;font-size:0.72rem;font-weight:700;line-height:1;">${escapeHtml(cell.label)}</button>`;
 }
 
 function renderItemCellsHtml(item) {
@@ -212,20 +212,27 @@ export function renderBilling(container, state) {
       </section>
 
       <div class="card" style="margin-bottom:5px;box-shadow:var(--shadow-sm);border:1px solid #cbd5e1;">
-        <div class="card-body" style="padding:5px 10px;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;">
-          <span style="font-size:0.74rem;font-weight:800;color:var(--brand-navy);white-space:nowrap;">🖌️ 畫筆：</span>
-          <div class="chips-row scroll-strip" style="gap:4px;flex-wrap:nowrap;">
-            ${BILLING_PALETTE_ORDER.map((k) => {
-              const st = BILLING_STATUSES[k];
-              const isSel = ui.brush === k;
-              const labelTxt = k === 'plan_m1' ? `M1(${planMonths[0].replace(/^\d{4}\//, '')})` : (k === 'plan_m2' ? `M2(${planMonths[1].replace(/^\d{4}\//, '')})` : (k === 'plan_m3' ? `M3(${planMonths[2].replace(/^\d{4}\//, '')})` : st.label));
-              return `
-                <button type="button" class="btn btn-sm" data-brush="${k}" style="min-height:24px;padding:1px 7px;font-size:0.71rem;background:${st.bg};color:${st.fg};border:${isSel ? '2px solid #0f172a' : `1px solid ${st.border}`};box-shadow:${isSel ? '0 0 0 1.5px rgba(0,184,148,0.45)' : 'none'};font-weight:${isSel ? '800' : '600'};white-space:nowrap;">
-                  ${st.icon} ${escapeHtml(labelTxt)}
-                </button>
-              `;
-            }).join('')}
+        <div class="card-body" style="padding:5px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow-x:auto;">
+            <span style="font-size:0.74rem;font-weight:800;color:var(--brand-navy);white-space:nowrap;">🖌️ 畫筆：</span>
+            <div class="chips-row scroll-strip" style="gap:4px;flex-wrap:nowrap;">
+              ${BILLING_PALETTE_ORDER.filter((k) => k !== 'billed').map((k) => {
+                const st = BILLING_STATUSES[k];
+                const isSel = ui.brush === k;
+                const labelTxt = k === 'plan_m1' ? `M1(${planMonths[0].replace(/^\d{4}\//, '')})` : (k === 'plan_m2' ? `M2(${planMonths[1].replace(/^\d{4}\//, '')})` : (k === 'plan_m3' ? `M3(${planMonths[2].replace(/^\d{4}\//, '')})` : st.label));
+                return `
+                  <button type="button" class="btn btn-sm" data-brush="${k}" style="min-height:24px;padding:1px 7px;font-size:0.71rem;background:${st.bg};color:${st.fg};border:${isSel ? '2px solid #0f172a' : `1px solid ${st.border}`};box-shadow:${isSel ? '0 0 0 1.5px rgba(0,184,148,0.45)' : 'none'};font-weight:${isSel ? '800' : '600'};white-space:nowrap;">
+                    ${st.icon} ${escapeHtml(labelTxt)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
           </div>
+          ${unlocked ? `
+            <button type="button" class="btn btn-sm ${billing.hasLocalDraft ? 'btn-primary' : 'btn-navy'}" id="btn-billing-quick-save" style="min-height:26px;padding:2px 10px;font-size:0.74rem;white-space:nowrap;" title="立即暫存並同步至 Google 試算表，讓同事重新整理即可看到">
+              💾 暫存並同步給同事${billing.hasLocalDraft ? ' ●' : ' ✓'}
+            </button>
+          ` : ''}
         </div>
       </div>
 
@@ -331,15 +338,46 @@ export function renderBilling(container, state) {
     </div>
   `;
 
+  const syncBillingNow = async (silent = false) => {
+    if (!getState().settings?.isAdminUnlocked) {
+      if (!silent) toast('請先解鎖管理者密碼再同步給同事', 'warn');
+      return;
+    }
+    const cur = getState().billing;
+    if (!silent) toast('正在暫存並同步計價比例至雲端試算表...', 'info', 2000);
+    const res = await saveBillingToCloud(cur);
+    if (res.ok) {
+      saveState((prev) => ({
+        ...prev,
+        billing: prev.billing ? { ...prev.billing, hasLocalDraft: false } : prev.billing
+      }), 'billing-synced');
+      if (!silent) toast('✅ 已暫存並同步至試算表！同事重新整理或點「已連線」即可看到最新進度', 'success', 4200);
+      renderBilling(container, getState());
+    } else if (!silent) {
+      toast(`暫存失敗：${res.error || '請確認網路或 Apps Script'}`, 'warn', 4200);
+    }
+  };
+
+  let autoSyncTimer = null;
   const mutateBilling = (mutatorFn, reason = 'billing-edit') => {
     saveState((prev) => {
       const cur = prev.billing || billing;
       const cloned = JSON.parse(JSON.stringify(cur));
       mutatorFn(cloned);
+      cloned.hasLocalDraft = true;
       return { ...prev, billing: cloned };
     }, reason);
     renderBilling(container, getState());
+    if (getState().settings?.isAdminUnlocked && navigator.onLine) {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => { syncBillingNow(true); }, 2500);
+    }
   };
+
+  document.getElementById('btn-billing-quick-save')?.addEventListener('click', () => {
+    clearTimeout(autoSyncTimer);
+    syncBillingNow(false);
+  });
 
   // Paint brush picker
   container.querySelectorAll('[data-brush]').forEach((btn) => {
@@ -358,9 +396,14 @@ export function renderBilling(container, state) {
       }
       const [itemId, idxStr] = btn.dataset.billCell.split(':');
       const idx = Number(idxStr);
+      const curItem = (getState().billing?.items || []).find((x) => x.id === itemId);
+      if (curItem?.cells?.[idx]?.status === 'billed') {
+        toast('🔒 前期已計價（灰格）已鎖定，不可修改或取消', 'warn', 2800);
+        return;
+      }
       mutateBilling((b) => {
         const it = (b.items || []).find((x) => x.id === itemId);
-        if (!it || !it.cells?.[idx]) return;
+        if (!it || !it.cells?.[idx] || it.cells[idx].status === 'billed') return;
         it.cells[idx].status = it.cells[idx].status === ui.brush ? 'none' : ui.brush;
       });
     });
@@ -378,8 +421,9 @@ export function renderBilling(container, state) {
         const it = (b.items || []).find((x) => x.id === itemId);
         if (!it || !Array.isArray(it.cells)) return;
         it.cells.forEach((c) => {
+          if (c.status === 'billed') return;
           if (c.status === 'none' || ui.brush === 'none') {
-            if (ui.brush === 'none' && c.status !== 'billed') c.status = 'none';
+            if (ui.brush === 'none') c.status = 'none';
             else if (c.status === 'none') c.status = ui.brush;
           }
         });

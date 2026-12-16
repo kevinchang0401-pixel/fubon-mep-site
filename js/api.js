@@ -372,9 +372,10 @@ export async function syncFromCloud({ nocache = false } = {}) {
         });
         if (parsedItems.length) {
           const metaObj = metaRow ? safeJsonParse(metaRow.cellsJson, {}) : {};
-          // Preserve local non-gray planning colors unless already billed gray on server
           const keepSet = new Set(['current', 'plan_m1', 'plan_m2', 'plan_m3', 'inspected', 'built_uninspected', 'disputed']);
+          const keepLocalDraft = Boolean(prevBilling.hasLocalDraft);
           const mergedItems = parsedItems.map((it) => {
+            if (!keepLocalDraft) return it;
             const pIt = prevById.get(it.id);
             if (!pIt || !Array.isArray(pIt.cells)) return it;
             return {
@@ -400,6 +401,7 @@ export async function syncFromCloud({ nocache = false } = {}) {
             periodLabel: metaObj.periodLabel || prevBilling.periodLabel || '第 31 期 (2026/12)',
             snapshotDate: metaObj.snapshotDate || prevBilling.snapshotDate || '2026/12/15',
             planMonths: Array.isArray(metaObj.planMonths) && metaObj.planMonths.length === 3 ? metaObj.planMonths : (prevBilling.planMonths || ['2027/01', '2027/02', '2027/03']),
+            hasLocalDraft: false,
             updatedAt: metaRow?.updatedAt || data.syncedAt || nowTimestamp(),
             updatedBy: metaObj.updatedBy || 'Google 試算表同步',
             items: mergedItems
