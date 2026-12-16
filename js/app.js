@@ -23,6 +23,7 @@ import { renderQa } from './pages/qa.js';
 import { renderSubmittals } from './pages/submittals.js';
 import { renderBlockers, isBlockerClosed } from './pages/blockers.js';
 import { renderBilling } from './pages/billing.js';
+import { renderCommandHub } from './pages/command-hub.js';
 import { computeBillingSummary } from './billing-engine.js';
 
 const ROUTE_HANDLERS = {
@@ -43,6 +44,7 @@ const ROUTE_HANDLERS = {
   '/defects': renderDefects,
   '/plans': renderPlans,
   '/calc': renderCalc,
+  '/command-hub': renderCommandHub,
   '/reports': renderReports,
   '/settings': renderSettings
 };

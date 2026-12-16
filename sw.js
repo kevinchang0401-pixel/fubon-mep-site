@@ -38,6 +38,7 @@ const APP_SHELL = [
   './js/pages/defects.js',
   './js/pages/plans.js',
   './js/pages/calc.js',
+  './js/pages/command-hub.js',
   './js/pages/reports.js',
   './js/pages/settings.js',
   './js/gas-source.js'

@@ -132,7 +132,8 @@ export const NAV_ROUTES = [
   { path: '/inspect',    label: 'WIR 查驗與試壓', short: '查驗試壓', icon: '📋', section: '品管與缺失' },
   { path: '/defects',    label: '缺失改善 NCR', short: '缺失NCR', icon: '⚠️', section: '品管與缺失' },
   { path: '/plans',      label: '平面圖巡查疊圖', short: '平面圖',   icon: '📐', section: '專業工具' },
-  { path: '/calc',       label: '規範計算與測試', short: '工程計算', icon: '🧮', section: '專業工具' },
-  { path: '/reports',    label: '報表產出與寄送', short: '報表寄送', icon: '📧', section: '報告與後台' },
-  { path: '/settings',   label: '主系統設置', short: '主系統設置', icon: '⚙️', section: '報告與後台' }
+  { path: '/calc',        label: '規範計算與測試', short: '工程計算', icon: '🧮', section: '專業工具' },
+  { path: '/command-hub', label: '戰情中心擴充框架', short: '戰情架構', icon: '🏛️', section: '擴充框架（預備）' },
+  { path: '/reports',     label: '報表產出與寄送', short: '報表寄送', icon: '📧', section: '報告與後台' },
+  { path: '/settings',    label: '主系統設置', short: '主系統設置', icon: '⚙️', section: '報告與後台' }
 ];
