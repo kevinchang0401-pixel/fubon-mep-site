@@ -1,8 +1,8 @@
 import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
-  getStatusLight, getLightBadgeClass, isPublicReadOnly
+  getStatusLight, getLightBadgeClass, isPublicBoardOnly
 } from '../config.js';
-import { saveState } from '../storage.js';
+import { saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
 import {
   escapeHtml, toast, openModal, closeModal, compressImageFile,
@@ -70,7 +70,7 @@ function matchPhotoArea(item, areaFilter) {
 }
 
 function openPhotoItemEditorModal(container, state, item) {
-  if (!item || isPublicReadOnly()) return;
+  if (!item || !canEditFeature(state, 'boardEdit')) return;
   const isBasement = Boolean(item._isBasement);
   if (isBasement) {
     ui.selectedBasementKey = `${item['樓層']}|${item['區域']}`;
@@ -126,7 +126,7 @@ function openReadOnlyDetailModal(item, isBasement = false) {
 
 function openPhotoLightboxModal(container, state, item) {
   if (!item) return;
-  const readOnly = isPublicReadOnly();
+  const readOnly = !canEditFeature(state, 'boardEdit');
   if (!item['照片連結']) {
     if (readOnly) {
       openReadOnlyDetailModal(item, Boolean(item._isBasement));
@@ -173,6 +173,235 @@ function openPhotoLightboxModal(container, state, item) {
           openPhotoItemEditorModal(container, getCurrentStateSafe(), item);
         });
       }
+    }
+  });
+}
+
+function formatPdfPhotoCaption(item) {
+  const floor = String(item['樓層'] || '').trim();
+  const area = String(item['區域'] || '').trim();
+  const note = String(item['備註'] || '').trim();
+  const status = String(item['目前現況'] || '').trim();
+  if (note) {
+    return note.startsWith(floor) ? note : `${floor}${area} ${note}`;
+  }
+  return `${floor}${area}${status ? `（${status}）` : ''}`;
+}
+
+function printSixPhotoPdfReport(items, titleText = '工地現場狀況') {
+  if (!items.length) {
+    toast('目前篩選條件無任何項目可匯出', 'warn');
+    return;
+  }
+  document.getElementById('photo-pdf-print-sheet')?.remove();
+  document.getElementById('yke-pdf-landscape-page')?.remove();
+
+  const pageStyle = document.createElement('style');
+  pageStyle.id = 'yke-pdf-landscape-page';
+  pageStyle.textContent = '@page { size: A4 landscape; margin: 10mm 12mm; }';
+  document.head.appendChild(pageStyle);
+
+  const pages = [];
+  for (let i = 0; i < items.length; i += 6) {
+    const chunk = items.slice(i, i + 6);
+    while (chunk.length < 6) chunk.push(null);
+    pages.push(chunk);
+  }
+
+  const sheet = document.createElement('div');
+  sheet.id = 'photo-pdf-print-sheet';
+  sheet.innerHTML = pages.map((slots, pageIdx) => `
+    <section class="pdf-slide-page">
+      <div class="pdf-slide-header">
+        <div class="pdf-slide-title-wrap">
+          <span class="pdf-accent-bar"></span>
+          <h1 class="pdf-slide-title">${escapeHtml(titleText || '工地現場狀況')}</h1>
+        </div>
+        <div class="pdf-slide-meta">第 ${pageIdx + 1} / ${pages.length} 頁</div>
+      </div>
+      <div class="pdf-grid-6">
+        ${slots.map((item) => {
+          if (!item) {
+            return `
+              <div class="pdf-slot">
+                <div class="pdf-photo-box pdf-photo-empty"></div>
+                <div class="pdf-photo-caption">&nbsp;</div>
+              </div>
+            `;
+          }
+          const hasImg = Boolean(item['照片連結']);
+          const caption = formatPdfPhotoCaption(item);
+          return `
+            <div class="pdf-slot">
+              <div class="pdf-photo-box ${hasImg ? '' : 'pdf-photo-noimg'}">
+                ${hasImg
+                  ? `<img src="${escapeHtml(item['照片連結'])}" referrerpolicy="no-referrer" alt="${escapeHtml(caption)}" />`
+                  : `<span>尚無現場照片</span>`}
+              </div>
+              <div class="pdf-photo-caption">${escapeHtml(caption)}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `).join('');
+
+  document.body.appendChild(sheet);
+  document.body.classList.add('printing-photo-pdf');
+
+  const cleanup = () => {
+    document.body.classList.remove('printing-photo-pdf');
+    document.getElementById('photo-pdf-print-sheet')?.remove();
+    document.getElementById('yke-pdf-landscape-page')?.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => window.print(), 250);
+}
+
+function openPhotoPdfExportModal(state) {
+  const allItems = [
+    ...state.boardRows.map((r) => ({ ...r, _isBasement: false })),
+    ...state.basementRows.map((b) => ({ ...b, _isBasement: true }))
+  ];
+  const floorOrder = Array.from(new Set([
+    'RF', ...BOARD_FLOORS, 'B1F', 'B2F', 'B3F', 'B4F', 'B5F',
+    ...allItems.map((p) => p['樓層']).filter(Boolean)
+  ])).filter((fl) => allItems.some((p) => p['樓層'] === fl));
+  const standardAreas = BOARD_COLUMNS.map((c) => c.area);
+  const basementAreas = Array.from(new Set(
+    state.basementRows.map((b) => b['區域']).filter((a) => a && !standardAreas.includes(a))
+  ));
+
+  const flt = {
+    floorGroup: ui.photoFloorGroup || 'ALL',
+    floor: ui.photoFloor || 'ALL',
+    area: ui.photoArea || 'ALL',
+    light: ui.photoLight || 'ALL',
+    onlyWithImg: ui.photoOnlyWithImg !== false,
+    title: '工地現場狀況'
+  };
+
+  const getMatched = () => allItems.filter((p) => {
+    if (flt.onlyWithImg && !p['照片連結']) return false;
+    if (flt.floor !== 'ALL') {
+      if (p['樓層'] !== flt.floor) return false;
+    } else if (!matchPhotoFloorGroup(p['樓層'], flt.floorGroup)) {
+      return false;
+    }
+    if (!matchPhotoArea(p, flt.area)) return false;
+    if (flt.light !== 'ALL' && getStatusLight(p['目前現況']) !== flt.light) return false;
+    return true;
+  });
+
+  openModal({
+    title: '📄 匯出工地現場狀況 PDF（一頁 6 張橫式簡報）',
+    maxWidth: '580px',
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:0.86rem;">
+        <div style="padding:10px 12px;border-radius:8px;background:var(--bg-muted);border:1px solid var(--border);color:var(--text-secondary);line-height:1.55;">
+          依 A4 橫式 <strong>3×2（每頁 6 格）</strong> 簡報版面輸出，不足 6 張之頁面將自動保留空格維持版面一致。於瀏覽器列印視窗選擇「<strong>另存為 PDF</strong>」即可下載。
+        </div>
+        <div class="field">
+          <label for="pdf-exp-title">簡報主標題</label>
+          <input id="pdf-exp-title" class="input" value="${escapeHtml(flt.title)}" />
+        </div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="field">
+            <label for="pdf-exp-fgroup">樓層範圍</label>
+            <select id="pdf-exp-fgroup" class="select">
+              <option value="ALL" ${flt.floorGroup === 'ALL' ? 'selected' : ''}>全部樓層</option>
+              <option value="high" ${flt.floorGroup === 'high' ? 'selected' : ''}>RF / 19F–27F</option>
+              <option value="mid" ${flt.floorGroup === 'mid' ? 'selected' : ''}>10F–18F</option>
+              <option value="low" ${flt.floorGroup === 'low' ? 'selected' : ''}>1F–9F / 戶外</option>
+              <option value="basement" ${flt.floorGroup === 'basement' ? 'selected' : ''}>B1F–B5F</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pdf-exp-floor">指定單一樓層</label>
+            <select id="pdf-exp-floor" class="select">
+              <option value="ALL">全部樓層</option>
+              ${floorOrder.map((f) => `<option value="${escapeHtml(f)}" ${flt.floor === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="pdf-exp-area">區域</label>
+            <select id="pdf-exp-area" class="select">
+              <option value="ALL">全部區域 (含機房)</option>
+              <option value="AB區" ${flt.area === 'AB區' ? 'selected' : ''}>AB區 (辦公/茶水)</option>
+              <option value="MEP機房" ${flt.area === 'MEP機房' ? 'selected' : ''}>MEP機房 (標準層電/弱/空)</option>
+              <option value="C區" ${flt.area === 'C區' ? 'selected' : ''}>C區 (廁所)</option>
+              <option value="機房" ${flt.area === '機房' ? 'selected' : ''}>機房 (B1F~B5F / 專區)</option>
+              ${standardAreas.map((a) => `<option value="${escapeHtml(a)}" ${flt.area === a ? 'selected' : ''}>僅看：${escapeHtml(a)}</option>`).join('')}
+              ${basementAreas.map((a) => `<option value="${escapeHtml(a)}" ${flt.area === a ? 'selected' : ''}>僅看：${escapeHtml(a)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="pdf-exp-light">狀態燈號</label>
+            <select id="pdf-exp-light" class="select">
+              <option value="ALL" ${flt.light === 'ALL' ? 'selected' : ''}>全部燈號</option>
+              <option value="red" ${flt.light === 'red' ? 'selected' : ''}>🔴 紅燈卡關</option>
+              <option value="amber" ${flt.light === 'amber' ? 'selected' : ''}>🟡 黃燈施工中</option>
+              <option value="green" ${flt.light === 'green' ? 'selected' : ''}>🟢 綠燈完工</option>
+              <option value="gray" ${flt.light === 'gray' ? 'selected' : ''}>⚪ 灰燈排程待進場</option>
+            </select>
+          </div>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="pdf-exp-onlyimg" ${flt.onlyWithImg ? 'checked' : ''} /> 僅匯出已附照片項目
+        </label>
+        <div id="pdf-exp-summary" style="padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-weight:700;"></div>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn" id="btn-pdf-cancel">取消</button>
+      <button type="button" class="btn btn-primary" id="btn-pdf-go">🖨️ 產生 6 格橫式 PDF</button>
+    `,
+    onMount: () => {
+      const updateSummary = () => {
+        const list = getMatched();
+        const pages = Math.max(1, Math.ceil(list.length / 6));
+        const el = document.getElementById('pdf-exp-summary');
+        if (el) {
+          el.textContent = list.length
+            ? `✅ 符合條件共 ${list.length} 張，將排版為 ${pages} 頁 A4 橫式簡報（每頁 6 格）`
+            : '⚠️ 目前篩選條件無符合項目，請放寬篩選條件';
+        }
+      };
+      updateSummary();
+
+      document.getElementById('pdf-exp-title')?.addEventListener('input', (e) => { flt.title = e.target.value; });
+      document.getElementById('pdf-exp-fgroup')?.addEventListener('change', (e) => {
+        flt.floorGroup = e.target.value;
+        if (flt.floorGroup !== 'ALL') {
+          flt.floor = 'ALL';
+          const flEl = document.getElementById('pdf-exp-floor');
+          if (flEl) flEl.value = 'ALL';
+        }
+        updateSummary();
+      });
+      document.getElementById('pdf-exp-floor')?.addEventListener('change', (e) => {
+        flt.floor = e.target.value;
+        if (flt.floor !== 'ALL') {
+          flt.floorGroup = 'ALL';
+          const fgEl = document.getElementById('pdf-exp-fgroup');
+          if (fgEl) fgEl.value = 'ALL';
+        }
+        updateSummary();
+      });
+      document.getElementById('pdf-exp-area')?.addEventListener('change', (e) => { flt.area = e.target.value; updateSummary(); });
+      document.getElementById('pdf-exp-light')?.addEventListener('change', (e) => { flt.light = e.target.value; updateSummary(); });
+      document.getElementById('pdf-exp-onlyimg')?.addEventListener('change', (e) => { flt.onlyWithImg = e.target.checked; updateSummary(); });
+      document.getElementById('btn-pdf-cancel')?.addEventListener('click', closeModal);
+      document.getElementById('btn-pdf-go')?.addEventListener('click', () => {
+        const list = getMatched();
+        if (!list.length) {
+          toast('無符合條件的照片可匯出', 'warn');
+          return;
+        }
+        closeModal();
+        printSixPhotoPdfReport(list, flt.title);
+      });
     }
   });
 }
@@ -472,7 +701,8 @@ function buildBoardReportHtml(state) {
 }
 
 export function renderBoard(container, state) {
-  const readOnly = isPublicReadOnly();
+  const publicOnly = isPublicBoardOnly();
+  const readOnly = !canEditFeature(state, 'boardEdit');
   if (isPhoneView() && (!ui.userPickedTab || ui.subTab === 'basement')) {
     ui.subTab = 'photos';
   }
@@ -626,8 +856,9 @@ export function renderBoard(container, state) {
               ${ui.viewMode === 'cards' ? '🚦 切換矩陣大表' : '📱 切換樓層卡片'}
             </button>
             <button type="button" class="btn btn-sm btn-success" id="btn-board-xlsx">📊 匯出 Excel</button>
+            <button type="button" class="btn btn-sm btn-navy" id="btn-board-pdf-export">📄 匯出 6格 PDF</button>
             <button type="button" class="btn btn-sm hide-mobile" id="btn-board-print">🖨 列印大表</button>
-            ${readOnly ? '' : '<button type="button" class="btn btn-sm btn-primary" id="btn-board-email">📧 寄出異常摘要</button>'}
+            ${(publicOnly || readOnly) ? '' : '<button type="button" class="btn btn-sm btn-primary" id="btn-board-email">📧 寄出異常摘要</button>'}
           </div>
         </div>
       </div>
@@ -806,7 +1037,10 @@ export function renderBoard(container, state) {
             <button type="button" class="pill pill-green" data-photo-light="green" style="cursor:pointer;${ui.photoLight === 'green' ? 'outline:2px solid var(--status-green);' : ''}">🟢 ${pCounts.green}</button>
             <button type="button" class="pill pill-gray" data-photo-light="gray" style="cursor:pointer;${ui.photoLight === 'gray' ? 'outline:2px solid var(--status-gray);' : ''}">⚪ ${pCounts.gray}</button>
           </div>
-          ${isDirtyFilter ? `<button type="button" class="btn btn-sm" id="btn-photo-reset">↺ 重設篩選</button>` : ''}
+          <div class="chips-row">
+            <button type="button" class="btn btn-sm btn-navy" id="btn-photo-pdf-export">📄 匯出 6格 PDF</button>
+            ${isDirtyFilter ? `<button type="button" class="btn btn-sm" id="btn-photo-reset">↺ 重設篩選</button>` : ''}
+          </div>
         </div>
       </div>
 
@@ -960,6 +1194,7 @@ export function renderBoard(container, state) {
       exportWorkbook([{ name: '紅黃綠燈看板', rows }], `台北富邦Y2225701_工地現況看板_${new Date().toISOString().slice(0, 10)}.xlsx`);
     });
 
+    document.getElementById('btn-board-pdf-export')?.addEventListener('click', () => openPhotoPdfExportModal(state));
     document.getElementById('btn-board-print')?.addEventListener('click', () => window.print());
     document.getElementById('btn-board-email')?.addEventListener('click', () => {
       openEmailDispatchModal({
@@ -1080,6 +1315,7 @@ export function renderBoard(container, state) {
       });
     });
 
+    document.getElementById('btn-photo-pdf-export')?.addEventListener('click', () => openPhotoPdfExportModal(state));
     document.getElementById('btn-photo-reset')?.addEventListener('click', resetPhotoFilters);
     document.getElementById('btn-photo-empty-reset')?.addEventListener('click', resetPhotoFilters);
 

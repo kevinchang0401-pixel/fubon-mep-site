@@ -8,13 +8,22 @@ const IDB_NAME = 'yke_epc_idb_v2';
 const IDB_STORE = 'blobs';
 
 export const DEFAULT_FIELD_PERMISSIONS = {
+  boardEdit: true,
+  todosEdit: true,
+  calendarEdit: true,
+  diaryEdit: true,
   billingCells: false,
   billingPlanControls: false,
-  calendarEdit: true,
-  todosEdit: true,
   blockersEdit: true,
-  diaryEdit: true,
-  qaFieldEdit: true
+  docsEdit: true,
+  specsEdit: false,
+  submittalsEdit: true,
+  qaFieldEdit: true,
+  qaCenterEdit: true,
+  inspectEdit: true,
+  defectsEdit: true,
+  plansEdit: true,
+  reportsEdit: true
 };
 
 export function canEditFeature(state, featureKey) {

@@ -9,11 +9,11 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v4.5.2'
+  version: 'v4.5.3'
 };
 
-export function isPublicReadOnly() {
-  return typeof window !== 'undefined' && Boolean(window.__YKE_PUBLIC_READONLY__);
+export function isPublicBoardOnly() {
+  return typeof window !== 'undefined' && Boolean(window.__YKE_PUBLIC_BOARD_ONLY__ || window.__YKE_PUBLIC_READONLY__);
 }
 
 export const BOARD_COLUMNS = [

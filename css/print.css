@@ -75,4 +75,128 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+
+  body.printing-photo-pdf > *:not(#photo-pdf-print-sheet) {
+    display: none !important;
+  }
+  body.printing-photo-pdf #photo-pdf-print-sheet {
+    display: block !important;
+  }
 }
+
+#photo-pdf-print-sheet {
+  display: none;
+  background: #ffffff;
+  color: #111827;
+}
+
+.pdf-slide-page {
+  width: 100%;
+  height: 184mm;
+  display: flex;
+  flex-direction: column;
+  page-break-after: always;
+  break-after: page;
+  box-sizing: border-box;
+}
+
+.pdf-slide-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+.pdf-slide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.pdf-slide-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pdf-accent-bar {
+  width: 5px;
+  height: 28px;
+  background: linear-gradient(to bottom, #16a34a 0%, #16a34a 55%, #0b151e 55%, #0b151e 100%);
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+.pdf-slide-title {
+  font-size: 20pt;
+  font-weight: 800;
+  color: #111827;
+  margin: 0;
+  line-height: 1.15;
+}
+
+.pdf-slide-meta {
+  font-size: 9pt;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.pdf-grid-6 {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.pdf-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pdf-photo-box {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #f1f5f9;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pdf-photo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pdf-photo-box.pdf-photo-noimg {
+  border: 1px dashed #cbd5e1;
+  color: #94a3b8;
+  font-size: 9.5pt;
+}
+
+.pdf-photo-box.pdf-photo-empty {
+  background: #fafafa;
+  border: 1px dashed #e2e8f0;
+}
+
+.pdf-photo-caption {
+  text-align: center;
+  font-size: 10pt;
+  font-weight: 700;
+  color: #111827;
+  margin-top: 4px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+

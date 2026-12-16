@@ -9,7 +9,7 @@ function get14DayLaborChartData(state) {
   const byDate = new Map();
   (state.vendorLaborLogs || []).forEach((l) => {
     if (!l?.date) return;
-    if (!byDate.has(l.date)) byDate.set(l.date, { date: l.date, workers: 0, mgmt: null });
+    if (!byDate.has(l.date)) byDate.set(l.date, { date: l.date, workers: 0, mgmt: null, eng: null, hse: null, qa: null });
     byDate.get(l.date).workers += Number(l.actual || 0);
   });
   (state.diaries || []).forEach((d) => {
@@ -24,11 +24,14 @@ function get14DayLaborChartData(state) {
     const mgmt = (eng !== null || qa !== null || hse !== null)
       ? ((eng || 0) + (qa || 0) + (hse || 0))
       : explicit;
-    const prev = byDate.get(d.date) || { date: d.date, workers: 0, mgmt: null };
+    const prev = byDate.get(d.date) || { date: d.date, workers: 0, mgmt: null, eng: null, hse: null, qa: null };
     byDate.set(d.date, {
       date: d.date,
       workers: prev.workers > 0 ? prev.workers : entryMen,
-      mgmt: Number.isFinite(mgmt) ? mgmt : prev.mgmt
+      mgmt: Number.isFinite(mgmt) ? mgmt : prev.mgmt,
+      eng: Number.isFinite(eng) ? eng : prev.eng,
+      hse: Number.isFinite(hse) ? hse : prev.hse,
+      qa: Number.isFinite(qa) ? qa : prev.qa
     });
   });
 
@@ -130,6 +133,9 @@ export function renderHome(container, state) {
   const billingSummary = computeBillingSummary(state.billing);
   const trend14Days = get14DayLaborChartData(state);
   const latestTrend = trend14Days[trend14Days.length - 1] || null;
+  const avg14Days = trend14Days.length
+    ? Math.round(trend14Days.reduce((acc, d) => acc + Number(d.workers || 0), 0) / trend14Days.length)
+    : 0;
   const latestRatioStr = (latestTrend && latestTrend.mgmt > 0) ? (latestTrend.workers / latestTrend.mgmt).toFixed(2) : '—';
 
   const tools = [
@@ -288,9 +294,9 @@ export function renderHome(container, state) {
         <span class="kpi-foot">${todoOwnersCount} 位主辦 ｜ 🚨 ${openBlockers} 待銷案阻礙</span>
       </div>
       <a href="#/diary?tab=matrix" class="kpi-card" style="border-top:3px solid #0284c7;text-decoration:none;color:inherit;cursor:pointer;padding:12px 14px;">
-        <span class="kpi-label">👷 累計總出工 (${laborDays} 天)</span>
-        <span class="kpi-value mono" style="color:#0284c7;">${totalLaborMenDays.toLocaleString()} 人日</span>
-        <span class="kpi-foot">日均 ${laborDays ? Math.round(totalLaborMenDays / laborDays) : 0} 人/日 ｜ 最新 ${latestTrend ? latestTrend.workers : 0} 人 ｜ 📅 ${calCount} 排程</span>
+        <span class="kpi-label">👷 當天出工 / 工程 / 工安 / 品管 (${latestTrend ? escapeHtml(latestTrend.date.slice(5)) : '—'})</span>
+        <span class="kpi-value mono" style="color:#0284c7;font-size:1.35rem;">${latestTrend ? latestTrend.workers : 0} / ${latestTrend?.eng ?? '—'} / ${latestTrend?.hse ?? '—'} / ${latestTrend?.qa ?? '—'}</span>
+        <span class="kpi-foot">14天內均 ${avg14Days} 人/日 ｜ 累積 ${totalLaborMenDays.toLocaleString()} 人日 (${laborDays}天)</span>
       </a>
       <div class="kpi-card" style="border-top:3px solid var(--brand-navy);padding:12px 14px;">
         <span class="kpi-label">📁 圖面・週報 & 設備庫</span>
@@ -304,7 +310,7 @@ export function renderHome(container, state) {
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <h3 class="card-title" style="font-size:0.94rem;">📈 近 14 日出工趨勢（工班 vs 管理職）</h3>
           <span class="mono" style="font-size:0.76rem;color:var(--text-muted);">
-            累計 <strong>${totalLaborMenDays.toLocaleString()}</strong> 人日 ｜ ${latestTrend ? `最新 ${escapeHtml(latestTrend.date.slice(5))}：工班 <strong>${latestTrend.workers}</strong> ／ 管理 <strong>${latestTrend.mgmt ?? '—'}</strong> · 比值 <strong>${latestRatioStr}</strong>` : ''}
+            14天內均 <strong>${avg14Days}</strong> 人/日 ｜ 累積 <strong>${totalLaborMenDays.toLocaleString()}</strong> 人日 ｜ ${latestTrend ? `最新 ${escapeHtml(latestTrend.date.slice(5))}：出工 <strong>${latestTrend.workers}</strong> · 工程 <strong>${latestTrend.eng ?? '—'}</strong> · 工安 <strong>${latestTrend.hse ?? '—'}</strong> · 品管 <strong>${latestTrend.qa ?? '—'}</strong> · 比值 <strong>${latestRatioStr}</strong>` : ''}
           </span>
         </div>
         <div class="chips-row" style="font-size:0.74rem;gap:8px;">

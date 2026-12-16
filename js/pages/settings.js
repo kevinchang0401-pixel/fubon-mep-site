@@ -132,15 +132,24 @@ export async function renderSettings(container, state) {
               <button type="button" class="btn btn-sm btn-primary" id="btn-perm-sync-cloud">☁️ 同步權限至雲端</button>
             </div>
           </div>
-          <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;">
+          <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;">
             ${[
+              { key: 'boardEdit', icon: '📊', title: '工地現況看板：照片上傳與狀態更新', desc: '控制外部／現場人員是否可編輯看板現況、備註與上傳現場照片' },
+              { key: 'todosEdit', icon: '📌', title: '會議與待辦追蹤：狀態更新與結案', desc: '控制現場人員是否可於手機/電腦更新待辦進度與標記結案' },
+              { key: 'calendarEdit', icon: '📅', title: '進料與施工月曆：新增／編輯改期／刪除', desc: '控制現場人員是否可登記進料、改期協調或刪除排程' },
+              { key: 'diaryEdit', icon: '👷', title: '每日施工與出工：日報與出工數登記', desc: '控制現場人員是否可填寫每日施工日誌與廠商出工人數' },
               { key: 'billingCells', icon: '💰', title: '工程計價：樓層格點選模擬 ＆ 畫筆記憶', desc: '關閉時僅您本人可點選記憶；開啟後現場人員也可模擬著色' },
               { key: 'billingPlanControls', icon: '🗓️', title: '工程計價：三個月標籤 ＆ 管理費連動', desc: '控制未解鎖人員是否可更改月份標籤與管理費自動連動開關' },
-              { key: 'calendarEdit', icon: '📅', title: '進料與設備月曆：新增／編輯改期／刪除', desc: '控制現場人員是否可登記進料、改期協調或刪除排程' },
-              { key: 'todosEdit', icon: '📌', title: '待辦事項：狀態更新與結案', desc: '控制現場人員是否可於手機/電腦更新待辦進度與標記結案' },
               { key: 'blockersEdit', icon: '🚨', title: '阻礙與時程提醒：進度更新與銷案', desc: '控制現場人員是否可更新阻礙處置說明或執行銷案' },
-              { key: 'diaryEdit', icon: '👷', title: '每日施工與出工：日報與出工數登記', desc: '控制現場人員是否可填寫每日施工日誌與廠商出工人數' },
-              { key: 'qaFieldEdit', icon: '✅', title: '自主檢查 ＆ 平面巡查：查驗與照片上傳', desc: '控制現場人員是否可填寫自主檢查表與平面圖缺失標註' }
+              { key: 'docsEdit', icon: '📁', title: '圖面・規範・週報：新增／編輯文件連結', desc: '控制現場人員是否可新增或修改圖面、規範與週報文件連結' },
+              { key: 'specsEdit', icon: '📚', title: '樓層設備知識庫：編輯設備基準值', desc: '預設鎖定為唯讀防誤改，開啟後現場人員可修改設備規格數量' },
+              { key: 'submittalsEdit', icon: '📑', title: '送審追蹤與歷程：新增／更新送審狀態', desc: '控制現場人員是否可登記送審紀錄與更新核定狀態' },
+              { key: 'qaFieldEdit', icon: '✅', title: '自主檢查表：填寫檢查與照片上傳', desc: '控制現場人員是否可填寫自主檢查表 (✓/✗) 與簽名存檔' },
+              { key: 'qaCenterEdit', icon: '🛡️', title: '品管管制中心：新增／更新品管追蹤', desc: '控制現場人員是否可修改品管管制項目與追蹤狀態' },
+              { key: 'inspectEdit', icon: '📋', title: 'WIR 查驗與試壓：登記查驗與試壓紀錄', desc: '控制現場人員是否可新增或更新 WIR 查驗與試壓紀錄' },
+              { key: 'defectsEdit', icon: '⚠️', title: '缺失改善 NCR：缺失登記與改善結案', desc: '控制現場人員是否可開立缺失、上傳改善照片與結案' },
+              { key: 'plansEdit', icon: '📐', title: '平面圖巡查疊圖：手繪標註與缺失照片', desc: '控制現場人員是否可於平面圖手繪標註、定位銷案與附圖' },
+              { key: 'reportsEdit', icon: '📧', title: '報表產出與寄送：產生報表與寄出信件', desc: '控制現場人員是否可使用報表產出與寄信功能' }
             ].map((item) => {
               const perms = { ...DEFAULT_FIELD_PERMISSIONS, ...(state.settings.fieldPermissions || {}) };
               const enabled = Boolean(perms[item.key]);
@@ -165,13 +174,22 @@ export async function renderSettings(container, state) {
         </section>
 
         <section class="card" id="admin-audit-section" style="border:2px solid var(--status-amber);background:#fffdf7;">
-          <div class="card-header" style="background:#fef3c7;">
+          <div class="card-header" style="background:#fef3c7;flex-wrap:wrap;gap:8px;">
             <h3 class="card-title">🔐 管理者專屬｜引用數據異常校正警示（一般現場人員完全不可見）</h3>
-            <span class="pill pill-red">${(state.adminAuditItems || []).length} 項警示</span>
+            <div class="chips-row">
+              ${(() => {
+                const pendingCnt = (state.adminAuditItems || []).filter((a) => a.status !== '已確認').length;
+                return `<span class="pill ${pendingCnt ? 'pill-red' : 'pill-green'}">${pendingCnt ? `${pendingCnt} 項待確認` : '✓ 已全數確認'}</span>`;
+              })()}
+              <button type="button" class="btn btn-sm btn-success" id="btn-audit-confirm-all">✓ 全部標記已確認</button>
+            </div>
           </div>
           <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:0.82rem;line-height:1.55;">
+              <strong>✅ 系統自動校正說明：</strong>前 3 項資料源差異（Drive 舊檔落差、491 列電子報雜訊、看板空白列）已於系統端與新版 Code.gs 自動過濾校正，前台統計與顯示皆不受影響；僅第 4 項「15F/16F 冰水幹管與 100R2 數量」屬工程設計會議追蹤事項。
+            </div>
             ${(state.adminAuditItems || []).map((a) => `
-              <div style="border:1px solid var(--status-amber-border);border-radius:8px;padding:10px 12px;background:#ffffff;">
+              <div style="border:1px solid ${a.status === '已確認' ? '#a7f3d0' : 'var(--status-amber-border)'};border-radius:8px;padding:10px 12px;background:#ffffff;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
                   <strong>${escapeHtml(a.source)}</strong>
                   <div class="chips-row">
@@ -181,7 +199,7 @@ export async function renderSettings(container, state) {
                     </button>
                   </div>
                 </div>
-                <div style="font-size:0.84rem;color:#991b1b;margin-bottom:3px;"><strong>異常說明：</strong>${escapeHtml(a.issue)}</div>
+                <div style="font-size:0.84rem;color:${a.status === '已確認' ? 'var(--text-secondary)' : '#991b1b'};margin-bottom:3px;"><strong>異常說明：</strong>${escapeHtml(a.issue)}</div>
                 <div style="font-size:0.82rem;color:var(--text-secondary);"><strong>校正方案：</strong>${escapeHtml(a.suggestion)}</div>
               </div>
             `).join('')}
@@ -452,6 +470,16 @@ export async function renderSettings(container, state) {
     } else {
       toast(`本機已儲存權限；雲端同步回應：${res.error || '請更新新版 Code.gs'}`, 'warn', 4200);
     }
+  });
+
+  document.getElementById('btn-audit-confirm-all')?.addEventListener('click', async () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+    saveState((prev) => ({
+      ...prev,
+      adminAuditItems: (prev.adminAuditItems || []).map((a) => ({ ...a, status: '已確認' }))
+    }), 'audit-update');
+    toast('✅ 已將所有引用數據校正警示標記為已確認', 'success');
+    renderSettings(container, getState());
   });
 
   container.querySelectorAll('[data-audit-toggle]').forEach((btn) => {

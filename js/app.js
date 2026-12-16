@@ -1,6 +1,6 @@
-import { NAV_ROUTES, PROJECT, getStatusLight, isPublicReadOnly } from './config.js';
+import { NAV_ROUTES, PROJECT, getStatusLight, isPublicBoardOnly } from './config.js';
 import { getTemplateMeta } from './templates.js';
-import { getState, saveState, subscribeState, exportBackupJson, importBackupJson } from './storage.js';
+import { getState, saveState, subscribeState, exportBackupJson, importBackupJson, canEditFeature } from './storage.js';
 import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, isSyncing, getCloudApiStatus, probeCloudApi, removeOfflineQueueItem, clearOfflineQueue } from './api.js';
 import { escapeHtml, toast, openModal, closeModal, downloadBlob, copyText } from './utils.js';
 
@@ -47,10 +47,63 @@ const ROUTE_HANDLERS = {
   '/settings': renderSettings
 };
 
+const ROUTE_PERM_MAP = {
+  '/tracker': 'todosEdit',
+  '/diary': 'diaryEdit',
+  '/blockers': 'blockersEdit',
+  '/docs': 'docsEdit',
+  '/specs': 'specsEdit',
+  '/submittals': 'submittalsEdit',
+  '/self-check': 'qaFieldEdit',
+  '/qa': 'qaCenterEdit',
+  '/inspect': 'inspectEdit',
+  '/defects': 'defectsEdit',
+  '/plans': 'plansEdit',
+  '/reports': 'reportsEdit'
+};
+
+function applyRoutePermissionGuard(main, routePath, state) {
+  const permKey = ROUTE_PERM_MAP[routePath];
+  if (!main || !permKey || canEditFeature(state, permKey)) return;
+
+  if (!main.querySelector('.perm-readonly-banner')) {
+    const banner = document.createElement('div');
+    banner.className = 'perm-readonly-banner';
+    banner.style.cssText = 'margin-bottom:12px;padding:9px 14px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:0.84rem;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+    banner.innerHTML = '<span>🔒 此模組目前由管理者設定為「僅管理者可編輯」（唯讀檢視中）</span>';
+    main.prepend(banner);
+  }
+
+  const isFilterControl = (el) => Boolean(
+    el.closest('.filter-toolbar') ||
+    el.closest('.tabs-bar') ||
+    /^(flt-|photo-flt-|mtx-|cal-flt|doc-|spec-|search|filter)/i.test(el.id || '') ||
+    el.dataset?.filter !== undefined
+  );
+
+  main.querySelectorAll('input, select, textarea').forEach((el) => {
+    if (isFilterControl(el)) return;
+    el.disabled = true;
+    el.readOnly = true;
+  });
+
+  main.querySelectorAll('button, label.btn').forEach((btn) => {
+    if (isFilterControl(btn)) return;
+    const txt = (btn.textContent || '').trim();
+    const isMutate = btn.type === 'submit' || /(儲存|新增|建立|刪除|移除|結案|銷案|寄出|上傳|拍照|編輯|標記|簽名|清除|覆寫|復原|送出|存檔|更新)/.test(txt);
+    if (isMutate) {
+      btn.disabled = true;
+      btn.style.opacity = '0.45';
+      btn.style.pointerEvents = 'none';
+      btn.title = '僅管理者可編輯';
+    }
+  });
+}
+
 let currentRoutePath = '/';
 
 export function parseHashRoute() {
-  if (isPublicReadOnly()) {
+  if (isPublicBoardOnly()) {
     if (window.location.hash !== '#/board') {
       try {
         window.history.replaceState(null, '', '#/board');
@@ -68,7 +121,7 @@ export function parseHashRoute() {
 }
 
 export function navigate(path) {
-  if (isPublicReadOnly()) {
+  if (isPublicBoardOnly()) {
     window.location.hash = '#/board';
     return;
   }
@@ -97,7 +150,7 @@ function getLiveBadges(state) {
 }
 
 function renderSidebar(activePath, state) {
-  if (isPublicReadOnly()) return;
+  if (isPublicBoardOnly()) return;
   const sidebar = document.getElementById('app-sidebar');
   if (!sidebar) return;
   const badges = getLiveBadges(state);
@@ -161,7 +214,7 @@ function renderSidebar(activePath, state) {
 function renderTopbar(activePath, state) {
   const header = document.getElementById('app-header');
   if (!header) return;
-  const publicMode = isPublicReadOnly();
+  const publicMode = isPublicBoardOnly();
   const meta = NAV_ROUTES.find((r) => r.path === activePath) || NAV_ROUTES[0];
   const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const online = navigator.onLine;
@@ -180,9 +233,9 @@ function renderTopbar(activePath, state) {
         </div>
       </div>
       <div class="topbar-actions">
-        <span class="pill pill-blue" style="font-size:0.78rem;">👁️ 外部唯讀</span>
-        <button type="button" class="btn btn-sm" id="btn-top-sync" title="重新整理最新看板資料">
-          ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="full-label">${isSyncing() ? '更新中' : (!online ? '離線' : '重新整理')}</span><span class="compact-label">${isSyncing() ? '更新中' : (!online ? '離線' : '更新')}</span>
+        <span class="pill pill-green" style="font-size:0.78rem;">📊 外部看板協作</span>
+        <button type="button" class="btn btn-sm" id="btn-top-sync" title="與官方 Google 試算表同步">
+          ${isSyncing() ? '⏳' : (!online ? '📡' : '↻')} <span class="full-label">${isSyncing() ? '同步中' : (!online ? '離線' : '同步資料')}</span><span class="compact-label">${isSyncing() ? '同步中' : (!online ? '離線' : '同步')}</span>
         </button>
       </div>
     `;
@@ -227,7 +280,7 @@ function renderTopbar(activePath, state) {
 }
 
 function renderBottomNav(activePath) {
-  if (isPublicReadOnly()) return;
+  if (isPublicBoardOnly()) return;
   const nav = document.getElementById('app-bottom-nav');
   if (!nav) return;
   const items = [
@@ -473,7 +526,7 @@ export function openPendingQueueModal() {
 function renderSyncBanner(state) {
   const banner = document.getElementById('sync-banner');
   if (!banner) return;
-  if (isPublicReadOnly()) {
+  if (isPublicBoardOnly()) {
     if (navigator.onLine) {
       banner.classList.add('hidden');
       return;
@@ -527,17 +580,22 @@ function renderSyncBanner(state) {
 }
 
 async function handleManualSync() {
-  if (isPublicReadOnly()) {
-    toast('正在重新整理最新看板資料...', 'info', 1800);
+  if (isPublicBoardOnly()) {
+    toast('正在同步最新看板資料...', 'info', 1800);
+    const cur = getState();
+    if (cur.offlineQueue?.length) {
+      const fRes = await flushOfflineQueue();
+      if (fRes.flushed > 0) toast(`已同步補傳 ${fRes.flushed} 筆看板更新`, 'success', 2600);
+    }
     const res = await syncFromCloud({ nocache: true });
     renderTopbar(currentRoutePath, getState());
     renderSyncBanner(getState());
     if (res.ok) {
-      toast(`已更新最新看板 (${res.syncedAt})`, 'success');
+      toast(`同步完成 (${res.syncedAt})`, 'success');
     } else if (res.reason === 'pending_upgrade') {
       toast('目前已顯示最新看板快照資料', 'info', 2600);
     } else {
-      toast(`更新失敗：${res.error || res.reason}`, 'error');
+      toast(`同步失敗：${res.error || res.reason}`, 'error');
     }
     return;
   }
@@ -692,6 +750,7 @@ function renderActiveRoute(forceResetScroll = false) {
   const handler = ROUTE_HANDLERS[currentRoutePath] || renderHome;
   try {
     handler(main, state);
+    applyRoutePermissionGuard(main, currentRoutePath, state);
   } catch (err) {
     console.error('Route render error:', err);
     main.innerHTML = `<div class="card"><div class="card-body"><h3>畫面載入發生錯誤</h3><p>${escapeHtml(err.message)}</p></div></div>`;
@@ -741,9 +800,12 @@ function bootstrap() {
     renderSidebar(currentRoutePath, state);
     renderTopbar(currentRoutePath, state);
     renderSyncBanner(state);
-    if (reason === 'cloud-sync' || reason === 'queue-flush' || reason === 'reset' || reason === 'import' || reason === 'auth' || reason === 'template-switch') {
+    if (reason === 'cloud-sync' || reason === 'queue-flush' || reason === 'reset' || reason === 'import' || reason === 'auth' || reason === 'template-switch' || reason === 'permissions-update') {
       const main = document.getElementById('app-main');
-      if (main) ROUTE_HANDLERS[currentRoutePath]?.(main, state);
+      if (main) {
+        ROUTE_HANDLERS[currentRoutePath]?.(main, state);
+        applyRoutePermissionGuard(main, currentRoutePath, state);
+      }
     }
   });
 
@@ -751,7 +813,7 @@ function bootstrap() {
 
   window.addEventListener('online', async () => {
     renderSyncBanner(getState());
-    if (isPublicReadOnly()) {
+    if (isPublicBoardOnly()) {
       syncFromCloud({ nocache: true });
       return;
     }
@@ -768,7 +830,7 @@ function bootstrap() {
     renderSidebar(currentRoutePath, curState);
     renderTopbar(currentRoutePath, curState);
     renderSyncBanner(curState);
-    if (isPublicReadOnly()) return;
+    if (isPublicBoardOnly()) return;
     if (res?.reason === 'pending_upgrade') {
       const main = document.getElementById('app-main');
       if (main && currentRoutePath === '/tracker') ROUTE_HANDLERS[currentRoutePath]?.(main, curState);

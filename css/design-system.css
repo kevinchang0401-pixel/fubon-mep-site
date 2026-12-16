@@ -294,12 +294,12 @@ body.sidebar-collapsed .main-wrap {
   margin-left: 0;
 }
 
-body.public-readonly .sidebar,
-body.public-readonly .sidebar-backdrop,
-body.public-readonly .bottom-nav {
+body.public-board-only .sidebar,
+body.public-board-only .sidebar-backdrop,
+body.public-board-only .bottom-nav {
   display: none !important;
 }
-body.public-readonly .main-wrap {
+body.public-board-only .main-wrap {
   margin-left: 0 !important;
   padding-bottom: 16px !important;
 }

@@ -545,6 +545,21 @@ function renderVendorMatrixTabHtml(state) {
   const rangeTotalMgmt = rangeMgmtDays.reduce((a, b) => a + b, 0);
   const selectedTotalWorkers = selectedRows.reduce((a, r) => a + Number(r.total || 0), 0);
 
+  const last14Dates = allDatesAsc.slice(-14);
+  const last14AvgWorkers = last14Dates.length
+    ? Math.round(last14Dates.reduce((acc, dt) => {
+        const dSum = (state.vendorLaborLogs || []).filter((l) => l.date === dt).reduce((s, l) => s + Number(l.actual || 0), 0);
+        return acc + dSum;
+      }, 0) / last14Dates.length)
+    : 0;
+  const cumulativeAllWorkers = (state.vendorLaborLogs || []).reduce((acc, l) => acc + Number(l.actual || 0), 0);
+  const latestDateStr = allDatesAsc[allDatesAsc.length - 1] || '';
+  const latestDiaryRec = (state.diaries || []).find((d) => d.date === latestDateStr) || null;
+  const latestDayWorkers = latestDateStr
+    ? ((state.vendorLaborLogs || []).filter((l) => l.date === latestDateStr).reduce((s, l) => s + Number(l.actual || 0), 0) || (latestDiaryRec ? getDiaryTotalMen(latestDiaryRec) : 0))
+    : 0;
+  const latestMgmtInfo = latestDiaryRec ? getDiaryMgmtBreakdown(latestDiaryRec) : { eng: null, hse: null, qa: null };
+
   const html = `
     <div class="filter-toolbar no-print">
       <div class="filter-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -595,8 +610,13 @@ function renderVendorMatrixTabHtml(state) {
     </div>
 
     <section class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:12px;">
+      <div class="kpi-card" style="border-top:3px solid #0284c7;padding:11px 14px;">
+        <span class="kpi-label">👷 當天出工 / 工程 / 工安 / 品管 (${latestDateStr ? escapeHtml(latestDateStr.slice(5)) : '—'})</span>
+        <span class="kpi-value mono" style="color:#0284c7;font-size:1.3rem;">${latestDayWorkers} / ${latestMgmtInfo.eng ?? '—'} / ${latestMgmtInfo.hse ?? '—'} / ${latestMgmtInfo.qa ?? '—'}</span>
+        <span class="kpi-foot">14天內均 ${last14AvgWorkers} 人/日 ｜ 累積 ${cumulativeAllWorkers.toLocaleString()} 人日</span>
+      </div>
       <div class="kpi-card" style="border-top:3px solid var(--brand-ark);padding:11px 14px;">
-        <span class="kpi-label">👷 區間累計總出工數</span>
+        <span class="kpi-label">📊 區間累計總出工數</span>
         <span class="kpi-value mono" style="color:var(--brand-ark-dark);">${rangeTotalWorkers.toLocaleString()} 人日</span>
         <span class="kpi-foot">${scopedDates.length} 天 · 日均 ${scopedDates.length ? Math.round(rangeTotalWorkers / scopedDates.length) : 0} 人/日</span>
       </div>
@@ -605,9 +625,9 @@ function renderVendorMatrixTabHtml(state) {
         <span class="kpi-value mono" style="color:#d97706;">${rangeTotalMgmt.toLocaleString()} 人日</span>
         <span class="kpi-foot">${rangeMgmtDays.length} 天含紀錄 · 日均 ${rangeMgmtDays.length ? (rangeTotalMgmt / rangeMgmtDays.length).toFixed(1) : '—'} 人</span>
       </div>
-      <div class="kpi-card" style="border-top:3px solid #0284c7;padding:11px 14px;">
+      <div class="kpi-card" style="border-top:3px solid #6366f1;padding:11px 14px;">
         <span class="kpi-label">🎯 已選重點廠商出工</span>
-        <span class="kpi-value mono" style="color:#0284c7;">${selectedTotalWorkers.toLocaleString()} 人日</span>
+        <span class="kpi-value mono" style="color:#4f46e5;">${selectedTotalWorkers.toLocaleString()} 人日</span>
         <span class="kpi-foot">共選 ${selectedRows.length} 家（佔總出工 ${rangeTotalWorkers ? Math.round((selectedTotalWorkers / rangeTotalWorkers) * 100) : 0}%）</span>
       </div>
     </section>

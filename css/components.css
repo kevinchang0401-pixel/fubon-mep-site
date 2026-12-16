@@ -839,8 +839,6 @@
 }
 
 .board-side-editor { display: block; }
-body.public-readonly .board-workspace { grid-template-columns: 1fr !important; }
-body.public-readonly .board-side-editor { display: none !important; }
 
 /* iPad Landscape Master-Detail (1121px - 1279px) */
 @media (min-width: 1121px) and (max-width: 1279px) {
