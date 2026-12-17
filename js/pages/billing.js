@@ -5,7 +5,7 @@ import {
   computeItemMetrics, computeBillingSummary, parseBillingXlsxFile, isFeeItem
 } from '../billing-engine.js';
 import { escapeHtml, toast, exportWorkbook, todayIso } from '../utils.js';
-import { openUnlockModal } from '../app.js';
+import { openUnlockModal, openSyncGuideModal } from '../app.js';
 
 const ui = {
   brush: 'current',
@@ -354,7 +354,13 @@ export function renderBilling(container, state) {
       if (!silent) toast('✅ 已暫存並同步至試算表！同事重新整理或點「已連線」即可看到最新進度', 'success', 4200);
       renderBilling(container, getState());
     } else if (!silent) {
-      toast(`暫存失敗：${res.error || '請確認網路或 Apps Script'}`, 'warn', 4200);
+      const errStr = String(res.error || '');
+      if (errStr.includes('Unsupported POST action') || res.pendingUpgrade) {
+        toast('⚠️ 試算表 Apps Script 尚未更新新版 Code.gs，計價已暫存於本機；請依視窗貼上新版 Code.gs 並「建立新版本」部署！', 'warn', 5500);
+        openSyncGuideModal();
+      } else {
+        toast(`暫存失敗：${errStr || '請確認網路或 Apps Script'}`, 'warn', 4200);
+      }
     }
   };
 
@@ -500,9 +506,109 @@ export function renderBilling(container, state) {
     toast('已清除所有模擬／預估著色，保留官方已計價(灰)基準', 'info');
   });
 
-  // Export zero-amount percentage workbook
+  // Export exact original 2-sheet format (strictly percentage, zero money amounts)
   document.getElementById('btn-billing-export')?.addEventListener('click', () => {
-    const sRows = [
+    const part1Cur = Math.max(0, summary.currentPct - (summary.feeAutoMetrics?.currentPct || 0));
+    const part2Cur = summary.feeAutoMetrics ? summary.feeAutoMetrics.currentPct : (summary.currentPct - part1Cur);
+    const sheet1Rows = [
+      ['', '機電工程估驗表'],
+      ['', '業\u3000\u3000主：富邦綜合證券股份有限公司 / 富邦產物保險股份有限公司'],
+      ['', '工程名稱：富邦產物保險總部大樓新建總包工程', '', '', '', '', '', '', '', '', '', `估 驗 期 數：${billing.periodLabel || '第 31 期'}`],
+      ['', '監造單位：薛昭信建築師事務所', '', '', '(純百分比無金額)'],
+      ['', '項次', '', '原合約', '', '', '實際發包', '至上期累計', '', '本期估驗', '', '至本期累計', '', '備  註'],
+      ['', '', '', '單位', '數量', '單  價', '複  價', '比例%', '佔比說明', '比例%', '佔比說明', '比例%', '佔比說明', ''],
+      ['', '壹', '估驗比例合計', '式', 1, '', '', Number((summary.prevPct / 100).toFixed(6)), '', Number((summary.currentPct / 100).toFixed(6)), '', Number((summary.cumWithCurrentPct / 100).toFixed(6)), '', '10%保留款'],
+      ['', '(1)', '工程估驗比例', '', '', '', '', Number((summary.part1PrevPct / 100).toFixed(6)), '', Number((part1Cur / 100).toFixed(6)), '', Number(((summary.part1PrevPct + part1Cur) / 100).toFixed(6)), '', '10%預付款扣回'],
+      ['', '(2)', '工程管理利潤費', '', '', '', '', Number((summary.part2PrevPct / 100).toFixed(6)), '', Number((part2Cur / 100).toFixed(6)), '', Number(((summary.part2PrevPct + part2Cur) / 100).toFixed(6)), '', summary.autoFeeByProgress ? '依工程進度連動' : '']
+    ];
+
+    const floorCols = ['B5', 'B4', 'B3', 'B2', 'B1', '地上層', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', '11F', '12F', '13F', '14F', '15F', '16F', '17F', '18F', '19F', '20F', '21F', '22F', '23F', '24F', '25F', '26F', '27F', 'R1'];
+    const detailRows = [
+      ['     工程估驗明細表      '],
+      ['工程名稱：富邦產物保險總部大樓新建工程之主體水電消防空調工程'],
+      ['項次', '說        明', '估驗期數', '合      約', '', '每小項分攤比例', '', '總金額計價比例', '', '每格佔比%', '至上期累計', '', '本期估驗', '', '至本期累計', '', '備註'],
+      ['', '', '', '比例', '總價(無金額)', '計價比例', '金額(無金額)', '計價總比例', '金額(無金額)', '', '期數', '佔比%', '期數', '佔比%', '期數', '佔比%', '地下層', ...floorCols, `M1(${planMonths[0]})%`, `M2(${planMonths[1]})%`, `M3(${planMonths[2]})%`, '已查驗%', '做未驗%', '不同意%', '樓層狀態摘要'],
+      ['', '合約總比例(未稅・無金額)', '', 1, '', '', '', '', '', '', '', Number(summary.prevPct.toFixed(4)), '', Number(summary.currentPct.toFixed(4)), '', Number(summary.cumWithCurrentPct.toFixed(4))],
+      [],
+      ['壹', '機電、消防及空調設備工程']
+    ];
+
+    const majorByKey = new Map();
+    summary.majorBreakdown.forEach((mj) => majorByKey.set(`${mj.part}|${mj.majorNo}|${mj.majorName}`, mj));
+    let lastPart = '壹';
+    let lastMajorKey = '';
+    let lastSubKey = '';
+
+    items.forEach((it) => {
+      if (it.part === '貳' && lastPart !== '貳') {
+        lastPart = '貳';
+        detailRows.push(['貳', '工程管理利潤費']);
+      }
+      const mjKey = `${it.part}|${it.majorNo}|${it.majorName}`;
+      if (mjKey !== lastMajorKey) {
+        lastMajorKey = mjKey;
+        const mj = majorByKey.get(mjKey);
+        if (it.part !== '貳') {
+          detailRows.push([
+            it.majorNo, it.majorName, '',
+            Number((Number(it.majorWeightPct || mj?.weightPct || 0) / 100).toFixed(6)), '', '', '', '', '', '',
+            '', mj ? Number(mj.prevPct.toFixed(4)) : 0,
+            '', mj ? Number(mj.currentPct.toFixed(4)) : 0,
+            '', mj ? Number(mj.cumPct.toFixed(4)) : 0
+          ]);
+        }
+      }
+      const subKey = `${mjKey}|${it.subNo}|${it.subName}`;
+      if (subKey !== lastSubKey) {
+        lastSubKey = subKey;
+        detailRows.push([
+          it.subNo, it.subName, '',
+          Number((Number(it.subWeightPct || 0) / 100).toFixed(6))
+        ]);
+      }
+
+      const feeLinked = isFeeItem(it) && summary.autoFeeByProgress && summary.feeAutoMetrics;
+      const m = computeItemMetrics(it);
+      const dispCur = feeLinked ? summary.feeAutoMetrics.currentPct : m.currentPct;
+      const dispCum = feeLinked ? summary.feeAutoMetrics.cumPct : m.cumPct;
+      const dispM1 = feeLinked ? summary.feeAutoMetrics.m1Pct : m.m1Pct;
+      const dispM2 = feeLinked ? summary.feeAutoMetrics.m2Pct : m.m2Pct;
+      const dispM3 = feeLinked ? summary.feeAutoMetrics.m3Pct : m.m3Pct;
+
+      const cellMap = new Map();
+      (it.cells || []).forEach((c) => {
+        const lbl = String(c.label || '').replace(/F$/i, '').toUpperCase();
+        const key = lbl === 'R1' ? 'R1' : (/^B\d$/.test(lbl) ? lbl : (/^\d+$/.test(lbl) ? `${lbl}F` : c.label));
+        cellMap.set(key, c.status);
+      });
+      const floorCellsOut = floorCols.map((fc) => {
+        if (fc === '地上層') return '';
+        const stKey = cellMap.get(fc);
+        if (!stKey || stKey === 'none') return '';
+        return BILLING_STATUSES[stKey]?.short || stKey;
+      });
+      const tagSummary = Object.keys(BILLING_STATUSES)
+        .filter((k) => k !== 'none' && k !== 'billed')
+        .map((k) => {
+          const lbls = (it.cells || []).filter((c) => c.status === k).map((c) => c.label);
+          return lbls.length ? `${BILLING_STATUSES[k].short}:${lbls.join(',')}` : '';
+        }).filter(Boolean).join('；');
+
+      detailRows.push([
+        it.itemNo, it.itemName, it.totalPeriods, '', '', '', '', Number((Number(it.stagePct) / 100).toFixed(4)), '',
+        Number(m.unitPct.toFixed(5)),
+        Number(m.effPrev.toFixed(2)), Number(m.prevPct.toFixed(4)),
+        m.currentCount, Number(dispCur.toFixed(4)),
+        Number((m.effPrev + m.currentCount).toFixed(2)), Number(dispCum.toFixed(4)),
+        it.cells?.length === 1 ? it.cells[0].label : '地下層',
+        ...floorCellsOut,
+        Number(dispM1.toFixed(4)), Number(dispM2.toFixed(4)), Number(dispM3.toFixed(4)),
+        Number(m.inspectedPct.toFixed(4)), Number(m.uninspectedPct.toFixed(4)), Number(m.disputedPct.toFixed(4)),
+        tagSummary
+      ]);
+    });
+
+    const summaryRows = [
       ['系統大項', '合約佔比%', '上期已請%', '本次模擬%', '預估累計%', '3個月目標%', '已查驗%', '已做未驗%', '業主不同意%', '完成度%'],
       ...summary.majorBreakdown.map((mj) => [
         `${mj.part === '貳' ? '貳' : mj.majorNo} ${mj.majorName}`,
@@ -528,29 +634,12 @@ export function renderBilling(container, state) {
         Number(summary.cumWithCurrentPct.toFixed(2))
       ]
     ];
-    const dRows = [
-      ['項次', '大項', '子項', '計價節點', '總期數', '子項合約%', '階段%', '每格%', '上期期數', '上期%', '本期期數', '本期%', '累計%', `M1(${planMonths[0]})%`, `M2(${planMonths[1]})%`, `M3(${planMonths[2]})%`, '已查驗%', '做未驗%', '不同意%', '樓層狀態摘要'],
-      ...items.map((it) => {
-        const m = computeItemMetrics(it);
-        const tagSummary = Object.keys(BILLING_STATUSES)
-          .filter((k) => k !== 'none' && k !== 'billed')
-          .map((k) => {
-            const lbls = (it.cells || []).filter((c) => c.status === k).map((c) => c.label);
-            return lbls.length ? `${BILLING_STATUSES[k].short}: ${lbls.join(',')}` : '';
-          }).filter(Boolean).join('；');
-        return [
-          it.rowNo, `${it.majorNo} ${it.majorName}`, `${it.subNo} ${it.subName}`, it.itemName,
-          it.totalPeriods, Number(it.subWeightPct.toFixed(4)), it.stagePct, Number(m.unitPct.toFixed(5)),
-          Number(m.effPrev.toFixed(2)), Number(m.prevPct.toFixed(4)), m.currentCount, Number(m.currentPct.toFixed(4)),
-          Number(m.cumPct.toFixed(4)), Number(m.m1Pct.toFixed(4)), Number(m.m2Pct.toFixed(4)), Number(m.m3Pct.toFixed(4)),
-          Number(m.inspectedPct.toFixed(4)), Number(m.uninspectedPct.toFixed(4)), Number(m.disputedPct.toFixed(4)), tagSummary
-        ];
-      })
-    ];
+
     exportWorkbook([
-      { name: '系統大項佔比總表', rows: sRows },
-      { name: '分項計價與樓層狀態明細', rows: dRows }
-    ], `YKE_台北富邦Y2225701_工程計價百分比表(無金額)_${todayIso()}.xlsx`);
+      { name: '(洋基)工程估驗總表', rows: sheet1Rows },
+      { name: '主體水電消防工程(工程總成本)', rows: detailRows },
+      { name: '系統大項佔比總表', rows: summaryRows }
+    ], `富邦產險-計價百分比(無金額)_${todayIso()}.xlsx`);
   });
 
   // Admin unlock
@@ -578,7 +667,7 @@ export function renderBilling(container, state) {
         await syncFromCloud({ nocache: true });
         toast(`✅ 已匯入 ${parsed.periodLabel}（${parsed.items.length} 項，累計已請 ${sum.prevPct.toFixed(2)}%）並同步至 Google 試算表！`, 'success', 4800);
       } else {
-        toast(`已匯入本機 ${parsed.periodLabel}（累計 ${sum.prevPct.toFixed(2)}%）；雲端同步回應：${res.error || '請確認 Apps Script v4.4'}`, 'warn', 4800);
+        toast(`已匯入本機 ${parsed.periodLabel}（累計 ${sum.prevPct.toFixed(2)}%）；雲端同步回應：${res.error || '請確認 Apps Script'}`, 'warn', 4800);
       }
     } catch (err) {
       toast(`Excel 解析失敗：${err.message || err}`, 'error', 4800);
@@ -586,18 +675,8 @@ export function renderBilling(container, state) {
   });
 
   // Admin publish current state to Google Sheets
-  document.getElementById('btn-billing-publish')?.addEventListener('click', async () => {
-    if (!getState().settings?.isAdminUnlocked) {
-      toast('請先解鎖管理者權限', 'warn');
-      return;
-    }
-    const cur = getState().billing;
-    toast('正在將目前計價比例與三個月標記同步至試算表...', 'info', 2200);
-    const res = await saveBillingToCloud(cur);
-    if (res.ok) {
-      toast('✅ 已發布「工程計價比例表」至 Google 試算表！', 'success', 3600);
-    } else {
-      toast(`同步失敗：${res.error || '請先更新新版 v4.4 Code.gs'}`, 'warn', 4200);
-    }
+  document.getElementById('btn-billing-publish')?.addEventListener('click', () => {
+    clearTimeout(autoSyncTimer);
+    syncBillingNow(false);
   });
 }

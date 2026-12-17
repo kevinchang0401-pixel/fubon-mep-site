@@ -15,7 +15,8 @@ const ui = {
   visibleLimit: 40,
   selectedMeetingId: 'ALL',
   mtgSearch: '',
-  expandAllMtgItems: true
+  expandAllMtgItems: true,
+  selectedIds: new Set()
 };
 
 export function renderTracker(container, state) {
@@ -285,8 +286,16 @@ export function renderTracker(container, state) {
         </div>
       </div>
 
-      <div style="margin-bottom:8px;font-size:0.82rem;color:var(--text-secondary);">
-        目前顯示 <strong>${shownTodos.length}</strong> / 共符合 <strong>${filtered.length}</strong> 筆待辦事項
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;padding:8px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+        <div style="font-size:0.82rem;color:var(--text-secondary);">
+          目前顯示 <strong>${shownTodos.length}</strong> / 共符合 <strong>${filtered.length}</strong> 筆待辦事項
+          ${ui.selectedIds.size > 0 ? `<span class="pill pill-blue" style="margin-left:6px;">已勾選 ${ui.selectedIds.size} 筆</span>` : ''}
+        </div>
+        <div class="chips-row no-print" style="gap:6px;">
+          <button type="button" class="btn btn-sm" id="btn-td-select-all">☑️ 全選本頁未結案</button>
+          ${ui.selectedIds.size > 0 ? `<button type="button" class="btn btn-sm" id="btn-td-clear-sel">☐ 取消選取</button>` : ''}
+          ${ui.selectedIds.size > 0 ? `<button type="button" class="btn btn-sm btn-success" id="btn-td-batch-close">✓ 批次結案已選 (${ui.selectedIds.size} 筆)</button>` : ''}
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
@@ -294,6 +303,7 @@ export function renderTracker(container, state) {
           const pendingKeys = getPendingEntityKeys(state);
           return shownTodos.length ? shownTodos.map((t) => {
             const isClosed = t.status === '已結案';
+            const isChecked = ui.selectedIds.has(t.id);
             const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
             const isPending = pendingKeys.has(`todo:${nk}`) || pendingKeys.has(`todoId:${String(t.id || '').trim()}`) || t.syncState === 'pending';
             const isSynced = !isPending && t.syncState === 'synced';
@@ -302,16 +312,19 @@ export function renderTracker(container, state) {
               ? '<span class="pill pill-amber" title="已寫入本機暫存，待 Apps Script 更新新版 Code.gs 後一次寫回試算表">⏳ 待補傳試算表</span>'
               : (isSynced ? '<span class="pill pill-green" title="已寫入 Google 試算表">☁️ 已同步試算表</span>' : '');
             return `
-              <div class="card" style="border-left:4px solid ${isClosed ? 'var(--status-green)' : Number(t.overdueDays || 0) > 0 ? 'var(--status-red)' : 'var(--status-amber)'};">
+              <div class="card" style="border-left:4px solid ${isClosed ? 'var(--status-green)' : Number(t.overdueDays || 0) > 0 ? 'var(--status-red)' : 'var(--status-amber)'};${isChecked ? 'box-shadow:0 0 0 2px rgba(0,184,148,0.45);background:#f0fdf4;' : ''}">
                 <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-                    <div>
-                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
-                        <span class="pill pill-dark">${escapeHtml(t.owner)}</span>
-                        <span class="pill pill-blue">${escapeHtml(t.systemGroup)}</span>
-                        <span style="font-size:0.76rem;color:var(--text-muted);">廠商：${escapeHtml(t.vendor)}</span>
+                    <div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:220px;">
+                      <input type="checkbox" class="no-print" data-td-chk="${escapeHtml(t.id)}" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;margin-top:3px;accent-color:var(--brand-ark);cursor:pointer;flex-shrink:0;" title="勾選以批次結案" />
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                          <span class="pill pill-dark">${escapeHtml(t.owner)}</span>
+                          <span class="pill pill-blue">${escapeHtml(t.systemGroup)}</span>
+                          <span style="font-size:0.76rem;color:var(--text-muted);">廠商：${escapeHtml(t.vendor)}</span>
+                        </div>
+                        <div style="font-weight:800;font-size:0.95rem;">${escapeHtml(t.title)}</div>
                       </div>
-                      <div style="font-weight:800;font-size:0.95rem;">${escapeHtml(t.title)}</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                       <span class="pill ${pillCls}">
@@ -452,6 +465,76 @@ export function renderTracker(container, state) {
         ...todos.map((t) => [t.id, t.dept, t.owner, t.systemGroup, t.vendor, t.raiseDate, t.title, t.overdueDays, t.status, t.latestUpdate, t.closedAt, t.updatedBy])
       ];
       exportWorkbook([{ name: '主辦待辦事項', rows }], `YKE_台北富邦Y2225701_主辦待辦總表_${todayIso()}.xlsx`);
+    });
+
+    container.querySelectorAll('[data-td-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        if (chk.checked) ui.selectedIds.add(chk.dataset.tdChk);
+        else ui.selectedIds.delete(chk.dataset.tdChk);
+        renderTracker(container, getState());
+      });
+    });
+
+    document.getElementById('btn-td-select-all')?.addEventListener('click', () => {
+      shownTodos.forEach((t) => {
+        if (t.status !== '已結案') ui.selectedIds.add(t.id);
+      });
+      renderTracker(container, getState());
+    });
+
+    document.getElementById('btn-td-clear-sel')?.addEventListener('click', () => {
+      ui.selectedIds.clear();
+      renderTracker(container, getState());
+    });
+
+    document.getElementById('btn-td-batch-close')?.addEventListener('click', async () => {
+      const ids = Array.from(ui.selectedIds);
+      if (!ids.length) return;
+      const curState = getState();
+      const who = curState.settings?.userName || '現場人員';
+      const now = nowTimestamp();
+      const idSet = new Set(ids);
+      const updatedList = [];
+
+      saveState((prev) => ({
+        ...prev,
+        todos: (prev.todos || []).map((t) => {
+          if (!idSet.has(t.id)) return t;
+          const upd = {
+            ...t,
+            status: '已結案',
+            closedAt: t.closedAt || now,
+            updatedBy: who,
+            syncState: 'pending'
+          };
+          updatedList.push(upd);
+          return upd;
+        })
+      }), 'todo-batch-close');
+
+      ui.selectedIds.clear();
+      renderTracker(container, getState());
+      toast(`已批次結案 ${updatedList.length} 筆待辦事項，正在同步試算表...`, 'info', 2600);
+
+      const res = await postToGas(
+        { action: 'batchSync', items: updatedList.map((u) => ({ action: 'updateTodoStatus', todo: u })) },
+        { queueOnFailure: false }
+      );
+      if (res.ok && (res.flushedCount || 0) > 0) {
+        saveState((prev) => ({
+          ...prev,
+          todos: (prev.todos || []).map((t) => (idSet.has(t.id) ? { ...t, syncState: 'synced' } : t))
+        }), 'todo-batch-sync');
+        renderTracker(container, getState());
+        toast(`✅ 已批次結案並同步 ${res.flushedCount} 筆至 Google 試算表！`, 'success', 3800);
+      } else {
+        // Queue each for offline retry if batchSync unsupported
+        for (const u of updatedList) {
+          await postToGas({ action: 'updateTodoStatus', todo: u });
+        }
+        renderTracker(container, getState());
+        toast(`已於本機批次結案 ${updatedList.length} 筆（若試算表未連線將自動補傳）`, 'info', 3600);
+      }
     });
 
     container.querySelectorAll('[data-td-edit]').forEach((b) => {
