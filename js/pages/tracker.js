@@ -1,5 +1,5 @@
 import { PROJECT } from '../config.js';
-import { getState, saveState } from '../storage.js';
+import { getState, saveState, todoDedupeKey } from '../storage.js';
 import { postToGas, syncFromCloud, getCloudApiStatus, getPendingEntityKeys } from '../api.js';
 import { openSyncGuideModal } from '../app.js';
 import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso, openReadOnlyDocViewer } from '../utils.js';
@@ -22,6 +22,7 @@ const ui = {
 export function renderTracker(container, state) {
   const todos = state.todos || [];
   const depts = Array.from(new Set(todos.map((t) => t.dept).filter(Boolean)));
+  const activeDepts = Array.from(new Set(todos.filter((t) => t.status !== '已結案').map((t) => t.dept).filter(Boolean)));
   const ownerCounts = new Map();
   const sysCounts = new Map();
   todos.forEach((t) => {
@@ -46,8 +47,10 @@ export function renderTracker(container, state) {
     }
   });
 
-  const ownerList = Array.from(ownerCounts.values()).sort((a, b) => b.total - a.total);
-  const sysList = Array.from(sysCounts.values()).sort((a, b) => b.total - a.total);
+  const ownerList = Array.from(ownerCounts.values()).sort((a, b) => b.active - a.active || b.total - a.total);
+  const sysList = Array.from(sysCounts.values()).sort((a, b) => b.active - a.active || b.total - a.total);
+  const activeOwnerList = ownerList.filter((o) => o.active > 0);
+  const activeSysList = sysList.filter((s) => s.active > 0);
   const activeCount = todos.filter((t) => t.status !== '已結案').length;
   const overdueCount = todos.filter((t) => t.status !== '已結案' && Number(t.overdueDays || 0) > 0).length;
   const closedCount = todos.filter((t) => t.status === '已結案').length;
@@ -200,16 +203,23 @@ export function renderTracker(container, state) {
       return true;
     });
 
+    const showAllInStat = ui.statusFilter === 'CLOSED' || ui.statusFilter === 'ALL';
+    const shownOwnerList = showAllInStat ? ownerList : activeOwnerList;
+    const shownSysList = showAllInStat ? sysList : activeSysList;
+    const shownDepts = showAllInStat ? depts : activeDepts;
     const shownTodos = filtered.slice(0, ui.visibleLimit);
-    const statRows = ui.statsMode === 'system' ? sysList : ownerList;
+    const statRows = ui.statsMode === 'system' ? shownSysList : shownOwnerList;
 
     bodyHtml = `
       <div class="card" style="margin-bottom:14px;">
         <div class="card-header">
-          <h3 class="card-title">📊 待辦統計總表（共 ${todos.length} 項｜${ownerList.length} 位主辦｜逾期 ${overdueCount} 項）</h3>
+          <div>
+            <h3 class="card-title">📊 待辦統計總表（追蹤中 ${activeCount} 項｜${activeOwnerList.length} 位主辦｜逾期 ${overdueCount} 項）</h3>
+            <div style="font-size:0.73rem;color:var(--text-muted);margin-top:2px;">已結案事項滿 1 天自動清理，僅顯示尚有待辦之主辦與數量，維持版面精簡。</div>
+          </div>
           <div class="chips-row no-print">
-            <button type="button" class="chip-btn ${ui.statsMode === 'owner' ? 'active' : ''}" data-stat-mode="owner">👤 依主辦 (${ownerList.length})</button>
-            <button type="button" class="chip-btn ${ui.statsMode === 'system' ? 'active' : ''}" data-stat-mode="system">🧩 依系統群組 (${sysList.length})</button>
+            <button type="button" class="chip-btn ${ui.statsMode === 'owner' ? 'active' : ''}" data-stat-mode="owner">👤 依主辦 (${shownOwnerList.length})</button>
+            <button type="button" class="chip-btn ${ui.statsMode === 'system' ? 'active' : ''}" data-stat-mode="system">🧩 依系統群組 (${shownSysList.length})</button>
             <button type="button" class="btn btn-sm" id="btn-stat-toggle">${ui.statsMode === 'hidden' ? '展開統計表' : '收合'}</button>
           </div>
         </div>
@@ -220,10 +230,9 @@ export function renderTracker(container, state) {
                 <tr>
                   <th>${ui.statsMode === 'system' ? '系統群組' : '主辦人／單位'}</th>
                   ${ui.statsMode === 'owner' ? '<th>分類</th>' : ''}
-                  <th>總項數</th>
                   <th>追蹤中</th>
                   <th>逾期</th>
-                  <th>已結案</th>
+                  <th>今日已結案</th>
                   <th>完成率</th>
                 </tr>
               </thead>
@@ -235,8 +244,7 @@ export function renderTracker(container, state) {
                     <tr data-stat-pick="${ui.statsMode}:${escapeHtml(row.name)}" style="cursor:pointer;${isSel ? 'background:var(--brand-ark-soft);' : ''}">
                       <td><strong>${escapeHtml(row.name)}</strong></td>
                       ${ui.statsMode === 'owner' ? `<td style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(row.dept)}</td>` : ''}
-                      <td class="mono"><strong>${row.total}</strong></td>
-                      <td class="mono">${row.active}</td>
+                      <td class="mono"><strong>${row.active}</strong></td>
                       <td class="mono">${row.overdue > 0 ? `<span class="pill pill-red">${row.overdue}</span>` : '0'}</td>
                       <td class="mono">${row.closed}</td>
                       <td style="min-width:105px;">
@@ -266,21 +274,22 @@ export function renderTracker(container, state) {
             ${(ui.ownerFilter !== 'ALL' || ui.systemFilter !== 'ALL' || ui.deptFilter !== 'ALL' || ui.search) ? `<button type="button" class="btn btn-sm" id="btn-td-reset">↺ 重設篩選</button>` : ''}
           </div>
           <div class="chips-row no-print">
+            ${closedCount > 0 ? `<button type="button" class="btn btn-sm" id="btn-td-purge-closed" title="立即清理已結案項目（系統亦會於結案滿 1 天自動清理）">🧹 清理已結案 (${closedCount})</button>` : ''}
             <button type="button" class="btn btn-sm btn-success" id="btn-td-xlsx">📊 匯出待辦 Excel (${filtered.length}筆)</button>
           </div>
         </div>
         <div class="filter-row">
           <select id="td-dept" class="select">
-            <option value="ALL">全部單位類別 (${todos.length})</option>
-            ${depts.map((dp) => `<option value="${escapeHtml(dp)}" ${ui.deptFilter === dp ? 'selected' : ''}>${escapeHtml(dp)}</option>`).join('')}
+            <option value="ALL">全部單位類別 (${shownDepts.length})</option>
+            ${shownDepts.map((dp) => `<option value="${escapeHtml(dp)}" ${ui.deptFilter === dp ? 'selected' : ''}>${escapeHtml(dp)}</option>`).join('')}
           </select>
           <select id="td-owner" class="select">
-            <option value="ALL">全部主辦 (${ownerList.length} 位)</option>
-            ${ownerList.map((o) => `<option value="${escapeHtml(o.name)}" ${ui.ownerFilter === o.name ? 'selected' : ''}>${escapeHtml(o.name)} (${o.total} 項${o.overdue ? ` / 逾${o.overdue}` : ''})</option>`).join('')}
+            <option value="ALL">全部主辦 (${shownOwnerList.length} 位)</option>
+            ${shownOwnerList.map((o) => `<option value="${escapeHtml(o.name)}" ${ui.ownerFilter === o.name ? 'selected' : ''}>${escapeHtml(o.name)} (${o.active} 項${o.overdue ? ` / 逾${o.overdue}` : ''})</option>`).join('')}
           </select>
           <select id="td-sys" class="select">
-            <option value="ALL">全部系統群組 (${sysList.length})</option>
-            ${sysList.map((s) => `<option value="${escapeHtml(s.name)}" ${ui.systemFilter === s.name ? 'selected' : ''}>${escapeHtml(s.name)} (${s.total})</option>`).join('')}
+            <option value="ALL">全部系統群組 (${shownSysList.length})</option>
+            ${shownSysList.map((s) => `<option value="${escapeHtml(s.name)}" ${ui.systemFilter === s.name ? 'selected' : ''}>${escapeHtml(s.name)} (${s.active})</option>`).join('')}
           </select>
           <input id="td-search" class="input" style="min-width:220px;flex:1;" placeholder="搜尋議題、廠商、樓層、進度..." value="${escapeHtml(ui.search)}" />
         </div>
@@ -379,7 +388,7 @@ export function renderTracker(container, state) {
     </div>
 
     <div class="tabs-bar">
-      <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦總表 (${todos.length}項/${ownerList.length}人)</button>
+      <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦總表 (追蹤中 ${activeCount}項/${activeOwnerList.length}人)</button>
       <button type="button" class="tab-btn ${ui.tab === 'meetings' ? 'active' : ''}" data-tk-tab="meetings">🗓 會議記錄與週報 (${(state.meetings || []).length}場)</button>
       <button type="button" class="tab-btn ${ui.tab === 'groups' ? 'active' : ''}" data-tk-tab="groups">💬 每日群組動態與叫料</button>
     </div>
@@ -455,6 +464,27 @@ export function renderTracker(container, state) {
     document.getElementById('td-search')?.addEventListener('input', (e) => { ui.search = e.target.value; ui.visibleLimit = 40; renderTracker(container, getState()); });
     document.getElementById('btn-td-reset')?.addEventListener('click', () => {
       ui.deptFilter = 'ALL'; ui.ownerFilter = 'ALL'; ui.systemFilter = 'ALL'; ui.search = ''; ui.visibleLimit = 40;
+      renderTracker(container, getState());
+    });
+    document.getElementById('btn-td-purge-closed')?.addEventListener('click', () => {
+      let purgedCount = 0;
+      saveState((prev) => {
+        const keySet = new Set(Array.isArray(prev.purgedTodoKeys) ? prev.purgedTodoKeys : []);
+        const remain = (prev.todos || []).filter((t) => {
+          if (t.status === '已結案' && t.syncState !== 'pending') {
+            keySet.add(todoDedupeKey(t));
+            purgedCount += 1;
+            return false;
+          }
+          return true;
+        });
+        return { ...prev, todos: remain, purgedTodoKeys: Array.from(keySet) };
+      }, 'todo-purge-closed');
+      if (purgedCount > 0) {
+        toast(`🧹 已清理 ${purgedCount} 筆已結案待辦，版面已更新`, 'success');
+      } else {
+        toast('尚有待補傳的結案項目，待同步完成後即可清理', 'info');
+      }
       renderTracker(container, getState());
     });
     document.getElementById('btn-td-more')?.addEventListener('click', () => { ui.visibleLimit += 60; renderTracker(container, getState()); });

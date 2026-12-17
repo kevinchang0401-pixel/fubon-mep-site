@@ -156,13 +156,28 @@ function normalizeOfflineQueue(queue, seedTodos = []) {
   return ordered.reverse();
 }
 
-function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = []) {
+export function isExpiredClosedTodo(t, nowMs = Date.now()) {
+  if (!t || t.status !== '已結案') return false;
+  if (t.syncState === 'pending') return false;
+  const raw = String(t.closedAt || t.updatedAt || t.raiseDate || '').trim();
+  if (!raw) return true;
+  const norm = raw.replace(/\//g, '-').replace(' ', 'T');
+  const ms = Date.parse(norm);
+  if (Number.isNaN(ms)) return false;
+  return (nowMs - ms) >= 24 * 60 * 60 * 1000;
+}
+
+export function todoDedupeKey(t) {
+  return `${t?.owner || ''}|${t?.title || ''}`.replace(/\s+/g, '');
+}
+
+function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = [], purgedKeySet = new Set()) {
   const closedOrEdited = new Map();
   const seenSeed = new Set();
   if (Array.isArray(oldTodos)) {
     oldTodos.forEach((t) => {
       if (t && (t.status === '已結案' || t.syncState === 'pending' || (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整'))) {
-        closedOrEdited.set(`${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, ''), t);
+        closedOrEdited.set(todoDedupeKey(t), t);
       }
     });
   }
@@ -170,7 +185,7 @@ function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = []) {
     offlineQueue.forEach((q) => {
       const td = q?.payload?.action === 'updateTodoStatus' ? q.payload.todo : null;
       if (td && (td.owner || td.title)) {
-        const nk = `${td.owner || ''}|${td.title || ''}`.replace(/\s+/g, '');
+        const nk = todoDedupeKey(td);
         const prev = closedOrEdited.get(nk) || {};
         closedOrEdited.set(nk, {
           ...prev,
@@ -180,24 +195,25 @@ function mergeUpgradedTodos(seedTodos, oldTodos, offlineQueue = []) {
       }
     });
   }
-  if (!closedOrEdited.size) return seedTodos;
-  const merged = seedTodos.map((st) => {
-    const k = `${st.owner || ''}|${st.title || ''}`.replace(/\s+/g, '');
-    seenSeed.add(k);
-    const ov = closedOrEdited.get(k);
-    return ov
-      ? {
-          ...st,
-          status: ov.status || st.status,
-          latestUpdate: ov.latestUpdate !== undefined && ov.latestUpdate !== '' ? ov.latestUpdate : st.latestUpdate,
-          closedAt: ov.closedAt !== undefined ? ov.closedAt : st.closedAt,
-          updatedBy: ov.updatedBy || st.updatedBy,
-          syncState: ov.syncState || st.syncState
-        }
-      : st;
-  });
+  const merged = seedTodos
+    .filter((st) => !purgedKeySet.has(todoDedupeKey(st)))
+    .map((st) => {
+      const k = todoDedupeKey(st);
+      seenSeed.add(k);
+      const ov = closedOrEdited.get(k);
+      return ov
+        ? {
+            ...st,
+            status: ov.status || st.status,
+            latestUpdate: ov.latestUpdate !== undefined && ov.latestUpdate !== '' ? ov.latestUpdate : st.latestUpdate,
+            closedAt: ov.closedAt !== undefined ? ov.closedAt : st.closedAt,
+            updatedBy: ov.updatedBy || st.updatedBy,
+            syncState: ov.syncState || st.syncState
+          }
+        : st;
+    });
   closedOrEdited.forEach((ov, k) => {
-    if (!seenSeed.has(k) && ov.id && ov.title) merged.unshift(ov);
+    if (!seenSeed.has(k) && !purgedKeySet.has(k) && ov.id && ov.title) merged.unshift(ov);
   });
   return merged;
 }
@@ -330,9 +346,21 @@ function normalizeState(raw) {
   }
 
   const normalizedQueue = normalizeOfflineQueue(s.offlineQueue, seed.todos);
-  const nextTodos = (needsV4Upgrade || fromCompact)
-    ? mergeUpgradedTodos(seed.todos, s.todos, normalizedQueue)
+  const purgedKeySet = new Set(Array.isArray(s.purgedTodoKeys) ? s.purgedTodoKeys : []);
+  const rawNextTodos = (needsV4Upgrade || fromCompact)
+    ? mergeUpgradedTodos(seed.todos, s.todos, normalizedQueue, purgedKeySet)
     : (Array.isArray(s.todos) && s.todos.length ? s.todos : seed.todos);
+  const nowMs = Date.now();
+  const nextTodos = rawNextTodos.filter((t) => {
+    const k = todoDedupeKey(t);
+    if (purgedKeySet.has(k)) return false;
+    if (isExpiredClosedTodo(t, nowMs)) {
+      purgedKeySet.add(k);
+      return false;
+    }
+    return true;
+  });
+  const nextPurgedTodoKeys = Array.from(purgedKeySet);
   const nextBlockers = (needsV4Upgrade || fromCompact)
     ? mergeUpgradedBlockers(seed.blockers, s.blockers, normalizedQueue)
     : (Array.isArray(s.blockers) && s.blockers.length ? s.blockers : seed.blockers);
@@ -390,6 +418,7 @@ function normalizeState(raw) {
     mailLogs: Array.isArray(s.mailLogs) ? s.mailLogs : [],
     deliveryLogs: (s.deliveryLogs && typeof s.deliveryLogs === 'object' && !Array.isArray(s.deliveryLogs)) ? s.deliveryLogs : {},
     vendorBilling: (s.vendorBilling && Array.isArray(s.vendorBilling.vendors) && s.vendorBilling.vendors.length) ? s.vendorBilling : buildVendorBillingSeed(),
+    purgedTodoKeys: nextPurgedTodoKeys,
     offlineQueue: normalizedQueue
   };
 }
