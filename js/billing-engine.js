@@ -362,7 +362,7 @@ async function inflateRawBytes(compressed) {
   return new Uint8Array(ab);
 }
 
-async function unzipXmlMap(arrayBuffer) {
+export async function unzipXmlMap(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
   const view = new DataView(arrayBuffer);
   // Find End of Central Directory (0x06054b50)
@@ -735,3 +735,73 @@ export async function parseBillingXlsxFile(file, existingBilling = null) {
     items: finalItems
   };
 }
+
+const SYSTEM_TO_MAJOR_HINTS = {
+  '電力系統': ['電力', '電氣', '發電機', '變電', '匯流排'],
+  '弱電監控': ['弱電', '中央監控', '監控', '門禁', 'CCTV'],
+  '給排水': ['給排水', '衛生', '泵浦', '配管'],
+  '消防系統': ['消防', '火警', '灑水', '泡沫', '排煙', '廣播', '避難'],
+  '空調排煙': ['空調', '風管', '冰水', '冷卻', '排煙', '換氣'],
+  '防火填塞': ['防火填塞', '防火', '雜項']
+};
+
+export function computeSystemDeliveryStats(floorEquipment = [], deliveryLogs = {}) {
+  const logs = (deliveryLogs && typeof deliveryLogs === 'object') ? deliveryLogs : {};
+  const sysMap = new Map();
+  let totalCostQty = 0;
+  let totalDeliveredQty = 0;
+  let deliveredItemCount = 0;
+
+  (floorEquipment || []).forEach((eq) => {
+    const sys = eq.system || '其他系統';
+    const costQty = Math.max(0, Number(eq.qty100R2 || 0) + Number(eq.qtyAdd || 0));
+    const rec = logs[eq.id] || null;
+    let dQty = 0;
+    if (rec) {
+      if (rec.checked && (rec.deliveredQty === undefined || rec.deliveredQty === null || rec.deliveredQty === '')) {
+        dQty = costQty;
+      } else {
+        dQty = Math.max(0, Number(rec.deliveredQty || 0));
+      }
+    }
+    const clampedDelivered = costQty > 0 ? Math.min(costQty, dQty) : dQty;
+    const isDelivered = Boolean(rec && (rec.checked || clampedDelivered > 0));
+
+    totalCostQty += costQty;
+    totalDeliveredQty += clampedDelivered;
+    if (isDelivered) deliveredItemCount += 1;
+
+    if (!sysMap.has(sys)) {
+      sysMap.set(sys, {
+        system: sys,
+        majorHints: SYSTEM_TO_MAJOR_HINTS[sys] || [sys],
+        itemCount: 0,
+        deliveredItemCount: 0,
+        costQty: 0,
+        deliveredQty: 0,
+        pct: 0
+      });
+    }
+    const bucket = sysMap.get(sys);
+    bucket.itemCount += 1;
+    if (isDelivered) bucket.deliveredItemCount += 1;
+    bucket.costQty += costQty;
+    bucket.deliveredQty += clampedDelivered;
+  });
+
+  const bySystem = Array.from(sysMap.values()).map((b) => ({
+    ...b,
+    pct: b.costQty > 0 ? Number(((b.deliveredQty / b.costQty) * 100).toFixed(2)) : 0
+  }));
+
+  const overallPct = totalCostQty > 0 ? Number(((totalDeliveredQty / totalCostQty) * 100).toFixed(2)) : 0;
+  return {
+    overallPct,
+    totalCostQty,
+    totalDeliveredQty,
+    deliveredItemCount,
+    totalItemCount: (floorEquipment || []).length,
+    bySystem
+  };
+}
+

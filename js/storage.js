@@ -1,5 +1,6 @@
 import { DEFAULT_GAS_API_URL } from './config.js';
 import { buildSeedState } from './seed-data.js';
+import { buildVendorBillingSeed } from './vendor-billing-data.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
@@ -387,6 +388,8 @@ function normalizeState(raw) {
     overlayProjects: Array.isArray(s.overlayProjects) ? s.overlayProjects : seed.overlayProjects,
     recipients: Array.isArray(s.recipients) && s.recipients.length ? s.recipients : seed.recipients,
     mailLogs: Array.isArray(s.mailLogs) ? s.mailLogs : [],
+    deliveryLogs: (s.deliveryLogs && typeof s.deliveryLogs === 'object' && !Array.isArray(s.deliveryLogs)) ? s.deliveryLogs : {},
+    vendorBilling: (s.vendorBilling && Array.isArray(s.vendorBilling.vendors) && s.vendorBilling.vendors.length) ? s.vendorBilling : buildVendorBillingSeed(),
     offlineQueue: normalizedQueue
   };
 }

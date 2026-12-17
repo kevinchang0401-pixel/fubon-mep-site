@@ -1,9 +1,10 @@
 import { getTemplateMeta, templateIncludes } from '../templates.js';
-import { getState, saveState } from '../storage.js';
+import { getState, saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, exportWorkbook, todayIso } from '../utils.js';
 import { navigate } from '../app.js';
 import { queueSpecForSelfCheck } from './self-check.js';
+import { computeSystemDeliveryStats } from '../billing-engine.js';
 
 export const ALL_37_FLOORS = [
   'BF', 'B5F', 'B4F', 'B3F', 'B2F', 'B1F',
@@ -22,6 +23,7 @@ const ui = {
   kbFloor: 'ALL',
   kbSystem: 'ALL',
   kbCategory: 'ALL',
+  kbDeliveryFilter: 'ALL', // 'ALL' | 'UNDELIVERED' | 'DELIVERED'
   kbSearch: '',
   kbShowAll: false,
   coreSystem: 'ALL',
@@ -233,6 +235,62 @@ export function renderSpecs(container, state) {
     });
   }
 
+  function getDeliveryRecord(eq) {
+    const logs = getState().deliveryLogs || {};
+    const rec = logs[eq.id] || {};
+    const costQty = Math.max(0, Number(eq.qty100R2 || 0) + Number(eq.qtyAdd || 0));
+    const checked = Boolean(rec.checked);
+    const deliveredQty = (rec.deliveredQty !== undefined && rec.deliveredQty !== null && rec.deliveredQty !== '')
+      ? Math.max(0, Number(rec.deliveredQty || 0))
+      : (checked ? costQty : 0);
+    const pct = costQty > 0 ? Math.min(100, Number(((deliveredQty / costQty) * 100).toFixed(1))) : (checked ? 100 : 0);
+    return {
+      costQty,
+      checked,
+      deliveredQty,
+      deliveryDate: rec.deliveryDate || '',
+      updatedBy: rec.updatedBy || '',
+      pct,
+      isDelivered: checked || deliveredQty > 0
+    };
+  }
+
+  function updateDeliveryLog(eqId, patch) {
+    const eq = floorItems.find((x) => x.id === eqId);
+    if (!eq) return;
+    const costQty = Math.max(0, Number(eq.qty100R2 || 0) + Number(eq.qtyAdd || 0));
+    const curUser = getState().settings?.userName || '現場工程師';
+    saveState((prev) => {
+      const prevLogs = (prev.deliveryLogs && typeof prev.deliveryLogs === 'object') ? prev.deliveryLogs : {};
+      const oldRec = prevLogs[eqId] || {};
+      const nextRec = {
+        ...oldRec,
+        ...patch,
+        updatedBy: curUser,
+        updatedAt: todayIso()
+      };
+      if (patch.checked === true && (nextRec.deliveredQty === undefined || nextRec.deliveredQty === '' || Number(nextRec.deliveredQty) === 0)) {
+        nextRec.deliveredQty = costQty;
+      }
+      if (patch.checked === true && !nextRec.deliveryDate) {
+        nextRec.deliveryDate = todayIso();
+      }
+      if (patch.deliveredQty !== undefined) {
+        const q = Math.max(0, Number(patch.deliveredQty || 0));
+        nextRec.deliveredQty = q;
+        nextRec.checked = costQty > 0 ? q >= costQty : q > 0;
+        if (q > 0 && !nextRec.deliveryDate) nextRec.deliveryDate = todayIso();
+      }
+      return {
+        ...prev,
+        deliveryLogs: {
+          ...prevLogs,
+          [eqId]: nextRec
+        }
+      };
+    }, 'delivery-log');
+  }
+
   function getFilteredFloorItems() {
     const tokens = ui.kbSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return floorItems
@@ -242,6 +300,11 @@ export function renderSpecs(container, state) {
         }
         if (ui.kbSystem !== 'ALL' && eq.system !== ui.kbSystem) return false;
         if (ui.kbCategory !== 'ALL' && eq.category !== ui.kbCategory) return false;
+        if (ui.kbDeliveryFilter !== 'ALL') {
+          const dl = getDeliveryRecord(eq);
+          if (ui.kbDeliveryFilter === 'DELIVERED' && !dl.isDelivered) return false;
+          if (ui.kbDeliveryFilter === 'UNDELIVERED' && dl.isDelivered) return false;
+        }
         if (tokens.length) {
           const hay = `${eq.system} ${eq.subSystem} ${eq.category} ${eq.name} ${eq.spec} ${eq.acceptanceRule}`.toLowerCase();
           if (!tokens.every((t) => hay.includes(t))) return false;
@@ -254,6 +317,10 @@ export function renderSpecs(container, state) {
   function renderKbResults() {
     const pane = document.getElementById('kb-results-pane');
     if (!pane) return;
+
+    const latestState = getState();
+    const deliveryStats = computeSystemDeliveryStats(floorItems, latestState.deliveryLogs);
+    const canLogDelivery = isAdmin || canEditFeature(latestState, 'diaryEdit') || canEditFeature(latestState, 'specsEdit');
 
     const currentFloorItems = floorItems.filter((eq) =>
       ui.kbFloor === 'ALL' ? true : (eq.floors && Number(eq.floors[ui.kbFloor] || 0) > 0)
@@ -268,6 +335,31 @@ export function renderSpecs(container, state) {
     }));
 
     pane.innerHTML = `
+      <div class="card" style="margin-bottom:10px;border-left:4px solid var(--status-green);padding:12px 14px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <div style="font-weight:800;font-size:0.92rem;color:var(--brand-navy);">
+              📦 實際進貨數量與進度總覽（整體進貨比：<span class="mono" style="color:var(--status-green);">${deliveryStats.overallPct.toFixed(1)}%</span> ｜ 已登記 ${deliveryStats.deliveredItemCount} / ${deliveryStats.totalItemCount} 項）
+            </div>
+            <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px;">
+              現場工程師可直接勾選已進貨、輸入實際進貨數量與進貨日期，系統自動彙算各系統進貨比例並連動「計價比例」進行差異比智能診斷。
+            </div>
+          </div>
+          <div class="chips-row no-print">
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'ALL' ? 'active' : ''}" data-dl-filter="ALL">全部項目</button>
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'DELIVERED' ? 'active' : ''}" data-dl-filter="DELIVERED">✅ 已進貨 (${deliveryStats.deliveredItemCount})</button>
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'UNDELIVERED' ? 'active' : ''}" data-dl-filter="UNDELIVERED">⏳ 未進貨 (${Math.max(0, deliveryStats.totalItemCount - deliveryStats.deliveredItemCount)})</button>
+          </div>
+        </div>
+        <div class="chips-row scroll-strip" style="margin-top:8px;">
+          ${deliveryStats.bySystem.map((s) => `
+            <span class="pill ${s.pct > 0 ? 'pill-green' : 'pill-gray'} mono" style="font-size:0.74rem;">
+              ${escapeHtml(s.system)}：${s.pct.toFixed(1)}% (${s.deliveredItemCount}/${s.itemCount})
+            </span>
+          `).join('')}
+        </div>
+      </div>
+
       <div class="chips-row scroll-strip" style="margin-bottom:10px;">
         <button type="button" class="chip-btn ${ui.kbSystem === 'ALL' ? 'active' : ''}" data-kb-sys="ALL">
           全部系統 (${currentFloorItems.length})
@@ -295,7 +387,7 @@ export function renderSpecs(container, state) {
             <button type="button" class="btn btn-sm btn-success" id="btn-kb-xlsx">📊 匯出${ui.kbFloor === 'ALL' ? '全棟' : escapeHtml(ui.kbFloor)}清冊</button>
             ${isAdmin
               ? `<button type="button" class="btn btn-sm btn-primary" id="btn-kb-add">＋ 新增項目</button>`
-              : `<span class="pill pill-gray">🔒 唯讀知識庫（僅管理者可改）</span>`}
+              : `<span class="pill pill-gray">🔒 成本規格唯讀（進貨數量可登記）</span>`}
           </div>
         </div>
 
@@ -307,13 +399,16 @@ export function renderSpecs(container, state) {
                   <th>系統 / 分類</th>
                   <th>設備・管材核定規格＆定量驗收基準</th>
                   <th>${ui.kbFloor === 'ALL' ? '樓層分布摘要' : `${escapeHtml(ui.kbFloor)} 數量`}</th>
-                  <th>全棟 100R2 總量</th>
+                  <th>成本總量</th>
+                  <th>📦 實際進貨登記（數量 / 日期 / %）</th>
                   <th class="no-print">查核與明細</th>
                 </tr>
               </thead>
               <tbody>
                 ${shown.length ? shown.map((eq) => {
                   const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
+                  const dl = getDeliveryRecord(eq);
+                  const pillCls = dl.pct >= 100 ? 'pill-green' : (dl.pct > 0 ? 'pill-amber' : 'pill-gray');
                   return `
                     <tr>
                       <td>
@@ -321,19 +416,32 @@ export function renderSpecs(container, state) {
                         <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(eq.category)}</div>
                         <div style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(eq.subSystem)}</div>
                       </td>
-                      <td style="max-width:360px;">
+                      <td style="max-width:320px;">
                         <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">${escapeHtml(eq.spec || eq.name)}</div>
                         <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">驗收：${escapeHtml(eq.acceptanceRule)}</div>
                         ${eq.measureUnit ? `<div class="mono" style="font-size:0.73rem;color:var(--brand-ark-dark);margin-top:2px;">容許值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
                       </td>
                       <td>
                         ${ui.kbFloor === 'ALL'
-                          ? `<div style="font-size:0.8rem;max-width:220px;">${escapeHtml(eq.floorSummary)}</div>`
+                          ? `<div style="font-size:0.8rem;max-width:200px;">${escapeHtml(eq.floorSummary)}</div>`
                           : `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${flQty} ${escapeHtml(eq.unit)}</span>`}
                       </td>
                       <td class="mono">
                         <strong>${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
-                        ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生</div>` : ''}
+                        ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生 (合計 ${dl.costQty})</div>` : ''}
+                      </td>
+                      <td class="no-print" style="min-width:210px;">
+                        <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+                          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.78rem;font-weight:700;cursor:pointer;">
+                            <input type="checkbox" data-dl-chk="${escapeHtml(eq.id)}" ${dl.checked ? 'checked' : ''} ${canLogDelivery ? '' : 'disabled'} />
+                            已進貨
+                          </label>
+                          <span class="pill ${pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.74rem;font-weight:800;">${dl.pct}%</span>
+                        </div>
+                        <div style="display:flex;gap:5px;align-items:center;">
+                          <input type="number" min="0" step="any" class="form-control mono" style="width:82px;padding:3px 6px;font-size:0.78rem;" placeholder="進貨量" value="${dl.deliveredQty || ''}" data-dl-qty="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                          <input type="date" class="form-control mono" style="width:126px;padding:3px 6px;font-size:0.75rem;" value="${escapeHtml(dl.deliveryDate)}" data-dl-date="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                        </div>
                       </td>
                       <td class="no-print">
                         <div class="chips-row">
@@ -344,7 +452,7 @@ export function renderSpecs(container, state) {
                       </td>
                     </tr>
                   `;
-                }).join('') : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
+                }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -354,6 +462,8 @@ export function renderSpecs(container, state) {
           <div class="m-card-list">
             ${shown.length ? shown.map((eq) => {
               const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
+              const dl = getDeliveryRecord(eq);
+              const pillCls = dl.pct >= 100 ? 'pill-green' : (dl.pct > 0 ? 'pill-amber' : 'pill-gray');
               return `
                 <article class="m-card m-accent-ark">
                   <div class="m-card-head">
@@ -363,7 +473,7 @@ export function renderSpecs(container, state) {
                     </div>
                     ${ui.kbFloor !== 'ALL'
                       ? `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${escapeHtml(ui.kbFloor)}：${flQty} ${escapeHtml(eq.unit)}</span>`
-                      : `<span class="pill pill-gray mono">全棟 ${eq.qty100R2} ${escapeHtml(eq.unit)}</span>`}
+                      : `<span class="pill pill-gray mono">成本 ${dl.costQty} ${escapeHtml(eq.unit)}</span>`}
                   </div>
                   <div class="m-card-title">${escapeHtml(eq.spec || eq.name)}</div>
                   <div class="m-card-meta" style="margin-top:4px;">
@@ -374,6 +484,19 @@ export function renderSpecs(container, state) {
                   <div class="m-card-rule">
                     <strong>驗收：</strong>${escapeHtml(eq.acceptanceRule)}
                     ${eq.measureUnit ? `<div class="mono" style="margin-top:3px;color:var(--brand-ark-dark);font-weight:700;">標準值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
+                  </div>
+                  <div class="no-print" style="margin-top:8px;padding:8px;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                      <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:800;color:var(--brand-navy);">
+                        <input type="checkbox" data-dl-chk="${escapeHtml(eq.id)}" ${dl.checked ? 'checked' : ''} ${canLogDelivery ? '' : 'disabled'} />
+                        📦 已全數進貨
+                      </label>
+                      <span class="pill ${pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.78rem;font-weight:800;">進貨 ${dl.pct}%</span>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                      <input type="number" min="0" step="any" class="form-control mono" placeholder="已進貨數量" value="${dl.deliveredQty || ''}" data-dl-qty="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                      <input type="date" class="form-control mono" value="${escapeHtml(dl.deliveryDate)}" data-dl-date="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                    </div>
                   </div>
                   <div class="m-card-actions no-print">
                     <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
@@ -393,6 +516,37 @@ export function renderSpecs(container, state) {
         ` : ''}
       </div>
     `;
+
+    pane.querySelectorAll('[data-dl-filter]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.kbDeliveryFilter = b.dataset.dlFilter;
+        ui.kbShowAll = false;
+        renderKbResults();
+      });
+    });
+
+    pane.querySelectorAll('[data-dl-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        updateDeliveryLog(chk.dataset.dlChk, { checked: chk.checked });
+        toast(chk.checked ? '已登記全數進貨' : '已取消全數進貨勾選', 'success');
+        renderKbResults();
+      });
+    });
+
+    pane.querySelectorAll('[data-dl-qty]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        updateDeliveryLog(inp.dataset.dlQty, { deliveredQty: inp.value === '' ? 0 : Number(inp.value) });
+        toast('已更新實際進貨數量', 'success');
+        renderKbResults();
+      });
+    });
+
+    pane.querySelectorAll('[data-dl-date]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        updateDeliveryLog(inp.dataset.dlDate, { deliveryDate: inp.value });
+        toast('已更新進貨日期', 'success');
+      });
+    });
 
     pane.querySelectorAll('[data-kb-sys]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -435,12 +589,15 @@ export function renderSpecs(container, state) {
     document.getElementById('btn-kb-xlsx')?.addEventListener('click', () => {
       const targetLabel = ui.kbFloor === 'ALL' ? '全棟' : ui.kbFloor;
       const rows = [
-        ['ID', '系統', '分項工程', '分類', '設備管材規格', ui.kbFloor === 'ALL' ? '樓層分布' : `${ui.kbFloor}數量`, '全棟100R2數量', '新增衍生', '單位', '定量驗收標準', 'Min', 'Max', '量測單位'],
-        ...filtered.map((eq) => [
-          eq.id, eq.system, eq.subSystem, eq.category, eq.spec || eq.name,
-          ui.kbFloor === 'ALL' ? eq.floorSummary : (eq.floors?.[ui.kbFloor] || 0),
-          eq.qty100R2, eq.qtyAdd, eq.unit, eq.acceptanceRule, eq.minVal, eq.maxVal, eq.measureUnit
-        ])
+        ['ID', '系統', '分項工程', '分類', '設備管材規格', ui.kbFloor === 'ALL' ? '樓層分布' : `${ui.kbFloor}數量`, '全棟100R2數量', '新增衍生', '成本總量', '已進貨數量', '進貨比例%', '進貨日期', '單位', '定量驗收標準', 'Min', 'Max', '量測單位'],
+        ...filtered.map((eq) => {
+          const dl = getDeliveryRecord(eq);
+          return [
+            eq.id, eq.system, eq.subSystem, eq.category, eq.spec || eq.name,
+            ui.kbFloor === 'ALL' ? eq.floorSummary : (eq.floors?.[ui.kbFloor] || 0),
+            eq.qty100R2, eq.qtyAdd, dl.costQty, dl.deliveredQty, dl.pct, dl.deliveryDate, eq.unit, eq.acceptanceRule, eq.minVal, eq.maxVal, eq.measureUnit
+          ];
+        })
       ];
       exportWorkbook([{ name: `${targetLabel}設備知識庫`, rows }], `YKE_台北富邦Y2225701_${targetLabel}設備知識庫_${todayIso()}.xlsx`);
     });

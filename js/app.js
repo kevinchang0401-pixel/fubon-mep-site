@@ -23,6 +23,7 @@ import { renderQa } from './pages/qa.js';
 import { renderSubmittals } from './pages/submittals.js';
 import { renderBlockers, isBlockerClosed } from './pages/blockers.js';
 import { renderBilling } from './pages/billing.js';
+import { renderVendorBilling } from './pages/vendor-billing.js';
 import { renderCommandHub } from './pages/command-hub.js';
 import { computeBillingSummary } from './billing-engine.js';
 
@@ -38,6 +39,7 @@ const ROUTE_HANDLERS = {
   '/submittals': renderSubmittals,
   '/diary': renderDiary,
   '/billing': renderBilling,
+  '/vendor-billing': renderVendorBilling,
   '/self-check': renderSelfCheck,
   '/qa': renderQa,
   '/inspect': renderInspect,
@@ -80,7 +82,13 @@ function applyRoutePermissionGuard(main, routePath, state) {
     el.closest('.filter-toolbar') ||
     el.closest('.tabs-bar') ||
     /^(flt-|photo-flt-|mtx-|cal-flt|doc-|spec-|search|filter)/i.test(el.id || '') ||
-    el.dataset?.filter !== undefined
+    el.dataset?.filter !== undefined ||
+    el.dataset?.dlFilter !== undefined ||
+    (canEditFeature(state, 'diaryEdit') && (
+      el.dataset?.dlChk !== undefined ||
+      el.dataset?.dlQty !== undefined ||
+      el.dataset?.dlDate !== undefined
+    ))
   );
 
   main.querySelectorAll('input, select, textarea').forEach((el) => {

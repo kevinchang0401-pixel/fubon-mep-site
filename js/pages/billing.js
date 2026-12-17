@@ -2,7 +2,8 @@ import { getState, saveState, canEditFeature } from '../storage.js';
 import { saveBillingToCloud, syncFromCloud } from '../api.js';
 import {
   BILLING_STATUSES, BILLING_PALETTE_ORDER,
-  computeItemMetrics, computeBillingSummary, parseBillingXlsxFile, isFeeItem
+  computeItemMetrics, computeBillingSummary, parseBillingXlsxFile, isFeeItem,
+  computeSystemDeliveryStats
 } from '../billing-engine.js';
 import { escapeHtml, toast, exportWorkbook, todayIso } from '../utils.js';
 import { openUnlockModal, openSyncGuideModal } from '../app.js';
@@ -67,6 +68,24 @@ export function renderBilling(container, state) {
   const activeBrush = BILLING_STATUSES[ui.brush] || BILLING_STATUSES.current;
   const planMonths = summary.planMonths;
   const diffSign = summary.planVsActualDiffPct >= 0 ? '+' : '';
+  const deliveryStats = computeSystemDeliveryStats(state.floorEquipment, state.deliveryLogs);
+  const varianceRows = deliveryStats.bySystem.map((s) => {
+    const matched = summary.majorBreakdown.filter((mj) => s.majorHints.some((h) => mj.majorName.includes(h)));
+    const wSum = matched.reduce((acc, mj) => acc + mj.weightPct, 0);
+    const billedSum = matched.reduce((acc, mj) => acc + mj.prevPct + mj.currentPct, 0);
+    const billingPct = wSum > 0 ? Number(((billedSum / wSum) * 100).toFixed(2)) : 0;
+    const diffPct = Number((billingPct - s.pct).toFixed(2));
+    let badge = { cls: 'pill-green', text: `🟢 同步 (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%)` };
+    if (s.pct === 0 && billingPct === 0) {
+      badge = { cls: 'pill-gray', text: '⚪ 尚未進貨/計價' };
+    } else if (diffPct > 15) {
+      badge = { cls: 'pill-red', text: `🔴 計價超前進貨 (+${diffPct.toFixed(1)}%)` };
+    } else if (diffPct < -15) {
+      badge = { cls: 'pill-amber', text: `🟡 已進貨待請款 (${diffPct.toFixed(1)}%)` };
+    }
+    return { ...s, billingPct, diffPct, badge };
+  });
+  const overallVarDiff = Number(((summary.cumWithCurrentPct || 0) - deliveryStats.overallPct).toFixed(2));
 
   const majors = [];
   const seenMj = new Set();
@@ -170,6 +189,50 @@ export function renderBilling(container, state) {
         }).join('')}
       </div>
     </div>
+
+    <details class="card" style="margin-bottom:8px;border-left:4px solid #6366f1;" id="billing-delivery-variance-card">
+      <summary style="padding:8px 12px;cursor:pointer;font-weight:800;font-size:0.84rem;color:var(--brand-navy);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;list-style:none;">
+        <span>🔍 計價 / 進貨差異比智能診斷（點擊展開各系統對比）</span>
+        <span class="mono" style="font-size:0.78rem;">
+          整體進貨 <strong style="color:var(--status-green);">${deliveryStats.overallPct.toFixed(1)}%</strong>
+          vs 累計計價 <strong style="color:var(--brand-navy);">${(summary.cumWithCurrentPct || 0).toFixed(1)}%</strong>
+          ｜ 差異 <strong style="color:${overallVarDiff > 15 ? '#dc2626' : (overallVarDiff < -15 ? '#d97706' : '#059669')};">${overallVarDiff >= 0 ? '+' : ''}${overallVarDiff.toFixed(1)}%</strong>
+        </span>
+      </summary>
+      <div class="card-body" style="padding:8px 12px;border-top:1px solid var(--border);">
+        <div style="font-size:0.74rem;color:var(--text-secondary);margin-bottom:8px;">
+          自動比對「設備知識庫（成本數量實際進貨 %）」與「工程計價系統大項完成度 %」，即時發現計價超前進貨或已進貨尚未請款項目。
+        </div>
+        <div class="table-scroll-wrap" style="border:none;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>系統</th>
+                <th>已登記進貨項數</th>
+                <th>實際進貨比 %</th>
+                <th>計價完成度 %</th>
+                <th>差異比 (計價−進貨)</th>
+                <th>智能診斷</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${varianceRows.map((vr) => `
+                <tr>
+                  <td><strong>${escapeHtml(vr.system)}</strong></td>
+                  <td class="mono">${vr.deliveredItemCount} / ${vr.itemCount}</td>
+                  <td class="mono"><strong>${vr.pct.toFixed(1)}%</strong></td>
+                  <td class="mono"><strong>${vr.billingPct.toFixed(1)}%</strong></td>
+                  <td class="mono" style="color:${vr.diffPct > 15 ? '#dc2626' : (vr.diffPct < -15 ? '#d97706' : '#059669')};font-weight:800;">
+                    ${vr.diffPct >= 0 ? '+' : ''}${vr.diffPct.toFixed(1)}%
+                  </td>
+                  <td><span class="pill ${vr.badge.cls}" style="font-size:0.73rem;">${escapeHtml(vr.badge.text)}</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
 
     <div id="billing-sticky-dock" class="billing-sticky-dock">
       <section class="kpi-grid" style="margin-bottom:5px;gap:6px;">
