@@ -274,6 +274,7 @@ export function renderTracker(container, state) {
             ${(ui.ownerFilter !== 'ALL' || ui.systemFilter !== 'ALL' || ui.deptFilter !== 'ALL' || ui.search) ? `<button type="button" class="btn btn-sm" id="btn-td-reset">↺ 重設篩選</button>` : ''}
           </div>
           <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-td-add">＋ 新增待辦</button>
             ${closedCount > 0 ? `<button type="button" class="btn btn-sm" id="btn-td-purge-closed" title="立即清理已結案項目（系統亦會於結案滿 1 天自動清理）">🧹 清理已結案 (${closedCount})</button>` : ''}
             <button type="button" class="btn btn-sm btn-success" id="btn-td-xlsx">📊 匯出待辦 Excel (${filtered.length}筆)</button>
           </div>
@@ -486,6 +487,108 @@ export function renderTracker(container, state) {
         toast('尚有待補傳的結案項目，待同步完成後即可清理', 'info');
       }
       renderTracker(container, getState());
+    });
+    document.getElementById('btn-td-add')?.addEventListener('click', () => {
+      const deptOpts = Array.from(new Set([...depts, 'YKE工務', '業主/顧問', '協力廠商', '設計/BIM']));
+      const sysOpts = Array.from(new Set([...sysList.map((s) => s.name), '電力系統', '空調排煙', '消防系統', '給排水', '弱電監控', '綜合']));
+      const ownerDatalist = activeOwnerList.map((o) => `<option value="${escapeHtml(o.name)}"></option>`).join('');
+      openModal({
+        title: '＋ 新增個人／現場待辦事項',
+        maxWidth: '560px',
+        bodyHtml: `
+          <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+            <div class="field">
+              <label for="td-new-owner">主辦人 / 負責人員 *</label>
+              <input id="td-new-owner" class="input" list="td-owner-suggestions" placeholder="輸入或選擇主辦人" value="${escapeHtml(state.settings?.userName || '')}" />
+              <datalist id="td-owner-suggestions">${ownerDatalist}</datalist>
+            </div>
+            <div class="field">
+              <label for="td-new-dept">單位類別</label>
+              <select id="td-new-dept" class="select">
+                ${deptOpts.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="td-new-sys">系統群組</label>
+              <select id="td-new-sys" class="select">
+                ${sysOpts.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="td-new-date">提出日期</label>
+              <input id="td-new-date" type="date" class="input mono" value="${todayIso()}" />
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label for="td-new-vendor">關聯廠商 / 樓層區域（選填）</label>
+            <input id="td-new-vendor" class="input" placeholder="例如：海達 / 15F 核心區" />
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label for="td-new-title">待辦事項內容 / 追蹤議題 *</label>
+            <textarea id="td-new-title" class="textarea" rows="3" placeholder="請輸入待辦事項內容..."></textarea>
+          </div>
+          <div class="field">
+            <label for="td-new-note">目前進度 / 備註（選填）</label>
+            <input id="td-new-note" class="input" placeholder="例如：待廠商明日進場確認" />
+          </div>
+        `,
+        footerHtml: `
+          <button type="button" class="btn" id="td-new-cancel">取消</button>
+          <button type="button" class="btn btn-primary" id="td-new-save">💾 新增並同步</button>
+        `,
+        onMount: () => {
+          document.getElementById('td-new-cancel')?.addEventListener('click', closeModal);
+          document.getElementById('td-new-save')?.addEventListener('click', async () => {
+            const owner = document.getElementById('td-new-owner').value.trim();
+            const title = document.getElementById('td-new-title').value.trim();
+            if (!owner || !title) {
+              toast('請填寫「主辦人」與「待辦事項內容」', 'warning');
+              return;
+            }
+            const dept = document.getElementById('td-new-dept').value || 'YKE工務';
+            const systemGroup = document.getElementById('td-new-sys').value || '綜合';
+            const raiseDate = (document.getElementById('td-new-date').value || todayIso()).replace(/-/g, '/');
+            const vendor = document.getElementById('td-new-vendor').value.trim();
+            const latestUpdate = document.getElementById('td-new-note').value.trim();
+            const who = state.settings?.userName || owner;
+            const newTodo = {
+              id: `TD-${Date.now()}`,
+              dept,
+              owner,
+              systemGroup,
+              vendor,
+              raiseDate,
+              title,
+              overdueDays: 0,
+              status: '進行中',
+              latestUpdate,
+              closedAt: '',
+              updatedBy: who,
+              syncState: 'pending'
+            };
+            saveState((prev) => ({
+              ...prev,
+              todos: [newTodo, ...(prev.todos || [])]
+            }), 'todo-add');
+            ui.statusFilter = 'ACTIVE';
+            closeModal();
+            renderTracker(container, getState());
+            toast('已新增待辦事項，正在同步試算表...', 'info', 2200);
+            const res = await postToGas({ action: 'updateTodoStatus', todo: newTodo });
+            if (res.ok) {
+              saveState((prev) => ({
+                ...prev,
+                todos: (prev.todos || []).map((x) => (x.id === newTodo.id ? { ...x, syncState: 'synced' } : x))
+              }), 'todo-add-sync');
+              renderTracker(container, getState());
+              toast('✅ 已新增並同步至 Google 試算表', 'success');
+            } else {
+              renderTracker(container, getState());
+              toast('已新增於本機（若試算表未連線將自動補傳）', 'info');
+            }
+          });
+        }
+      });
     });
     document.getElementById('btn-td-more')?.addEventListener('click', () => { ui.visibleLimit += 60; renderTracker(container, getState()); });
 

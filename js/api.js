@@ -281,9 +281,14 @@ export async function syncFromCloud({ nocache = false } = {}) {
             }
           }
         });
-        next.todos = data.todos.map((t) => {
+        const cloudIds = new Set();
+        const cloudKeys = new Set();
+        const mappedCloud = data.todos.map((t) => {
+          const idStr = String(t.id || '').trim();
           const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
-          const pendingOv = pendingById.get(String(t.id || '').trim()) || pendingByKey.get(nk);
+          if (idStr) cloudIds.add(idStr);
+          if (nk) cloudKeys.add(nk);
+          const pendingOv = pendingById.get(idStr) || pendingByKey.get(nk);
           if (pendingOv) {
             return {
               ...t,
@@ -297,6 +302,13 @@ export async function syncFromCloud({ nocache = false } = {}) {
           }
           return { ...t, overdueDays: Number(t.overdueDays || 0), syncState: 'synced' };
         });
+        const localOnly = (prev.todos || []).filter((t) => {
+          const idStr = String(t.id || '').trim();
+          const nk = `${t.owner || ''}|${t.title || ''}`.replace(/\s+/g, '');
+          if (cloudIds.has(idStr) || cloudKeys.has(nk)) return false;
+          return idStr.startsWith('TD-') || t.syncState === 'pending' || (t.updatedBy && !String(t.updatedBy).includes('Gmail') && t.updatedBy !== '系統彙整');
+        });
+        next.todos = [...localOnly, ...mappedCloud];
       }
       if (Array.isArray(data.groupUpdates) && data.groupUpdates.length) {
         next.groupUpdates = data.groupUpdates;
