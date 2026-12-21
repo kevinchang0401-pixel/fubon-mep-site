@@ -139,8 +139,8 @@ export function renderCommandHub(container, state) {
   // Live metrics from existing site modules
   const boardRows = state.boardRows || [];
   const basementRows = state.basementRows || [];
-  const greenCount = boardRows.filter((r) => getStatusLight(r['目前現況']) === 'green').length;
-  const redCount = boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
+  const greenCount = boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'green').length;
+  const redCount = boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'red').length;
   const photoCount = [...boardRows, ...basementRows].filter((r) => Boolean(r['照片連結'])).length;
   const activeTodos = (state.todos || []).filter((t) => t.status !== '已結案').length;
   const openBlockers = (state.blockers || []).filter((b) => !isBlockerClosed(b)).length;

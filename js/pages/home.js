@@ -116,8 +116,8 @@ function render14DayLaborTrendSvg(days) {
 export function renderHome(container, state) {
   const tplMeta = getTemplateMeta(state.settings.activeTemplate);
   const totalBoard = state.boardRows.length || 1;
-  const greenCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'green').length;
-  const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
+  const greenCount = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'green').length;
+  const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'red').length;
   const photoCount = state.boardRows.filter((r) => r['照片連結']).length + state.basementRows.filter((b) => b['照片連結']).length;
   const mepProgress = Math.round((state.boardRows.filter((r) => /已完工|待查驗|油漆/.test(r['目前現況'] || '')).length / totalBoard) * 100);
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;

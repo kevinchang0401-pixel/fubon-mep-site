@@ -9,7 +9,7 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v4.6.6'
+  version: 'v4.6.7'
 };
 
 export function isPublicBoardOnly() {
@@ -32,38 +32,124 @@ export const BOARD_FLOORS = [
 ];
 
 export const BOARD_STATUS_OPTIONS = [
-  '排程待進場',
-  '未進場',
-  '單面板未完成',
-  '機電配管',
-  '機電配管中',
-  '機電配管未完成',
-  '待查驗',
-  '油漆未完成',
-  '介面卡關',
-  '待釐清',
-  '已完工'
+  '輕隔間(單面板)-未完成',
+  '輕隔間(單面板)-進行中',
+  '輕隔間(單面板)-已完成',
+  '輕隔間(單面板)-查驗',
+  '機電配管-未完成',
+  '機電配管-進行中',
+  '機電配管-已完成',
+  '機電配管-查驗',
+  '雙面板-未完成',
+  '雙面板-進行中',
+  '雙面板-已完成',
+  '雙面板-查驗',
+  '油漆-未完成',
+  '油漆-進行中',
+  '油漆-已完成',
+  '油漆-查驗',
+  '全區已完工'
 ];
 
 export const BASEMENT_STATUS_OPTIONS = [
   '未移交',
-  '排程待移交',
-  '油漆未完成',
-  '油漆完成',
-  '機電配管',
-  '機電配管中',
-  '介面卡關',
-  '待查驗',
-  '已完工'
+  ...BOARD_STATUS_OPTIONS
 ];
 
-export function getStatusLight(status) {
+function parseSingleDateToken(token, refYear, refMonth) {
+  const full = token.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (full) {
+    return new Date(Number(full[1]), Number(full[2]) - 1, Number(full[3]));
+  }
+  const md = token.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+  if (md) {
+    const m = Number(md[1]);
+    const d = Number(md[2]);
+    let y = refYear;
+    if (refMonth >= 11 && m <= 2) y = refYear + 1;
+    else if (refMonth <= 2 && m >= 11) y = refYear - 1;
+    return new Date(y, m - 1, d);
+  }
+  return null;
+}
+
+export function parseScheduleDateRange(dateStr, refDate = new Date()) {
+  const raw = String(dateStr || '').trim();
+  if (!raw) return null;
+  const tokens = raw.match(/\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{1,2}/g);
+  if (!tokens || !tokens.length) return null;
+  const refYear = refDate.getFullYear();
+  const refMonth = refDate.getMonth() + 1;
+  const start = parseSingleDateToken(tokens[0], refYear, refMonth);
+  const end = tokens.length > 1 ? parseSingleDateToken(tokens[tokens.length - 1], refYear, refMonth) : start;
+  if (!start || !end) return null;
+  if (end < start && !/\d{4}/.test(tokens[tokens.length - 1])) {
+    end.setFullYear(end.getFullYear() + 1);
+  }
+  return { start, end, raw };
+}
+
+function getRelevantScheduleForStatus(status, row) {
+  if (!row || typeof row !== 'object') return '';
   const s = String(status || '').trim();
-  if (!s) return 'gray';
-  if (/(已完工|油漆完成|配管已完成|合格|OK|結案)/.test(s)) return 'green';
-  if (/(卡關|待釐清|漏水|阻塞|缺失|Delay|異常|修改中)/.test(s)) return 'red';
-  if (/(配管|待查驗|單面板未完成|油漆未完成|試壓中|施作中)/.test(s)) return 'amber';
-  return 'gray';
+  if (/輕隔間|單面板/.test(s)) return row['達欣單面板'] || '';
+  if (/機電配管|配管/.test(s)) return row['洋基機電配管'] || '';
+  if (/雙面板/.test(s)) return row['達欣雙面板'] || '';
+  if (/油漆/.test(s)) return row['達欣油漆'] || '';
+  return row['土建移交時間'] || row['達欣油漆'] || row['達欣雙面板'] || row['洋基機電配管'] || row['達欣單面板'] || '';
+}
+
+export function getStatusLightDetail(status, row = null, refDate = new Date()) {
+  const s = String(status || '').trim();
+  if (!s) return { light: 'gray', reason: '未設定' };
+
+  if (/(卡關|待釐清|漏水|阻塞|缺失|Delay|異常|修改中)/.test(s)) {
+    return { light: 'red', reason: '異常卡關' };
+  }
+  if (/(全區已完工|已完工|油漆完成|配管已完成|合格|OK|結案|-已完成)/.test(s)) {
+    return { light: 'green', reason: '已完成' };
+  }
+
+  const today = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
+  const schedStr = getRelevantScheduleForStatus(s, row);
+  const range = parseScheduleDateRange(schedStr, today);
+
+  if (/-查驗|待查驗/.test(s)) {
+    if (range && today > range.end) {
+      return { light: 'red', reason: `逾期未完成查驗 (${range.raw})` };
+    }
+    return { light: 'amber', reason: range ? `查驗中 (${range.raw})` : '查驗中' };
+  }
+
+  if (/(-進行中|試壓中|施作中|單面板未完成|油漆未完成|機電配管中|機電配管未完成|^機電配管$)/.test(s)) {
+    if (range && today > range.end) {
+      return { light: 'red', reason: `逾期未完工 (${range.raw})` };
+    }
+    return { light: 'amber', reason: range ? `進行中 (${range.raw})` : '進行中' };
+  }
+
+  if (/(-未完成|排程待進場|未進場|未移交|排程待移交)/.test(s)) {
+    if (range && today > range.end) {
+      return { light: 'red', reason: `已逾排程未完成 (${range.raw})` };
+    }
+    if (range && today >= range.start) {
+      return { light: 'amber', reason: `已屆排程期間 (${range.raw})` };
+    }
+    return { light: 'gray', reason: range ? `排程未到期 (${range.raw})` : '未開始' };
+  }
+
+  if (/(配管|查驗|進行中|未完成)/.test(s)) {
+    if (range && today > range.end) {
+      return { light: 'red', reason: `逾期 (${range.raw})` };
+    }
+    return { light: 'amber', reason: '進行中' };
+  }
+
+  return { light: 'gray', reason: '排程待進場' };
+}
+
+export function getStatusLight(status, row = null) {
+  return getStatusLightDetail(status, row).light;
 }
 
 export function getLightBadgeClass(light) {

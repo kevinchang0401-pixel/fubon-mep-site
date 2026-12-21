@@ -312,7 +312,7 @@ function queryKnowledgeBase(query, state, catFilter = 'ALL') {
       ...state.basementRows.map((b) => ({ ...b, '分區': '地下室/機房', _src: '地下室看板' }))
     ]
       .filter((r) => {
-        if (/紅燈|卡關|漏水|滲水/.test(q) && getStatusLight(r['目前現況']) !== 'red' && !String(r['備註'] || '').includes('漏')) {
+        if (/紅燈|卡關|漏水|滲水/.test(q) && getStatusLight(r['目前現況'], r) !== 'red' && !String(r['備註'] || '').includes('漏')) {
           return false;
         }
         if (tok.floorToken) return matchFloor(r['樓層'], tok.floorToken);

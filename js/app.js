@@ -142,7 +142,7 @@ export function navigate(path) {
 }
 
 function getLiveBadges(state) {
-  const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red').length;
+  const redCount = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'red').length;
   const activeTodos = state.todos.filter((t) => t.status !== '已結案').length;
   const openNcr = state.defects.filter((d) => d.status !== '已改善').length;
   const urgentBlk = (state.blockers || []).filter((b) => !isBlockerClosed(b) && b.severity === '高').length;

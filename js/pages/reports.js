@@ -190,8 +190,8 @@ export function openEmailDispatchModal({ reportType = '工地綜合報表', subj
 }
 
 function generateReportArtifact(type, state) {
-  const redBoard = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red');
-  const greenBoard = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'green');
+  const redBoard = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'red');
+  const greenBoard = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'green');
   const openNcr = state.defects.filter((d) => d.status !== '已改善');
   const okPress = state.pressureMatrix.filter((p) => p.status === 'OK').length;
   const totalPress = state.pressureMatrix.length || 1;
@@ -233,8 +233,8 @@ function generateReportArtifact(type, state) {
   }
 
   if (type === 'board_issues') {
-    const issues = state.boardRows.filter((r) => ['red', 'amber'].includes(getStatusLight(r['目前現況'])));
-    const basementIssues = state.basementRows.filter((b) => getStatusLight(b['目前現況']) !== 'green');
+    const issues = state.boardRows.filter((r) => ['red', 'amber'].includes(getStatusLight(r['目前現況'], r)));
+    const basementIssues = state.basementRows.filter((b) => getStatusLight(b['目前現況'], b) !== 'green');
     return {
       title: '全棟紅黃燈介面卡關追蹤表 (27F–B5F)',
       subject: `【Y2225701 台北富邦機電】全棟紅黃燈與機房介面追蹤 (${todayIso()})`,

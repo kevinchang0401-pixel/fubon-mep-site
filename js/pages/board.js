@@ -1,6 +1,6 @@
 import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
-  getStatusLight, getLightBadgeClass, isPublicBoardOnly
+  getStatusLight, getStatusLightDetail, getLightBadgeClass, isPublicBoardOnly
 } from '../config.js';
 import { getState, saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
@@ -135,7 +135,7 @@ function openPhotoItemEditorModal(container, state, item) {
 
 function openReadOnlyDetailModal(item, isBasement = false) {
   if (!item) return;
-  const light = getStatusLight(item['目前現況']);
+  const light = getStatusLight(item['目前現況'], item);
   const hasImg = Boolean(item['照片連結']);
   const schedHtml = isBasement
     ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
@@ -184,7 +184,7 @@ function openPhotoLightboxModal(container, state, item) {
     return;
   }
   const isBasement = Boolean(item._isBasement);
-  const light = getStatusLight(item['目前現況']);
+  const light = getStatusLight(item['目前現況'], item);
   const schedHtml = isBasement
     ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
     : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 油漆：${escapeHtml(item['達欣油漆'] || '-')}`;
@@ -338,7 +338,7 @@ function openPhotoPdfExportModal(state) {
       return false;
     }
     if (!matchPhotoArea(p, flt.area)) return false;
-    if (flt.light !== 'ALL' && getStatusLight(p['目前現況']) !== flt.light) return false;
+    if (flt.light !== 'ALL' && getStatusLight(p['目前現況'], p) !== flt.light) return false;
     return true;
   });
 
@@ -458,7 +458,7 @@ function getFilteredBoardRows(state) {
   return state.boardRows.filter((r) => {
     if (ui.filterFloor !== 'ALL' && r['樓層'] !== ui.filterFloor) return false;
     if (ui.filterZone !== 'ALL' && r['分區'] !== ui.filterZone) return false;
-    if (ui.filterLight !== 'ALL' && getStatusLight(r['目前現況']) !== ui.filterLight) return false;
+    if (ui.filterLight !== 'ALL' && getStatusLight(r['目前現況'], r) !== ui.filterLight) return false;
     if (ui.onlyWithPhoto && !r['照片連結']) return false;
     if (ui.searchQuery) {
       const q = ui.searchQuery.toLowerCase();
@@ -473,7 +473,8 @@ function renderEditorCardHtml(row, state, isBasement = false) {
   if (!row) {
     return `<div class="card editor-card"><div class="card-body"><p style="color:var(--text-muted);margin:0;">請點選左側矩陣中的任一格樓層區域以檢視或更新現況。</p></div></div>`;
   }
-  const light = getStatusLight(row['目前現況']);
+  const lightDetail = getStatusLightDetail(row['目前現況'], row);
+  const light = lightDetail.light;
   const statusOptions = isBasement ? BASEMENT_STATUS_OPTIONS : BOARD_STATUS_OPTIONS;
   const adminUnlocked = state.settings.isAdminUnlocked;
   const photoSrc = ui.pendingPhotoBase64 || row['照片連結'] || '';
@@ -483,7 +484,7 @@ function renderEditorCardHtml(row, state, isBasement = false) {
       <div class="card-header">
         <div>
           <h3 class="card-title">${escapeHtml(row['樓層'])} ${escapeHtml(row['區域'])}</h3>
-          <div style="font-size:0.75rem;color:var(--text-muted);">${isBasement ? '地下室／機房設備區' : escapeHtml(row['分區'])}</div>
+          <div style="font-size:0.75rem;color:var(--text-muted);">${isBasement ? '地下室／機房設備區' : escapeHtml(row['分區'])} · ${escapeHtml(lightDetail.reason)}</div>
         </div>
         <span class="pill ${getLightBadgeClass(light)}">${escapeHtml(row['目前現況'] || '未設定')}</span>
       </div>
@@ -724,9 +725,9 @@ function getCurrentStateSafe() {
 }
 
 function buildBoardReportHtml(state) {
-  const redRows = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'red');
-  const amberRows = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'amber');
-  const greenCount = state.boardRows.filter((r) => getStatusLight(r['目前現況']) === 'green').length;
+  const redRows = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'red');
+  const amberRows = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'amber');
+  const greenCount = state.boardRows.filter((r) => getStatusLight(r['目前現況'], r) === 'green').length;
   const rowsHtml = [...redRows, ...amberRows.slice(0, 20)].map((r) => `
     <tr>
       <td>${escapeHtml(r['樓層'])}</td>
@@ -759,7 +760,7 @@ export function renderBoard(container, state) {
   const total = state.boardRows.length || 1;
   const counts = { green: 0, amber: 0, red: 0, gray: 0 };
   state.boardRows.forEach((r) => {
-    counts[getStatusLight(r['目前現況'])] += 1;
+    counts[getStatusLight(r['目前現況'], r)] += 1;
   });
   const mepPct = Math.round((state.boardRows.filter((r) => /已完工|待查驗|油漆/.test(r['目前現況'] || '')).length / total) * 100);
   const civilPct = Math.round((state.boardRows.filter((r) => /已完工|雙面板|油漆|機電配管中|待查驗/.test(r['目前現況'] || '')).length / total) * 100);
@@ -791,8 +792,8 @@ export function renderBoard(container, state) {
       <div class="floor-group-list">
         ${visibleFloors.map((fl) => {
           const flCells = dynamicCols.map((col) => cellMap.get(`${fl}|${col.zone}|${col.area}`)).filter(Boolean);
-          const flRed = flCells.filter((c) => getStatusLight(c['目前現況']) === 'red').length;
-          const flGreen = flCells.filter((c) => getStatusLight(c['目前現況']) === 'green').length;
+          const flRed = flCells.filter((c) => getStatusLight(c['目前現況'], c) === 'red').length;
+          const flGreen = flCells.filter((c) => getStatusLight(c['目前現況'], c) === 'green').length;
           return `
             <section class="floor-group-card">
               <div class="floor-group-head">
@@ -805,7 +806,7 @@ export function renderBoard(container, state) {
               <div class="floor-zone-grid">
                 ${flCells.map((cell) => {
                   const key = getCellKey(cell);
-                  const light = getStatusLight(cell['目前現況']);
+                  const light = getStatusLight(cell['目前現況'], cell);
                   const selected = !readOnly && key === ui.selectedKey ? 'selected' : '';
                   const lightBadgeCls = getLightBadgeClass(light);
                   return `
@@ -847,7 +848,7 @@ export function renderBoard(container, state) {
                   const cell = cellMap.get(`${fl}|${col.zone}|${col.area}`);
                   if (!cell) return `<td style="background:#f8fafc;color:#cbd5e1;text-align:center;">—</td>`;
                   const key = getCellKey(cell);
-                  const light = getStatusLight(cell['目前現況']);
+                  const light = getStatusLight(cell['目前現況'], cell);
                   const selected = key === ui.selectedKey ? 'selected' : '';
                   return `
                     <td class="matrix-cell light-${light} ${selected}" data-cell-key="${escapeHtml(key)}">
@@ -941,7 +942,7 @@ export function renderBoard(container, state) {
                 <tbody>
                   ${state.basementRows.map((b) => {
                     const key = `${b['樓層']}|${b['區域']}`;
-                    const light = getStatusLight(b['目前現況']);
+                    const light = getStatusLight(b['目前現況'], b);
                     const isSel = !readOnly && key === ui.selectedBasementKey;
                     return `
                       <tr data-basement-key="${escapeHtml(key)}" style="cursor:pointer;${isSel ? 'background:#f0f9ff;' : ''}">
@@ -962,7 +963,7 @@ export function renderBoard(container, state) {
             <div class="m-card-list">
               ${state.basementRows.map((b) => {
                 const key = `${b['樓層']}|${b['區域']}`;
-                const light = getStatusLight(b['目前現況']);
+                const light = getStatusLight(b['目前現況'], b);
                 const accentCls = light === 'green' ? 'm-accent-green' : light === 'red' ? 'm-accent-red' : light === 'amber' ? 'm-accent-amber' : 'm-accent-ark';
                 return `
                   <button type="button" class="m-card ${accentCls}" data-basement-key="${escapeHtml(key)}" style="text-align:left;width:100%;cursor:pointer;">
@@ -1023,10 +1024,10 @@ export function renderBoard(container, state) {
     });
 
     const pCounts = { red: 0, amber: 0, green: 0, gray: 0 };
-    preLightItems.forEach((p) => { pCounts[getStatusLight(p['目前現況'])] += 1; });
+    preLightItems.forEach((p) => { pCounts[getStatusLight(p['目前現況'], p)] += 1; });
 
     var photoFilteredItems = preLightItems.filter((p) =>
-      ui.photoLight === 'ALL' || getStatusLight(p['目前現況']) === ui.photoLight
+      ui.photoLight === 'ALL' || getStatusLight(p['目前現況'], p) === ui.photoLight
     );
     const withImgCount = photoFilteredItems.filter((p) => p['照片連結']).length;
     const isDirtyFilter = ui.photoFloorGroup !== 'ALL' || ui.photoFloor !== 'ALL' || ui.photoArea !== 'ALL' || ui.photoLight !== 'ALL' || Boolean(ui.photoSearch) || !ui.photoOnlyWithImg;
@@ -1105,7 +1106,8 @@ export function renderBoard(container, state) {
           ${photoFilteredItems.length ? `
             <div class="photo-wall-grid">
               ${photoFilteredItems.map((p, idx) => {
-                const light = getStatusLight(p['目前現況']);
+                const lightDetail = getStatusLightDetail(p['目前現況'], p);
+                const light = lightDetail.light;
                 const hasImg = Boolean(p['照片連結']);
                 const schedHtml = p._isBasement
                   ? `土建移交：${escapeHtml(p['土建移交時間'] || '-')}`
@@ -1120,7 +1122,7 @@ export function renderBoard(container, state) {
                     <div class="p-body">
                       <div class="p-head">
                         <span>${escapeHtml(p['樓層'])} ${escapeHtml(p['區域'])}</span>
-                        <span class="pill ${getLightBadgeClass(light)}" style="font-size:0.72rem;padding:2px 8px;">${escapeHtml(p['目前現況'] || '未設定')}</span>
+                        <span class="pill ${getLightBadgeClass(light)}" style="font-size:0.72rem;padding:2px 8px;" title="${escapeHtml(lightDetail.reason)}">${escapeHtml(p['目前現況'] || '未設定')}</span>
                       </div>
                       <div class="p-sched">${schedHtml}</div>
                       <div class="p-note-box"><strong>備註事項：</strong>${escapeHtml(p['備註'] || '尚無紀錄')}</div>
