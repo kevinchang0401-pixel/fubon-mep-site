@@ -165,6 +165,9 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
           <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:2px;">
             左側為樓層、上方為 5 大管路系統（空調水／消防／消防灑水／給水／排水）；點擊任一格即可修正狀態、登記紅燈異常說明與對策，並同步試算表。
           </div>
+          <div style="font-size:0.72rem;color:var(--brand-navy);font-weight:700;margin-top:4px;">
+            流程步驟：未試壓 → 管路施工 → 試壓中 → 缺失改善 → 查驗完成
+          </div>
         </div>
         <div class="chips-row no-print">
           <button type="button" class="btn btn-sm btn-navy" id="btn-pp-sync-sheet">☁️ 同步寫入後台試算表</button>

@@ -9,7 +9,7 @@ export const PROJECT = {
   sheetId: '15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI',
   sheetUrl: 'https://docs.google.com/spreadsheets/d/15HZ9bPyN8ldgclACH91QGB0ybikzBB-WhqegMDRvaYI/edit?gid=0#gid=0',
   driveRootUrl: 'https://drive.google.com/drive/folders/1UEqRvCdRs1-8jJjjqk1N3CD0vpAU4zYM',
-  version: 'v4.6.9'
+  version: 'v4.7.0'
 };
 
 export function isPublicBoardOnly() {
@@ -31,57 +31,91 @@ export const BOARD_FLOORS = [
   '9F', '8F', '7F', '6F', '5F', '4F', '3F', '2F', '1F'
 ];
 
+export const CEILING_AREAS = ['辦公區', '茶水間', '廁所'];
+
 export const BOARD_STATUS_OPTIONS = [
-  '輕隔間(單面板)-未完成',
-  '輕隔間(單面板)-進行中',
-  '輕隔間(單面板)-已完成',
-  '輕隔間(單面板)-查驗',
+  '單面板-未完成',
+  '單面板-進行中',
+  '單面板-缺失改善',
+  '單面板-查驗完成',
   '機電配管-未完成',
   '機電配管-進行中',
-  '機電配管-已完成',
-  '機電配管-查驗',
+  '機電配管-缺失改善',
+  '機電配管-查驗完成',
   '雙面板-未完成',
   '雙面板-進行中',
-  '雙面板-已完成',
-  '雙面板-查驗',
-  '油漆-未完成',
-  '油漆-進行中',
-  '油漆-已完成',
-  '油漆-查驗',
+  '雙面板-缺失改善',
+  '雙面板-查驗完成',
+  '批土-未完成',
+  '批土-進行中',
+  '批土-缺失改善',
+  '批土-查驗完成',
+  '移交匯僑-未完成',
+  '移交匯僑-進行中',
+  '移交匯僑-查驗完成',
+  '天花板骨架-未完成',
+  '天花板骨架-進行中',
+  '天花板骨架-缺失改善',
+  '天花板骨架-查驗完成',
+  '天花板器具安裝-未完成',
+  '天花板器具安裝-進行中',
+  '天花板器具安裝-缺失改善',
+  '天花板器具安裝-查驗完成',
+  '天花板蓋板-未完成',
+  '天花板蓋板-進行中',
+  '天花板蓋板-缺失改善',
+  '天花板蓋板-查驗完成',
   '全區已完工'
 ];
 
+export function getAreaStatusOptions(area = '') {
+  const hasCeiling = !area || CEILING_AREAS.includes(area);
+  return hasCeiling
+    ? BOARD_STATUS_OPTIONS
+    : BOARD_STATUS_OPTIONS.filter((s) => !s.startsWith('天花板'));
+}
+
 export const BASEMENT_STATUS_OPTIONS = [
   '未移交',
-  ...BOARD_STATUS_OPTIONS
+  ...BOARD_STATUS_OPTIONS.filter((s) => !s.startsWith('天花板'))
 ];
 
-export function getBoardStepIndex(status) {
+export function getBoardStepIndex(status, area = '') {
+  const list = getAreaStatusOptions(area);
   const s = String(status || '').trim();
-  const exact = BOARD_STATUS_OPTIONS.indexOf(s);
+  const exact = list.indexOf(s);
   if (exact >= 0) return exact;
+  // Legacy & alias mapping
+  const norm = s
+    .replace('輕隔間(單面板)', '單面板')
+    .replace('油漆-', '批土-')
+    .replace('-已完成', '-查驗完成')
+    .replace('-查驗', '-查驗完成');
+  const normIdx = list.indexOf(norm);
+  if (normIdx >= 0) return normIdx;
   if (!s || /^(未移交|排程待進場|排程待移交|未進場)$/.test(s)) return -1;
-  if (/單面板未完成/.test(s)) return 0;
-  if (/機電配管未完成/.test(s)) return 4;
-  if (/^機電配管$|機電配管中/.test(s)) return 5;
-  if (/油漆未完成/.test(s)) return 12;
-  if (/油漆完成/.test(s)) return 14;
-  if (/待查驗/.test(s)) return 7;
-  if (/已完工/.test(s)) return 16;
+  if (/單面板未完成/.test(s)) return list.indexOf('單面板-未完成');
+  if (/機電配管未完成/.test(s)) return list.indexOf('機電配管-未完成');
+  if (/^機電配管$|機電配管中/.test(s)) return list.indexOf('機電配管-進行中');
+  if (/油漆未完成/.test(s)) return list.indexOf('批土-未完成');
+  if (/油漆完成/.test(s)) return list.indexOf('批土-查驗完成');
+  if (/待查驗/.test(s)) return list.indexOf('機電配管-缺失改善');
+  if (/已完工/.test(s)) return list.length - 1;
   return -1;
 }
 
-export function canTransitionBoardStatus(fromStatus, toStatus, isAdminUnlocked = false) {
+export function canTransitionBoardStatus(fromStatus, toStatus, isAdminUnlocked = false, area = '') {
   if (isAdminUnlocked) return { ok: true, reason: '管理者可跨步修正' };
+  const list = getAreaStatusOptions(area);
   const fromStr = String(fromStatus || '').trim();
   const toStr = String(toStatus || '').trim();
   if (!toStr || toStr === fromStr) return { ok: true, reason: '' };
   if (toStr === '未移交') return { ok: true, reason: '' };
-  const fromIdx = getBoardStepIndex(fromStr);
-  const toIdx = getBoardStepIndex(toStr);
+  const fromIdx = getBoardStepIndex(fromStr, area);
+  const toIdx = getBoardStepIndex(toStr, area);
   if (toIdx < 0) return { ok: true, reason: '' };
   if (toIdx > fromIdx + 1) {
-    const nextRequired = BOARD_STATUS_OPTIONS[Math.max(0, fromIdx + 1)] || '';
+    const nextRequired = list[Math.max(0, fromIdx + 1)] || '';
     return {
       ok: false,
       reason: `⛔ 防呆鎖定：施工 Check List 必須依序完成，不可跳過「${nextRequired}」`
@@ -129,9 +163,8 @@ function getRelevantScheduleForStatus(status, row) {
   if (/輕隔間|單面板/.test(s)) return row['達欣單面板'] || '';
   if (/機電配管|配管/.test(s)) return row['洋基機電配管'] || '';
   if (/雙面板/.test(s)) return row['達欣雙面板'] || '';
-  if (/批土/.test(s)) return row['達欣批土'] || '';
-  if (/油漆/.test(s)) return row['達欣油漆'] || row['達欣批土'] || '';
-  if (/移交|匯僑|點交|全區已完工/.test(s)) return row['移交匯僑時間'] || row['達欣批土'] || '';
+  if (/批土|油漆/.test(s)) return row['達欣批土'] || row['達欣油漆'] || '';
+  if (/移交|匯僑|點交|天花板|全區已完工/.test(s)) return row['移交匯僑時間'] || row['達欣批土'] || '';
   return row['土建移交時間'] || row['移交匯僑時間'] || row['達欣批土'] || row['達欣油漆'] || row['達欣雙面板'] || row['洋基機電配管'] || row['達欣單面板'] || '';
 }
 
@@ -139,16 +172,23 @@ export function getStatusLightDetail(status, row = null, refDate = new Date()) {
   const s = String(status || '').trim();
   if (!s) return { light: 'gray', reason: '未設定' };
 
-  if (/(卡關|待釐清|漏水|阻塞|缺失|Delay|異常|修改中)/.test(s)) {
+  if (/(卡關|待釐清|漏水|阻塞|Delay|異常|修改中)/.test(s)) {
     return { light: 'red', reason: '異常卡關' };
   }
-  if (/(全區已完工|已完工|油漆完成|配管已完成|合格|OK|結案|-已完成)/.test(s)) {
-    return { light: 'green', reason: '已完成' };
+  if (/(全區已完工|已完工|油漆完成|配管已完成|合格|OK|結案|查驗完成|-已完成)/.test(s)) {
+    return { light: 'green', reason: '查驗完成' };
   }
 
   const today = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
   const schedStr = getRelevantScheduleForStatus(s, row);
   const range = parseScheduleDateRange(schedStr, today);
+
+  if (/-缺失改善/.test(s)) {
+    if (range && today > range.end) {
+      return { light: 'red', reason: `逾期缺失改善 (${range.raw})` };
+    }
+    return { light: 'amber', reason: range ? `缺失改善中 (${range.raw})` : '缺失改善中' };
+  }
 
   if (/-查驗|待查驗/.test(s)) {
     if (range && today > range.end) {

@@ -1,7 +1,7 @@
 import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
   getStatusLight, getStatusLightDetail, getLightBadgeClass, isPublicBoardOnly,
-  getBoardStepIndex, canTransitionBoardStatus
+  getBoardStepIndex, canTransitionBoardStatus, getAreaStatusOptions
 } from '../config.js';
 import { ORIGINAL_BOARD_BASELINE, ORIGINAL_BOARD_BASELINE_META } from '../board-baseline.js';
 import { getState, saveState, canEditFeature } from '../storage.js';
@@ -29,7 +29,7 @@ const isPhoneView = () => typeof window !== 'undefined' && window.innerWidth <= 
 const usesModalEditor = () => typeof window !== 'undefined' && window.innerWidth <= 1120;
 
 const ui = {
-  subTab: isPhoneView() ? 'photos' : 'matrix', // photos | matrix | basement | history
+  subTab: (isPhoneView() || isPublicBoardOnly()) ? 'photos' : 'steps', // photos | steps | progress | pressure | cable | baseline | history
   userPickedTab: false,
   viewMode: isCompactView() ? 'cards' : 'matrix', // cards | matrix
   userToggledView: false,
@@ -180,6 +180,13 @@ function openReadOnlyDetailModal(item, isBasement = false) {
 function openPhotoLightboxModal(container, state, item) {
   if (!item) return;
   const readOnly = !canEditFeature(state, 'boardEdit');
+  const publicOnly = isPublicBoardOnly();
+  if (publicOnly && !['photos', 'history'].includes(ui.subTab)) {
+    ui.subTab = 'photos';
+  }
+  if (!publicOnly && ['matrix', 'basement'].includes(ui.subTab)) {
+    ui.subTab = 'steps';
+  }
   if (!item['照片連結']) {
     if (readOnly) {
       openReadOnlyDetailModal(item, Boolean(item._isBasement));
@@ -480,7 +487,7 @@ function renderEditorCardHtml(row, state, isBasement = false) {
   }
   const lightDetail = getStatusLightDetail(row['目前現況'], row);
   const light = lightDetail.light;
-  const statusOptions = isBasement ? BASEMENT_STATUS_OPTIONS : BOARD_STATUS_OPTIONS;
+  const statusOptions = isBasement ? BASEMENT_STATUS_OPTIONS : getAreaStatusOptions(row['區域']);
   const adminUnlocked = state.settings.isAdminUnlocked;
   const photoSrc = ui.pendingPhotoBase64 || row['照片連結'] || '';
 
@@ -530,7 +537,7 @@ function renderEditorCardHtml(row, state, isBasement = false) {
             <label for="ed-status">目前現況狀態 ${adminUnlocked ? '（🔓 管理者模式）' : '（🔒 依序推進防呆）'}</label>
             <select id="ed-status" class="select">
               ${[...new Set([row['目前現況'], ...statusOptions].filter(Boolean))].map((st) => {
-                const chk = canTransitionBoardStatus(row['目前現況'], st, adminUnlocked);
+                const chk = canTransitionBoardStatus(row['目前現況'], st, adminUnlocked, isBasement ? '機房' : row['區域']);
                 return `<option value="${escapeHtml(st)}" ${st === row['目前現況'] ? 'selected' : ''} ${chk.ok ? '' : 'disabled'}>${chk.ok ? '' : '🔒 '}${escapeHtml(st)}</option>`;
               }).join('')}
             </select>
@@ -541,16 +548,17 @@ function renderEditorCardHtml(row, state, isBasement = false) {
           </div>
         </div>
         ${(() => {
-          const curIdx = getBoardStepIndex(row['目前現況']);
+          const stepOpts = isBasement ? BASEMENT_STATUS_OPTIONS.filter((x) => x !== '未移交') : getAreaStatusOptions(row['區域']);
+          const curIdx = getBoardStepIndex(row['目前現況'], isBasement ? '機房' : row['區域']);
           const nextIdx = curIdx + 1;
           return `
             <div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:0.75rem;font-weight:700;color:var(--brand-navy);">
                 <span>✅ 施工步驟 Check List（必須一步一步完成，禁止跳步）</span>
-                <span class="mono" style="color:var(--text-muted);">${Math.max(0, curIdx + 1)} / ${BOARD_STATUS_OPTIONS.length}</span>
+                <span class="mono" style="color:var(--text-muted);">${Math.max(0, curIdx + 1)} / ${stepOpts.length}</span>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:4px;" id="ed-step-checklist">
-                ${BOARD_STATUS_OPTIONS.map((st, idx) => {
+                ${stepOpts.map((st, idx) => {
                   const done = idx <= curIdx;
                   const isNext = idx === nextIdx;
                   const allowed = adminUnlocked || idx <= nextIdx;
@@ -667,7 +675,7 @@ function bindEditorEvents(container, state, row, isBasement, isModal = false) {
     const note = document.getElementById('ed-note').value.trim();
     const nowStr = nowTimestamp();
     const adminUnlocked = state.settings.isAdminUnlocked;
-    const stepChk = canTransitionBoardStatus(row['目前現況'], status, adminUnlocked);
+    const stepChk = canTransitionBoardStatus(row['目前現況'], status, adminUnlocked, isBasement ? '機房' : row['區域']);
     if (!stepChk.ok) {
       toast(stepChk.reason, 'error', 4000);
       return;
@@ -1344,26 +1352,18 @@ export function renderBoard(container, state) {
     `;
   }
 
-  const tabsMarkup = isPhoneView()
+  const tabsMarkup = publicOnly
     ? `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度(大表)</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'steps' ? 'active' : ''}" data-subtab="steps">🪜 樓層步驟進度</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
-      ${readOnly ? '' : `<button type="button" class="tab-btn ${ui.subTab === 'baseline' ? 'active' : ''}" data-subtab="baseline">📜 原版留底(證據)</button>`}
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `
     : `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'steps' ? 'active' : ''}" data-subtab="steps">🪜 樓層步驟進度</button>
-      <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'steps' ? 'active' : ''}" data-subtab="steps">🪜 裝修介面控管表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
-      ${readOnly ? '' : `<button type="button" class="tab-btn ${ui.subTab === 'baseline' ? 'active' : ''}" data-subtab="baseline">📜 原版留底(證據)</button>`}
+      <button type="button" class="tab-btn ${ui.subTab === 'baseline' ? 'active' : ''}" data-subtab="baseline">📜 原版留底(證據)</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `;
 
@@ -1400,10 +1400,11 @@ export function renderBoard(container, state) {
     const host = document.getElementById('board-steps-host');
     if (host) {
       renderFloorStepMatrixTab(host, state, (row) => {
+        const isBase = Boolean(row._isBasement);
         if (canEditFeature(state, 'boardEdit')) {
-          openPhotoItemEditorModal(container, state, { ...row, _isBasement: false });
+          openPhotoItemEditorModal(container, state, { ...row, _isBasement: isBase });
         } else {
-          openReadOnlyDetailModal(row, false);
+          openReadOnlyDetailModal(row, isBase);
         }
       });
     }

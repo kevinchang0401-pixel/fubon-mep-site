@@ -252,6 +252,9 @@ export function renderProjectProgressTab(hostEl, state, onPickCell) {
           <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:2px;">
             左側為樓層、上方為各系統管線與設備分項；支援紅黃綠燈狀態警示與異常原因說明，點擊任一格可修正狀態或更新 Check List。
           </div>
+          <div style="font-size:0.72rem;color:var(--brand-navy);font-weight:700;margin-top:4px;">
+            流程步驟：未進貨 → 已訂購排程 → 部分到貨 → 已到貨待裝 → 施工安裝中 → 查驗完成
+          </div>
         </div>
         <div class="chips-row">
           <span class="pill pill-green mono">🟢 正常/完成 ${matrix.lightCounts.green}</span>
