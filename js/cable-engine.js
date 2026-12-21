@@ -126,3 +126,60 @@ export function computeCableFloorMatrix(items) {
     totalCircuits: grandCircuits
   };
 }
+
+export function computeCableStageStats(items) {
+  const list = items || [];
+  const total = list.length;
+  let unstarted = 0;
+  let abnormal = 0;
+  const stageCounts = [0, 0, 0, 0, 0]; // 配管, 拉線, 高阻測試, 結線, 送電
+  let totalChecks = 0;
+
+  list.forEach((it) => {
+    const p = Array.isArray(it.p) ? it.p : [0, 0, 0, 0, 0];
+    const done = p.reduce((a, v) => a + (v ? 1 : 0), 0);
+    totalChecks += done;
+    if (it.st === '異常待處理') abnormal += 1;
+    if (done === 0 && it.st !== '異常待處理') unstarted += 1;
+    for (let i = 0; i < 5; i += 1) {
+      if (p[i]) stageCounts[i] += 1;
+    }
+  });
+
+  const pct = (n) => (total > 0 ? Number(((n / total) * 100).toFixed(1)) : 0);
+  const overallPct = total > 0 ? Number(((totalChecks / (total * 5)) * 100).toFixed(1)) : 0;
+
+  return {
+    total,
+    overallPct,
+    unstarted,
+    unstartedPct: pct(unstarted),
+    abnormal,
+    abnormalPct: pct(abnormal),
+    stages: CABLE_STAGES.map((name, idx) => ({
+      name,
+      count: stageCounts[idx],
+      remaining: Math.max(0, total - stageCounts[idx]),
+      pct: pct(stageCounts[idx])
+    }))
+  };
+}
+
+export function computeCableFloorStageMatrix(items) {
+  const byFloor = new Map();
+  (items || []).forEach((it) => {
+    const fl = normalizeCableFloor(it.dstFl || it.srcFl);
+    if (!fl) return;
+    if (!byFloor.has(fl)) byFloor.set(fl, []);
+    byFloor.get(fl).push(it);
+  });
+
+  const extra = Array.from(byFloor.keys()).filter((f) => !CABLE_FLOOR_ORDER.includes(f));
+  const floors = [...CABLE_FLOOR_ORDER, ...extra].filter((f) => byFloor.has(f));
+
+  return floors.map((fl) => ({
+    floor: fl,
+    ...computeCableStageStats(byFloor.get(fl))
+  }));
+}
+

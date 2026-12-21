@@ -1,6 +1,7 @@
 import {
   CABLE_UNLOCK_PASSWORD, CABLE_SYSTEMS, CABLE_STAGES, CABLE_STATUS_OPTIONS,
-  getMergedCableItems, deriveCableStatus, computeCableFloorMatrix
+  getMergedCableItems, deriveCableStatus, computeCableFloorMatrix,
+  computeCableStageStats, computeCableFloorStageMatrix
 } from '../cable-engine.js';
 import { getState, saveState } from '../storage.js';
 import { postToGas } from '../api.js';
@@ -98,6 +99,12 @@ export function renderCableListTab(hostEl, state, onRerender) {
     return true;
   });
 
+  const stageStats = computeCableStageStats(filtered);
+  const floorStageRows = computeCableFloorStageMatrix(
+    items.filter((it) => ui.sysFilter === 'ALL' || it.sys === ui.sysFilter)
+  );
+  const sysCountMap = new Map();
+  items.forEach((it) => { sysCountMap.set(it.sys, (sysCountMap.get(it.sys) || 0) + 1); });
   const shown = filtered.slice(0, ui.limit);
 
   hostEl.innerHTML = `
@@ -129,7 +136,66 @@ export function renderCableListTab(hostEl, state, onRerender) {
       </div>
     </div>
 
+    <div class="card" id="cb-stage-pct-bar" style="margin-bottom:10px;border-top:2px solid #0284c7;">
+      <div class="card-body" style="padding:8px 12px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:0.78rem;">
+          <strong>📊 ${ui.sysFilter === 'ALL' ? '全系統' : escapeHtml(ui.sysFilter)} 各階段完成比例（${stageStats.total} 迴路 · 綜合 ${stageStats.overallPct.toFixed(1)}%）</strong>
+          <span class="mono" style="color:var(--text-muted);">未施工 ${stageStats.unstartedPct.toFixed(1)}% (${stageStats.unstarted})</span>
+        </div>
+        <div class="chips-row scroll-strip" style="gap:6px;font-size:0.74rem;">
+          <span class="pill pill-gray mono">⚪ 未施工 ${stageStats.unstartedPct.toFixed(1)}% (${stageStats.unstarted})</span>
+          ${stageStats.stages.map((s) => `
+            <span class="pill ${s.pct >= 80 ? 'pill-green' : (s.pct > 0 ? 'pill-amber' : 'pill-gray')} mono">
+              ${escapeHtml(s.name)} ${s.pct.toFixed(1)}% (${s.count}/${stageStats.total})
+            </span>
+          `).join('')}
+          ${stageStats.abnormal > 0 ? `<span class="pill pill-red mono">🔴 異常 ${stageStats.abnormalPct.toFixed(1)}% (${stageStats.abnormal})</span>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="card desktop-only" id="cb-desktop-floor-matrix" style="margin-bottom:10px;">
+      <details>
+        <summary style="padding:9px 14px;cursor:pointer;font-weight:800;font-size:0.86rem;color:var(--brand-navy);list-style:none;display:flex;justify-content:space-between;align-items:center;">
+          <span>🏢 電腦版：各樓層施工狀態與各階段比例表（${ui.sysFilter === 'ALL' ? '全部系統' : escapeHtml(ui.sysFilter)} · ${floorStageRows.length} 樓層，點擊展開/篩選樓層）</span>
+          <span style="font-size:0.74rem;color:var(--brand-ark-dark);">▼ 展開檢視</span>
+        </summary>
+        <div class="table-scroll-wrap" style="max-height:360px;border-top:1px solid var(--border);">
+          <table class="data-table" style="font-size:0.75rem;">
+            <thead style="position:sticky;top:0;z-index:2;background:#1e293b;color:#fff;">
+              <tr>
+                <th>樓層</th>
+                <th style="text-align:center;">迴路數</th>
+                <th style="text-align:center;">未施工</th>
+                ${CABLE_STAGES.map((st) => `<th style="text-align:center;">${escapeHtml(st)}</th>`).join('')}
+                <th style="text-align:center;">綜合進度</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${floorStageRows.map((fr) => `
+                <tr data-cb-fl-row="${escapeHtml(fr.floor)}" style="cursor:pointer;${ui.dstFlFilter === fr.floor ? 'background:#ecfeff;font-weight:800;' : ''}">
+                  <td class="mono" style="font-weight:800;">${escapeHtml(fr.floor)}</td>
+                  <td class="mono" style="text-align:center;">${fr.total}</td>
+                  <td class="mono" style="text-align:center;color:var(--text-muted);">${fr.unstartedPct.toFixed(0)}%</td>
+                  ${fr.stages.map((st) => `<td class="mono" style="text-align:center;background:${st.pct >= 80 ? '#dcfce7' : (st.pct > 0 ? '#fef3c7' : 'transparent')};">${st.pct.toFixed(0)}%</td>`).join('')}
+                  <td class="mono" style="text-align:center;font-weight:800;color:var(--brand-navy);">${fr.overallPct.toFixed(1)}%</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+
     <div class="filter-toolbar" style="margin-bottom:10px;">
+      <div class="chips-row scroll-strip" style="gap:6px;margin-bottom:8px;">
+        <button type="button" class="chip-btn ${ui.sysFilter === 'ALL' ? 'active' : ''}" data-cb-syschip="ALL">全部系統 (${items.length})</button>
+        ${CABLE_SYSTEMS.filter((s) => sysCountMap.has(s)).map((s) => `
+          <button type="button" class="chip-btn ${ui.sysFilter === s ? 'active' : ''}" data-cb-syschip="${escapeHtml(s)}">
+            ${s === '消防' ? '🚒 ' : (s.includes('緊急') ? '🚨 ' : (s === '電力' ? '⚡ ' : ''))}${escapeHtml(s)} (${sysCountMap.get(s)})
+          </button>
+        `).join('')}
+      </div>
       <div class="filter-row" style="flex-wrap:wrap;gap:6px;">
         <select id="cb-sys" class="select" style="max-width:140px;">
           <option value="ALL">系統：全部 (${items.length})</option>
@@ -221,14 +287,25 @@ export function renderCableListTab(hostEl, state, onRerender) {
                 樓層：<strong class="mono">${escapeHtml(it.srcFl)} → ${escapeHtml(it.dstFl)}</strong><br/>
                 線徑：<span class="mono">${escapeHtml(it.wire || '-')}</span> ｜ 管徑：<span class="mono">${escapeHtml(it.conduit || '-')}</span>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;padding:6px 8px;background:#f8fafc;border-radius:8px;border:1px solid var(--border);">
-                ${CABLE_STAGES.map((st, idx) => `
-                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.76rem;font-weight:700;">
-                    <input type="checkbox" data-cb-chk="${escapeHtml(it.id)}:${idx}" ${it.p[idx] ? 'checked' : ''} ${ui.unlocked ? '' : 'disabled'} />
-                    ${escapeHtml(st)}
-                  </label>
-                `).join('')}
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                ${CABLE_STAGES.map((st, idx) => {
+                  const checked = Boolean(it.p[idx]);
+                  return `
+                    <button type="button" data-cb-tap="${escapeHtml(it.id)}:${idx}"
+                      style="flex:1 1 30%;min-height:38px;padding:6px 8px;border-radius:8px;font-size:0.78rem;font-weight:800;cursor:pointer;border:1px solid ${checked ? '#16a34a' : '#cbd5e1'};background:${checked ? '#dcfce7' : '#fff'};color:${checked ? '#166534' : '#334155'};">
+                      ${checked ? '✓ ' : '○ '}${escapeHtml(st)}
+                    </button>
+                  `;
+                }).join('')}
               </div>
+              ${ui.unlocked ? `
+                <div style="margin-top:8px;display:flex;align-items:center;gap:6px;">
+                  <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">狀態：</span>
+                  <select class="select" data-cb-st="${escapeHtml(it.id)}" style="flex:1;min-height:34px;font-size:0.78rem;">
+                    ${CABLE_STATUS_OPTIONS.map((opt) => `<option value="${escapeHtml(opt)}" ${it.st === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`).join('')}
+                  </select>
+                </div>
+              ` : ''}
             </article>
           `).join('') : `<div class="m-card" style="text-align:center;color:var(--text-muted);padding:18px;">查無符合條件之迴路</div>`}
         </div>
@@ -251,6 +328,45 @@ export function renderCableListTab(hostEl, state, onRerender) {
     onRerender?.();
   });
 
+  hostEl.querySelectorAll('[data-cb-syschip]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.sysFilter = btn.dataset.cbSyschip; ui.limit = 80; onRerender?.(); });
+  });
+  hostEl.querySelectorAll('[data-cb-fl-row]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      ui.dstFlFilter = ui.dstFlFilter === tr.dataset.cbFlRow ? 'ALL' : tr.dataset.cbFlRow;
+      ui.limit = 80;
+      onRerender?.();
+    });
+  });
+  hostEl.querySelectorAll('[data-cb-tap]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!ui.unlocked) {
+        openCableUnlockModal(() => onRerender?.());
+        return;
+      }
+      const [id, idxStr] = btn.dataset.cbTap.split(':');
+      const idx = Number(idxStr);
+      const curItem = items.find((x) => x.id === id);
+      if (!curItem) return;
+      const nextP = [...curItem.p];
+      nextP[idx] = nextP[idx] ? 0 : 1;
+      const nextSt = deriveCableStatus(nextP);
+      const ts = nowTimestamp();
+      const who = getState().settings?.userName || '工程部';
+      saveState((prev) => ({
+        ...prev,
+        cableProgress: {
+          ...(prev.cableProgress || {}),
+          [id]: { p: nextP, st: nextSt, updatedAt: ts, updatedBy: who }
+        }
+      }), 'cable-check');
+      onRerender?.();
+      await postToGas({
+        action: 'updateCableStatus',
+        cable: { id, ...curItem, p: nextP, st: nextSt, updatedAt: ts, updatedBy: who }
+      });
+    });
+  });
   document.getElementById('cb-sys')?.addEventListener('change', (e) => { ui.sysFilter = e.target.value; ui.limit = 80; onRerender?.(); });
   document.getElementById('cb-src-fl')?.addEventListener('change', (e) => { ui.srcFlFilter = e.target.value; ui.limit = 80; onRerender?.(); });
   document.getElementById('cb-dst-fl')?.addEventListener('change', (e) => { ui.dstFlFilter = e.target.value; ui.limit = 80; onRerender?.(); });

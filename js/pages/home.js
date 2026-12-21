@@ -2,7 +2,7 @@ import { PROJECT, getStatusLight } from '../config.js';
 import { getTemplateMeta, templateIncludes } from '../templates.js';
 import { SPEC_REFERENCE } from '../seed-data.js';
 import { computeBillingSummary } from '../billing-engine.js';
-import { getMergedCableItems, computeCableFloorMatrix } from '../cable-engine.js';
+import { getMergedCableItems, computeCableFloorMatrix, computeCableStageStats } from '../cable-engine.js';
 import { isBlockerClosed } from './blockers.js';
 import { openBoardCableList } from './board.js';
 import { navigate } from '../app.js';
@@ -330,6 +330,9 @@ export function renderHome(container, state) {
     ${(() => {
       const cableItems = getMergedCableItems(state.cableProgress);
       const cm = computeCableFloorMatrix(cableItems);
+      const fireItems = cableItems.filter((it) => it.sys === '消防');
+      const fireStats = computeCableStageStats(fireItems);
+      const firePull = fireStats.stages[1] || { count: 0, remaining: 0, pct: 0 };
       const heatBg = (pct) => {
         if (pct === null || pct === undefined) return '#f8fafc';
         if (pct <= 0) return '#ffffff';
@@ -345,7 +348,21 @@ export function renderHome(container, state) {
             </div>
             <div class="chips-row">
               <span style="font-size:0.73rem;color:var(--text-muted);">點擊任一樓層或用途格，可直達「電力-Cable list」明細</span>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-home-go-fire-cable">🚒 只看消防 (${fireStats.total}) →</button>
               <button type="button" class="btn btn-sm btn-primary" id="btn-home-go-cable">⚡ 電力-Cable list →</button>
+            </div>
+          </div>
+          <div id="home-fire-pull-banner" style="padding:10px 14px;background:#fef2f2;border-top:1px solid #fecaca;border-bottom:1px solid #fecaca;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <strong style="font-size:0.86rem;color:#991b1b;">🚒 消防拉線進度：</strong>
+              <span class="pill pill-red mono" style="font-size:0.8rem;">${firePull.pct.toFixed(1)}%（已拉線 ${firePull.count} / 尚差 ${firePull.remaining} 迴路）</span>
+              <div style="width:120px;height:8px;background:#fee2e2;border:1px solid #fca5a5;border-radius:99px;overflow:hidden;">
+                <div style="width:${Math.min(100, firePull.pct).toFixed(1)}%;height:100%;background:#dc2626;"></div>
+              </div>
+            </div>
+            <div class="chips-row" style="font-size:0.72rem;gap:5px;">
+              <span class="pill pill-gray mono">未施工 ${fireStats.unstartedPct.toFixed(1)}% (${fireStats.unstarted})</span>
+              ${fireStats.stages.map((s) => `<span class="pill ${s.pct >= 80 ? 'pill-green' : 'pill-amber'} mono">${escapeHtml(s.name)} ${s.pct.toFixed(0)}% (差${s.remaining})</span>`).join('')}
             </div>
           </div>
           <div class="table-scroll-wrap" style="max-height:420px;border:none;">
@@ -450,6 +467,11 @@ export function renderHome(container, state) {
       </section>
     </div>
   `;
+
+  document.getElementById('btn-home-go-fire-cable')?.addEventListener('click', () => {
+    openBoardCableList({ sys: '消防' });
+    navigate('/board');
+  });
 
   document.getElementById('btn-home-go-cable')?.addEventListener('click', () => {
     openBoardCableList({});
