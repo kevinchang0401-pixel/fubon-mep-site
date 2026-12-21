@@ -87,7 +87,10 @@ function applyRoutePermissionGuard(main, routePath, state) {
     (canEditFeature(state, 'diaryEdit') && (
       el.dataset?.dlChk !== undefined ||
       el.dataset?.dlQty !== undefined ||
-      el.dataset?.dlDate !== undefined
+      el.dataset?.dlDate !== undefined ||
+      el.dataset?.dlPlanDate !== undefined ||
+      el.dataset?.dlStatus !== undefined ||
+      el.dataset?.dlFlChk !== undefined
     ))
   );
 

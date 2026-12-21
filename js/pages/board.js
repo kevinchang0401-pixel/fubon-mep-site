@@ -10,6 +10,10 @@ import {
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
 import { renderCableListTab, setCableFilter } from './cable-list.js';
+import { renderProjectProgressTab } from './project-progress.js';
+import { renderPipePressureTab } from './pipe-pressure.js';
+import { openSpecsCheckFilter } from './specs.js';
+import { navigate } from '../app.js';
 
 export function openBoardCableList(opts = {}) {
   ui.subTab = 'cable';
@@ -1141,6 +1145,10 @@ export function renderBoard(container, state) {
     `;
   } else if (ui.subTab === 'cable') {
     tabContent = `<div id="board-cable-host"></div>`;
+  } else if (ui.subTab === 'progress') {
+    tabContent = `<div id="board-progress-host"></div>`;
+  } else if (ui.subTab === 'pressure') {
+    tabContent = `<div id="board-pressure-host"></div>`;
   } else {
     tabContent = `
       <div class="card">
@@ -1195,6 +1203,8 @@ export function renderBoard(container, state) {
     ? `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度(大表)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `
@@ -1202,6 +1212,8 @@ export function renderBoard(container, state) {
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
       <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `;
@@ -1224,6 +1236,19 @@ export function renderBoard(container, state) {
 
   if (ui.subTab === 'cable') {
     renderCableListTab(document.getElementById('board-cable-host'), state, () => renderBoard(container, getState()));
+    return;
+  }
+
+  if (ui.subTab === 'progress') {
+    renderProjectProgressTab(document.getElementById('board-progress-host'), state, ({ floor, system, subSystem }) => {
+      openSpecsCheckFilter({ floor, system, subSystem });
+      navigate('/specs');
+    });
+    return;
+  }
+
+  if (ui.subTab === 'pressure') {
+    renderPipePressureTab(document.getElementById('board-pressure-host'), state, () => renderBoard(container, getState()));
     return;
   }
 

@@ -323,6 +323,12 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (data.cableProgress && typeof data.cableProgress === 'object') {
         next.cableProgress = { ...(prev.cableProgress || {}), ...data.cableProgress };
       }
+      if (data.deliveryLogs && typeof data.deliveryLogs === 'object') {
+        next.deliveryLogs = { ...(prev.deliveryLogs || {}), ...data.deliveryLogs };
+      }
+      if (data.pipePressureGrid && typeof data.pipePressureGrid === 'object') {
+        next.pipePressureGrid = { ...(prev.pipePressureGrid || {}), ...data.pipePressureGrid };
+      }
       if (Array.isArray(data.vendorLaborLogs) && data.vendorLaborLogs.length) {
         next.vendorLaborLogs = data.vendorLaborLogs.map((l) => ({
           ...l,

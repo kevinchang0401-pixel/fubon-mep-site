@@ -12,7 +12,7 @@ const ui = {
   filterPinSys: 'ALL',
   listStatusFilter: 'ALL', // ALL | OPEN | RESOLVED
   zoom: 1,
-  drawTool: 'pen', // select | pin | pen | highlight | rect
+  drawTool: 'browse', // browse | select | pen | highlight | rect | pin
   drawColor: '#dc2626',
   drawWidth: 3,
   driveFloorFilter: '10F',
@@ -57,6 +57,48 @@ function normalizeStrokes(strokes = []) {
 function isResolvedStatus(st) {
   const s = String(st || '').trim();
   return s === '已解決' || s === '已銷案';
+}
+
+function openZoomablePhotoModal(src, title = '缺失照片放大檢視') {
+  if (!src) return;
+  let imgZoom = 1;
+  openModal({
+    title: `🔍 ${title}`,
+    maxWidth: '920px',
+    bodyHtml: `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+        <span style="font-size:0.78rem;color:var(--text-secondary);">點擊按鈕或使用滑鼠滾輪縮放照片（可拖曳捲動檢視細節）</span>
+        <div class="chips-row">
+          <button type="button" class="btn btn-sm" id="zp-out">🔍− 縮小</button>
+          <span class="pill pill-gray mono" id="zp-lbl">100%</span>
+          <button type="button" class="btn btn-sm" id="zp-in">🔍+ 放大</button>
+          <button type="button" class="btn btn-sm" id="zp-reset">↺ 100%</button>
+        </div>
+      </div>
+      <div id="zp-wrap" style="max-height:70vh;overflow:auto;border:1px solid var(--border);border-radius:10px;background:#0f172a;text-align:center;padding:8px;">
+        <img id="zp-img" src="${escapeHtml(src)}" alt="${escapeHtml(title)}" style="width:100%;max-width:none;height:auto;border-radius:6px;transition:width 0.12s ease;" />
+      </div>
+    `,
+    footerHtml: `<button type="button" class="btn btn-primary" id="zp-close">關閉</button>`,
+    onMount: () => {
+      const img = document.getElementById('zp-img');
+      const lbl = document.getElementById('zp-lbl');
+      const wrap = document.getElementById('zp-wrap');
+      const apply = () => {
+        if (img) img.style.width = `${Math.round(imgZoom * 100)}%`;
+        if (lbl) lbl.textContent = `${Math.round(imgZoom * 100)}%`;
+      };
+      document.getElementById('zp-in')?.addEventListener('click', () => { imgZoom = Math.min(4, +(imgZoom + 0.35).toFixed(2)); apply(); });
+      document.getElementById('zp-out')?.addEventListener('click', () => { imgZoom = Math.max(0.5, +(imgZoom - 0.35).toFixed(2)); apply(); });
+      document.getElementById('zp-reset')?.addEventListener('click', () => { imgZoom = 1; apply(); });
+      document.getElementById('zp-close')?.addEventListener('click', closeModal);
+      wrap?.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        imgZoom = e.deltaY < 0 ? Math.min(4, +(imgZoom + 0.2).toFixed(2)) : Math.max(0.5, +(imgZoom - 0.2).toFixed(2));
+        apply();
+      }, { passive: false });
+    }
+  });
 }
 
 function extractDriveFileId(url) {
@@ -412,9 +454,6 @@ export async function renderPlans(container, state) {
           ${curPlan ? `
             <div class="chips-row">
               <button type="button" class="btn btn-sm btn-primary" id="btn-plan-save">💾 存檔巡查紀錄${curPlan.dirty ? ' *' : ''}</button>
-              <button type="button" class="btn btn-sm" id="btn-plan-zoom-out">🔍−</button>
-              <span class="mono" style="font-size:0.82rem;">${Math.round(ui.zoom * 100)}%</span>
-              <button type="button" class="btn btn-sm" id="btn-plan-zoom-in">🔍＋</button>
               ${(!curPlan.driveUrl || state.settings.isAdminUnlocked) ? `
                 <button type="button" class="btn btn-sm btn-success" id="btn-plan-export-png">⬇ 匯出標註</button>
                 <button type="button" class="btn btn-sm" id="btn-plan-print">🖨 列印圖面</button>
@@ -428,6 +467,7 @@ export async function renderPlans(container, state) {
             <div class="chips-row scroll-strip">
               <span style="font-size:0.78rem;font-weight:700;">工具：</span>
               ${[
+                { id: 'browse', label: '🔍 瀏覽縮放(不畫線)' },
                 { id: 'select', label: '👆 選取筆跡' },
                 { id: 'pen', label: '✏️ 畫筆手繪' },
                 { id: 'highlight', label: '🖍️ 螢光標記' },
@@ -435,12 +475,17 @@ export async function renderPlans(container, state) {
                 { id: 'pin', label: '📌 釘選點位' }
               ].map((t) => `<button type="button" class="chip-btn ${ui.drawTool === t.id ? 'active' : ''}" data-draw-tool="${t.id}">${t.label}</button>`).join('')}
               <span style="width:1px;height:20px;background:var(--border);margin:0 2px;"></span>
+              <button type="button" class="btn btn-sm" id="btn-plan-zoom-out" title="縮小圖面">🔍−</button>
+              <span class="pill pill-gray mono" id="plan-zoom-lbl" style="font-size:0.74rem;">${Math.round(ui.zoom * 100)}%</span>
+              <button type="button" class="btn btn-sm" id="btn-plan-zoom-in" title="放大圖面">🔍+</button>
+              <button type="button" class="btn btn-sm" id="btn-plan-zoom-reset" title="重設為 100%">↺</button>
+              <span style="width:1px;height:20px;background:var(--border);margin:0 2px;"></span>
               ${['#dc2626', '#d97706', '#00876b', '#0284c7', '#0b151e'].map((col) => `
                 <button type="button" class="plan-color-dot ${ui.drawColor === col ? 'active' : ''}" style="background:${col};" data-draw-color="${col}" aria-label="顏色"></button>
               `).join('')}
-              <button type="button" class="btn btn-sm" id="btn-draw-undo" title="復原上一個動作（含誤畫刪除／銷案／手繪）">↺ 復原上一步 (${hist.undo.length})</button>
+              <button type="button" class="btn btn-sm" id="btn-draw-undo" title="復原上一個動作（含誤畫刪除／銷案／手繪）">↺ 復原 (${hist.undo.length})</button>
               <button type="button" class="btn btn-sm" id="btn-draw-redo" ${!hist.redo.length ? 'disabled' : ''}>↪ 重做 (${hist.redo.length})</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-draw-clear">🧹 清空手繪</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-draw-clear">🧹 清空</button>
             </div>
             <select id="pin-filter-sys" class="select" style="max-width:170px;">
               <option value="ALL">全部系統圖釘 (${allPins.length})</option>
@@ -465,13 +510,13 @@ export async function renderPlans(container, state) {
       ${curPlan && planImg ? `
         <input type="file" id="plan-item-photo-input" accept="image/*" class="hidden" />
         <div class="split-2col split-2col-plan">
-          <div class="plan-stage-wrap" id="plan-stage-wrap">
+          <div class="plan-stage-wrap" id="plan-stage-wrap" style="overflow:auto;">
             <div class="plan-canvas-box" id="plan-stage-box" style="width:${ui.zoom === 1 ? 'min(100%, 920px)' : `${Math.round(920 * ui.zoom)}px`};">
               <img src="${escapeHtml(planImg)}" referrerpolicy="no-referrer" id="plan-base-img" alt="${escapeHtml(curPlan.title)}"
                 draggable="false" oncontextmenu="return false"
                 style="width:100%;height:auto;display:block;border-radius:4px;user-select:none;-webkit-user-drag:none;" />
               <canvas id="plan-draw-canvas" class="plan-draw-overlay"
-                style="pointer-events:${ui.drawTool === 'pin' ? 'none' : 'auto'};cursor:${ui.drawTool === 'select' ? 'pointer' : 'crosshair'};"></canvas>
+                style="pointer-events:${ui.drawTool === 'pin' ? 'none' : 'auto'};cursor:${ui.drawTool === 'browse' ? 'grab' : (ui.drawTool === 'select' ? 'pointer' : 'crosshair')};"></canvas>
               ${visiblePins.map((pin) => {
                 const meta = getSystemMeta(pin.sysCode);
                 const resolved = isResolvedStatus(pin.status);
@@ -488,7 +533,7 @@ export async function renderPlans(container, state) {
           <div class="card">
             <div class="card-header" style="flex-direction:column;align-items:stretch;gap:8px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                <h3 class="card-title">📌 巡查點位 ＆ ✏️ 手繪缺失 (${allPins.length} 點｜${allStrokes.length} 筆)</h3>
+                <h3 class="card-title">📓 缺失筆記本 ＆ 照片預覽 (${allPins.length} 點｜${allStrokes.length} 筆)</h3>
                 <span class="mono" style="font-size:0.74rem;color:var(--text-muted);">${curPlan.savedAt ? `已存：${escapeHtml(curPlan.savedAt)}` : '尚有變更未雲端存檔'}</span>
               </div>
               <div class="chips-row">
@@ -497,7 +542,28 @@ export async function renderPlans(container, state) {
                 <button type="button" class="chip-btn ${ui.listStatusFilter === 'RESOLVED' ? 'active' : ''}" data-lst-flt="RESOLVED">✅ 已解決 (${resolvedCnt})</button>
               </div>
             </div>
-            <div class="card-body" style="max-height:66vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+            ${(() => {
+              const allCombined = [...allStrokes.map((s) => ({ ...s, _kind: 'stroke' })), ...allPins.map((p) => ({ ...p, _kind: 'pin' }))];
+              const picked = allCombined.find((x) => x.id === ui.highlightedId) || allCombined.find((x) => photoMap[x.id]);
+              if (!picked) return '';
+              const pSrc = photoMap[picked.id] || '';
+              const tag = picked._kind === 'stroke' ? `✏️ S${picked.num}` : `📌 #${picked.num}`;
+              return `
+                <div style="margin:8px 12px 0;padding:10px;border-radius:10px;background:#f8fafc;border:1.5px solid #cbd5e1;" id="plan-notebook-preview">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                    <strong style="font-size:0.84rem;color:var(--brand-navy);">📸 筆記本焦點預覽：${escapeHtml(tag)}</strong>
+                    <div class="chips-row">
+                      ${pSrc ? `<button type="button" class="btn btn-sm btn-primary" data-view-photo="${escapeHtml(picked.id)}">🔍 放大照片</button>` : ''}
+                    </div>
+                  </div>
+                  ${pSrc
+                    ? `<img src="${escapeHtml(pSrc)}" data-view-photo="${escapeHtml(picked.id)}" alt="缺失預覽" style="width:100%;max-height:210px;object-fit:contain;background:#0f172a;border-radius:8px;cursor:zoom-in;margin-bottom:6px;" title="點擊放大檢視細節" />`
+                    : `<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:0.78rem;background:#fff;border:1px dashed #cbd5e1;border-radius:8px;margin-bottom:6px;">此筆缺失尚未附加現場照片</div>`}
+                  <div style="font-size:0.8rem;color:var(--text-primary);">${escapeHtml(picked.note || '（無文字說明）')}</div>
+                </div>
+              `;
+            })()}
+            <div class="card-body" style="max-height:54vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
               ${(visiblePins.length + visibleStrokes.length) ? `
                 ${visibleStrokes.map((st, idx) => {
                   const resolved = isResolvedStatus(st.status);
@@ -685,8 +751,6 @@ export async function renderPlans(container, state) {
     container.querySelectorAll('[data-pin-sys]').forEach((b) => b.addEventListener('click', () => { ui.activeSysCode = b.dataset.pinSys; renderPlans(container, getState()); }));
     container.querySelectorAll('[data-draw-tool]').forEach((b) => b.addEventListener('click', () => { ui.drawTool = b.dataset.drawTool; renderPlans(container, getState()); }));
     container.querySelectorAll('[data-draw-color]').forEach((b) => b.addEventListener('click', () => { ui.drawColor = b.dataset.drawColor; renderPlans(container, getState()); }));
-    document.getElementById('btn-plan-zoom-in')?.addEventListener('click', () => { ui.zoom = Math.min(2.2, ui.zoom + 0.2); renderPlans(container, getState()); });
-    document.getElementById('btn-plan-zoom-out')?.addEventListener('click', () => { ui.zoom = Math.max(0.6, ui.zoom - 0.2); renderPlans(container, getState()); });
 
     const rawCur = getState().planNotes.find((p) => p.id === ui.selectedPlanId);
     const curPlan = rawCur ? { ...rawCur, strokes: normalizeStrokes(rawCur.strokes), pins: rawCur.pins || [] } : null;
@@ -818,8 +882,54 @@ export async function renderPlans(container, state) {
       baseImg.addEventListener('load', syncOverlaySize);
       if (baseImg.complete) syncOverlaySize();
 
-      if (ui.drawTool === 'select') {
+      const applyStageZoom = (nextZoom) => {
+        ui.zoom = Math.max(0.75, Math.min(3.5, +Number(nextZoom).toFixed(2)));
+        const box = document.getElementById('plan-stage-box');
+        const lbl = document.getElementById('plan-zoom-lbl');
+        if (box) box.style.width = ui.zoom === 1 ? 'min(100%, 920px)' : `${Math.round(920 * ui.zoom)}px`;
+        if (lbl) lbl.textContent = `${Math.round(ui.zoom * 100)}%`;
+        requestAnimationFrame(syncOverlaySize);
+      };
+      document.getElementById('btn-plan-zoom-in')?.addEventListener('click', () => applyStageZoom(ui.zoom + 0.25));
+      document.getElementById('btn-plan-zoom-out')?.addEventListener('click', () => applyStageZoom(ui.zoom - 0.25));
+      document.getElementById('btn-plan-zoom-reset')?.addEventListener('click', () => applyStageZoom(1));
+
+      const stageWrap = document.getElementById('plan-stage-wrap');
+      if (ui.drawTool === 'browse' && stageWrap) {
+        stageWrap.addEventListener('wheel', (e) => {
+          if (e.ctrlKey || Math.abs(e.deltaY) > 0) {
+            e.preventDefault();
+            applyStageZoom(e.deltaY < 0 ? ui.zoom + 0.15 : ui.zoom - 0.15);
+          }
+        }, { passive: false });
+      }
+
+      if (ui.drawTool === 'browse' || ui.drawTool === 'select') {
+        let panStart = null;
+        let didPan = false;
+        drawCanvas.addEventListener('pointerdown', (e) => {
+          if (ui.drawTool !== 'browse' || !stageWrap) return;
+          panStart = { x: e.clientX, y: e.clientY, sl: stageWrap.scrollLeft, st: stageWrap.scrollTop };
+          didPan = false;
+          drawCanvas.style.cursor = 'grabbing';
+        });
+        drawCanvas.addEventListener('pointermove', (e) => {
+          if (!panStart || !stageWrap) return;
+          const dx = e.clientX - panStart.x;
+          const dy = e.clientY - panStart.y;
+          if (Math.abs(dx) > 4 || Math.abs(dy) > 4) didPan = true;
+          stageWrap.scrollLeft = panStart.sl - dx;
+          stageWrap.scrollTop = panStart.st - dy;
+        });
+        const endPan = () => {
+          panStart = null;
+          drawCanvas.style.cursor = ui.drawTool === 'browse' ? 'grab' : 'pointer';
+        };
+        drawCanvas.addEventListener('pointerup', endPan);
+        drawCanvas.addEventListener('pointercancel', endPan);
+
         drawCanvas.addEventListener('click', (e) => {
+          if (didPan) { didPan = false; return; }
           const r = drawCanvas.getBoundingClientRect();
           const xPct = Number((((e.clientX - r.left) / r.width) * 100).toFixed(2));
           const yPct = Number((((e.clientY - r.top) / r.height) * 100).toFixed(2));
@@ -827,8 +937,8 @@ export async function renderPlans(container, state) {
           if (hit) {
             ui.highlightedId = hit.id;
             renderPlans(container, getState());
-            setTimeout(() => document.querySelector(`[data-item-card="${hit.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
-            toast(`已選取筆跡 S${hit.num}（右側可一鍵銷案、附照片或誤畫刪除）`, 'info', 2200);
+            setTimeout(() => document.getElementById('plan-notebook-preview')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+            toast(`已選取筆跡 S${hit.num}（右側可放大查看缺失照片或銷案）`, 'info', 2200);
           } else {
             ui.highlightedId = '';
             redrawStrokesOnCanvas(drawCanvas, curPlan.strokes || [], null, '', curPlan.pins || []);
@@ -988,7 +1098,7 @@ export async function renderPlans(container, state) {
         const itemId = img.dataset.viewPhoto;
         const found = [...(curPlan?.strokes || []), ...(curPlan?.pins || [])].find((x) => x.id === itemId);
         const title = found ? (found.num ? `#${found.num} ${found.note || ''}` : '現場缺失照片') : '現場缺失照片';
-        openPhotoLightbox(title, img.getAttribute('src'));
+        openZoomablePhotoModal(img.getAttribute('src'), title);
       });
     });
 

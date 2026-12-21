@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yke-epc-y2225701-v4.6.4';
+const CACHE_NAME = 'yke-epc-y2225701-v4.6.5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -8,9 +8,9 @@ const APP_SHELL = [
   './assets/favicon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './css/design-system.css?v=4.6.4',
-  './css/components.css?v=4.6.4',
-  './css/print.css?v=4.6.4',
+  './css/design-system.css?v=4.6.5',
+  './css/components.css?v=4.6.5',
+  './css/print.css?v=4.6.5',
   './js/config.js',
   './js/templates.js',
   './js/live-snapshot.js',
@@ -28,6 +28,8 @@ const APP_SHELL = [
   './js/pages/assistant.js',
   './js/pages/board.js',
   './js/pages/cable-list.js',
+  './js/pages/project-progress.js',
+  './js/pages/pipe-pressure.js',
   './js/pages/tracker.js',
   './js/pages/calendar.js',
   './js/pages/docs.js',

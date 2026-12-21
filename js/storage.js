@@ -419,6 +419,7 @@ function normalizeState(raw) {
     deliveryLogs: (s.deliveryLogs && typeof s.deliveryLogs === 'object' && !Array.isArray(s.deliveryLogs)) ? s.deliveryLogs : {},
     vendorBilling: (s.vendorBilling && Array.isArray(s.vendorBilling.vendors) && s.vendorBilling.vendors.length) ? s.vendorBilling : buildVendorBillingSeed(),
     cableProgress: (s.cableProgress && typeof s.cableProgress === 'object' && !Array.isArray(s.cableProgress)) ? s.cableProgress : {},
+    pipePressureGrid: (s.pipePressureGrid && typeof s.pipePressureGrid === 'object' && !Array.isArray(s.pipePressureGrid)) ? s.pipePressureGrid : {},
     purgedTodoKeys: nextPurgedTodoKeys,
     offlineQueue: normalizedQueue
   };

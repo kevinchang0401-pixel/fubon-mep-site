@@ -522,6 +522,30 @@ function doPost(e) {
       return jsonOut_(res);
     }
 
+    if (action === 'updateDeliveryLog') {
+      const res = upsertDeliveryRow_(ss, body.record || {}, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'syncDeliveryAll') {
+      const res = syncDeliverySheet_(ss, body.deliveryLogs || {}, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'updatePipePressure') {
+      const res = upsertPipePressureRow_(ss, body.record || {}, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'syncPipePressureAll') {
+      const res = syncPipePressureSheet_(ss, body.grid || {}, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
     if (action === 'syncLaborFromGmail') {
       const res = syncLaborAndWeatherOnly_(ss, actor);
       invalidateCache_();
@@ -2707,5 +2731,154 @@ function syncCableSheets_(ss, cableProgress, summaryMatrix, actor) {
   }
   return { ok: true, syncedCount: count };
 }
+
+function readDeliveryLogs_(ss) {
+  const sh = ss.getSheetByName('設備進貨CheckList');
+  if (!sh || sh.getLastRow() < 2) return {};
+  const vals = sh.getDataRange().getValues();
+  const out = {};
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i];
+    const id = String(r[0] || '').trim();
+    if (!id) continue;
+    let floorDone = {};
+    try { if (r[9]) floorDone = JSON.parse(String(r[9])); } catch (_) {}
+    out[id] = {
+      status: String(r[4] || '未進貨'),
+      checked: String(r[5] || '').toUpperCase() === 'TRUE' || r[5] === true,
+      deliveredQty: r[6] === '' ? 0 : Number(r[6] || 0),
+      plannedDate: String(r[7] || ''),
+      deliveryDate: String(r[8] || ''),
+      floorDone: floorDone,
+      updatedAt: String(r[10] || ''),
+      updatedBy: String(r[11] || '')
+    };
+  }
+  return out;
+}
+
+function ensureDeliverySheet_(ss) {
+  let sh = ss.getSheetByName('設備進貨CheckList');
+  if (!sh) {
+    sh = ss.insertSheet('設備進貨CheckList');
+    sh.appendRow(['ID', '系統', '分項工程', '設備規格', '分項狀態', '全數到貨', '已到貨數量', '預計進場日期', '實際到貨日期', '各層到貨JSON', '更新時間', '更新者']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function upsertDeliveryRow_(ss, rec, actor) {
+  if (!rec || !rec.id) return { ok: false, error: 'Missing equipment id' };
+  const sh = ensureDeliverySheet_(ss);
+  const ts = rec.updatedAt || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const who = rec.updatedBy || actor || '現場工程師';
+  const rowArr = [
+    rec.id, rec.system || '', rec.subSystem || '', rec.name || '',
+    rec.status || '未進貨', Boolean(rec.checked), Number(rec.deliveredQty || 0),
+    rec.plannedDate || '', rec.deliveryDate || '',
+    JSON.stringify(rec.floorDone || {}), ts, who
+  ];
+  const lastRow = sh.getLastRow();
+  if (lastRow >= 2) {
+    const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() === String(rec.id).trim()) {
+        sh.getRange(i + 2, 1, 1, rowArr.length).setValues([rowArr]);
+        return { ok: true, id: rec.id, updated: true };
+      }
+    }
+  }
+  sh.appendRow(rowArr);
+  return { ok: true, id: rec.id, inserted: true };
+}
+
+function syncDeliverySheet_(ss, deliveryLogs, actor) {
+  ensureDeliverySheet_(ss);
+  let count = 0;
+  if (deliveryLogs && typeof deliveryLogs === 'object') {
+    Object.keys(deliveryLogs).forEach((id) => {
+      const rec = deliveryLogs[id];
+      if (rec) {
+        upsertDeliveryRow_(ss, Object.assign({ id: id }, rec), actor);
+        count += 1;
+      }
+    });
+  }
+  return { ok: true, syncedCount: count };
+}
+
+function readPipePressure_(ss) {
+  const sh = ss.getSheetByName('管路試壓進度表');
+  if (!sh || sh.getLastRow() < 2) return {};
+  const vals = sh.getDataRange().getValues();
+  const out = {};
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i];
+    const key = String(r[0] || '').trim();
+    if (!key) continue;
+    out[key] = {
+      key: key,
+      floor: String(r[1] || ''),
+      system: String(r[2] || ''),
+      status: String(r[3] || '未試壓'),
+      pct: Number(r[4] || 0),
+      pressure: String(r[5] || ''),
+      date: String(r[6] || ''),
+      note: String(r[7] || ''),
+      updatedAt: String(r[8] || ''),
+      updatedBy: String(r[9] || '')
+    };
+  }
+  return out;
+}
+
+function ensurePipePressureSheet_(ss) {
+  let sh = ss.getSheetByName('管路試壓進度表');
+  if (!sh) {
+    sh = ss.insertSheet('管路試壓進度表');
+    sh.appendRow(['Key', '樓層', '系統', '試壓狀態', '進度%', '試壓壓力', '試壓日期', '備註', '更新時間', '更新者']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function upsertPipePressureRow_(ss, rec, actor) {
+  if (!rec || !rec.key) return { ok: false, error: 'Missing key' };
+  const sh = ensurePipePressureSheet_(ss);
+  const ts = rec.updatedAt || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const who = rec.updatedBy || actor || '現場工程師';
+  const rowArr = [
+    rec.key, rec.floor || '', rec.system || '', rec.status || '未試壓',
+    Number(rec.pct || 0), rec.pressure || '', rec.date || '', rec.note || '', ts, who
+  ];
+  const lastRow = sh.getLastRow();
+  if (lastRow >= 2) {
+    const keys = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < keys.length; i++) {
+      if (String(keys[i][0] || '').trim() === String(rec.key).trim()) {
+        sh.getRange(i + 2, 1, 1, rowArr.length).setValues([rowArr]);
+        return { ok: true, key: rec.key, updated: true };
+      }
+    }
+  }
+  sh.appendRow(rowArr);
+  return { ok: true, key: rec.key, inserted: true };
+}
+
+function syncPipePressureSheet_(ss, grid, actor) {
+  ensurePipePressureSheet_(ss);
+  let count = 0;
+  if (grid && typeof grid === 'object') {
+    Object.keys(grid).forEach((k) => {
+      const rec = grid[k];
+      if (rec) {
+        upsertPipePressureRow_(ss, Object.assign({ key: k }, rec), actor);
+        count += 1;
+      }
+    });
+  }
+  return { ok: true, syncedCount: count };
+}
+
 
 
