@@ -39,6 +39,43 @@ function getCellKey(r) {
   return `${r['樓層']}|${r['分區']}|${r['區域']}`;
 }
 
+function buildDynamicBoardColumns(boardRows = []) {
+  const zoneRank = new Map([['AB區', 0], ['MEP機房', 1], ['C區', 2]]);
+  const groupClassFor = (z) => (
+    z === 'AB區' ? 'th-group-ab' : (z === 'MEP機房' ? 'th-group-mep' : (z === 'C區' ? 'th-group-c' : 'th-group-ab'))
+  );
+  const cols = BOARD_COLUMNS.map((c) => ({ ...c }));
+  const seen = new Set(cols.map((c) => c.key));
+  (boardRows || []).forEach((r) => {
+    const zone = String(r['分區'] || '').trim();
+    const area = String(r['區域'] || '').trim();
+    if (!zone || !area) return;
+    const key = `${zone}|${area}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    cols.push({ key, zone, area, groupClass: groupClassFor(zone) });
+  });
+  return cols.sort((a, b) => {
+    const ra = zoneRank.has(a.zone) ? zoneRank.get(a.zone) : 99;
+    const rb = zoneRank.has(b.zone) ? zoneRank.get(b.zone) : 99;
+    if (ra !== rb) return ra - rb;
+    return 0;
+  });
+}
+
+function buildDynamicBoardFloors(boardRows = []) {
+  const floors = [...BOARD_FLOORS];
+  const seen = new Set(floors);
+  (boardRows || []).forEach((r) => {
+    const fl = String(r['樓層'] || '').trim();
+    if (fl && !seen.has(fl)) {
+      seen.add(fl);
+      floors.push(fl);
+    }
+  });
+  return floors;
+}
+
 function matchPhotoFloorGroup(floor, group) {
   if (!group || group === 'ALL') return true;
   const f = String(floor || '').trim().toUpperCase();
@@ -268,7 +305,7 @@ function openPhotoPdfExportModal(state) {
     'RF', ...BOARD_FLOORS, 'B1F', 'B2F', 'B3F', 'B4F', 'B5F',
     ...allItems.map((p) => p['樓層']).filter(Boolean)
   ])).filter((fl) => allItems.some((p) => p['樓層'] === fl));
-  const standardAreas = BOARD_COLUMNS.map((c) => c.area);
+  const standardAreas = buildDynamicBoardColumns(state.boardRows).map((c) => c.area);
   const basementAreas = Array.from(new Set(
     state.basementRows.map((b) => b['區域']).filter((a) => a && !standardAreas.includes(a))
   ));
@@ -717,12 +754,21 @@ export function renderBoard(container, state) {
   const mepPct = Math.round((state.boardRows.filter((r) => /已完工|待查驗|油漆/.test(r['目前現況'] || '')).length / total) * 100);
   const civilPct = Math.round((state.boardRows.filter((r) => /已完工|雙面板|油漆|機電配管中|待查驗/.test(r['目前現況'] || '')).length / total) * 100);
 
+  const dynamicCols = buildDynamicBoardColumns(state.boardRows);
+  const dynamicFloors = buildDynamicBoardFloors(state.boardRows);
+  const zoneGroups = [];
+  dynamicCols.forEach((c) => {
+    const last = zoneGroups[zoneGroups.length - 1];
+    if (last && last.zone === c.zone) last.span += 1;
+    else zoneGroups.push({ zone: c.zone, groupClass: c.groupClass, span: 1 });
+  });
+
   const filtered = getFilteredBoardRows(state);
   const cellMap = new Map();
   filtered.forEach((r) => cellMap.set(getCellKey(r), r));
 
-  const visibleFloors = BOARD_FLOORS.filter((fl) =>
-    BOARD_COLUMNS.some((col) => cellMap.has(`${fl}|${col.zone}|${col.area}`))
+  const visibleFloors = dynamicFloors.filter((fl) =>
+    dynamicCols.some((col) => cellMap.has(`${fl}|${col.zone}|${col.area}`))
   );
 
   const selectedRow = state.boardRows.find((r) => getCellKey(r) === ui.selectedKey) || state.boardRows[0];
@@ -734,7 +780,7 @@ export function renderBoard(container, state) {
     const cardsHtml = visibleFloors.length ? `
       <div class="floor-group-list">
         ${visibleFloors.map((fl) => {
-          const flCells = BOARD_COLUMNS.map((col) => cellMap.get(`${fl}|${col.zone}|${col.area}`)).filter(Boolean);
+          const flCells = dynamicCols.map((col) => cellMap.get(`${fl}|${col.zone}|${col.area}`)).filter(Boolean);
           const flRed = flCells.filter((c) => getStatusLight(c['目前現況']) === 'red').length;
           const flGreen = flCells.filter((c) => getStatusLight(c['目前現況']) === 'green').length;
           return `
@@ -777,19 +823,17 @@ export function renderBoard(container, state) {
           <thead>
             <tr>
               <th rowspan="2" class="sticky-col">樓層</th>
-              <th colspan="2" class="th-group-ab">AB區</th>
-              <th colspan="3" class="th-group-mep">MEP 機房</th>
-              <th colspan="1" class="th-group-c">C區</th>
+              ${zoneGroups.map((zg) => `<th colspan="${zg.span}" class="${zg.groupClass}">${escapeHtml(zg.zone)}</th>`).join('')}
             </tr>
             <tr>
-              ${BOARD_COLUMNS.map((c) => `<th class="${c.groupClass}">${escapeHtml(c.area)}</th>`).join('')}
+              ${dynamicCols.map((c) => `<th class="${c.groupClass}">${escapeHtml(c.area)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
             ${visibleFloors.length ? visibleFloors.map((fl) => `
               <tr>
-                <td class="sticky-col">${fl}</td>
-                ${BOARD_COLUMNS.map((col) => {
+                <td class="sticky-col">${escapeHtml(fl)}</td>
+                ${dynamicCols.map((col) => {
                   const cell = cellMap.get(`${fl}|${col.zone}|${col.area}`);
                   if (!cell) return `<td style="background:#f8fafc;color:#cbd5e1;text-align:center;">—</td>`;
                   const key = getCellKey(cell);
@@ -811,7 +855,7 @@ export function renderBoard(container, state) {
                   `;
                 }).join('')}
               </tr>
-            `).join('') : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">查無符合篩選條件的樓層區域</td></tr>`}
+            `).join('') : `<tr><td colspan="${1 + dynamicCols.length}" style="text-align:center;padding:28px;color:var(--text-muted);">查無符合篩選條件的樓層區域</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -821,14 +865,12 @@ export function renderBoard(container, state) {
       <div class="filter-toolbar">
         <div class="filter-row">
           <select id="flt-floor" class="select" aria-label="篩選樓層">
-            <option value="ALL">樓層：全部 (27F–1F)</option>
-            ${BOARD_FLOORS.map((f) => `<option value="${f}" ${ui.filterFloor === f ? 'selected' : ''}>${f}</option>`).join('')}
+            <option value="ALL">樓層：全部 (${dynamicFloors.length} 層)</option>
+            ${dynamicFloors.map((f) => `<option value="${escapeHtml(f)}" ${ui.filterFloor === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
           </select>
           <select id="flt-zone" class="select" aria-label="篩選分區">
             <option value="ALL">全部分區 (含機房)</option>
-            <option value="AB區" ${ui.filterZone === 'AB區' ? 'selected' : ''}>AB區（辦公/茶水）</option>
-            <option value="MEP機房" ${ui.filterZone === 'MEP機房' ? 'selected' : ''}>MEP機房（電氣/弱電/空調）</option>
-            <option value="C區" ${ui.filterZone === 'C區' ? 'selected' : ''}>C區（廁所）</option>
+            ${zoneGroups.map((zg) => `<option value="${escapeHtml(zg.zone)}" ${ui.filterZone === zg.zone ? 'selected' : ''}>${escapeHtml(zg.zone)} (${zg.span}區)</option>`).join('')}
           </select>
           <select id="flt-light" class="select" aria-label="篩選燈號">
             <option value="ALL">全部燈號</option>
@@ -949,7 +991,7 @@ export function renderBoard(container, state) {
       ...photoAllItems.map((p) => p['樓層']).filter(Boolean)
     ])).filter((fl) => photoAllItems.some((p) => p['樓層'] === fl));
 
-    const standardAreas = BOARD_COLUMNS.map((c) => c.area);
+    const standardAreas = dynamicCols.map((c) => c.area);
     const basementAreas = Array.from(new Set(
       state.basementRows.map((b) => b['區域']).filter((a) => a && !standardAreas.includes(a))
     ));
