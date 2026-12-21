@@ -3,9 +3,10 @@ import { getState, saveState, todoDedupeKey } from '../storage.js';
 import { postToGas, syncFromCloud, getCloudApiStatus, getPendingEntityKeys } from '../api.js';
 import { openSyncGuideModal } from '../app.js';
 import { escapeHtml, toast, openModal, closeModal, nowTimestamp, exportWorkbook, todayIso, openReadOnlyDocViewer } from '../utils.js';
+import { GEMINI_FAST_MODELS, getAdminGeminiConfig, saveAdminGeminiConfig, executeTodoCommandWithGemini } from '../gemini-client.js';
 
 const ui = {
-  tab: 'todos', // todos | meetings | groups
+  tab: 'todos', // todos | person_list | meetings | groups
   deptFilter: 'ALL',
   ownerFilter: 'ALL',
   systemFilter: 'ALL',
@@ -16,7 +17,12 @@ const ui = {
   selectedMeetingId: 'ALL',
   mtgSearch: '',
   expandAllMtgItems: true,
-  selectedIds: new Set()
+  selectedIds: new Set(),
+  personOwner: '',
+  personPrimarySys: 'AUTO',
+  aiPrompt: '',
+  aiResult: null,
+  aiBusy: false
 };
 
 export function renderTracker(container, state) {
@@ -54,6 +60,7 @@ export function renderTracker(container, state) {
   const activeCount = todos.filter((t) => t.status !== '已結案').length;
   const overdueCount = todos.filter((t) => t.status !== '已結案' && Number(t.overdueDays || 0) > 0).length;
   const closedCount = todos.filter((t) => t.status === '已結案').length;
+  const isAdmin = Boolean(state.settings?.isAdminUnlocked);
 
   let bodyHtml = '';
 
@@ -188,6 +195,109 @@ export function renderTracker(container, state) {
         `).join('')}
       </div>
     `;
+  } else if (ui.tab === 'person_list') {
+    if (!ui.personOwner || !activeOwnerList.some((o) => o.name === ui.personOwner)) {
+      ui.personOwner = activeOwnerList[0]?.name || ownerList[0]?.name || '';
+    }
+    const personItems = todos.filter((t) => t.status !== '已結案' && (t.owner || '待指派') === ui.personOwner);
+    const sysFreq = new Map();
+    personItems.forEach((t) => {
+      const sg = t.systemGroup || '綜合';
+      sysFreq.set(sg, (sysFreq.get(sg) || 0) + 1);
+    });
+    const autoPrimarySys = Array.from(sysFreq.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const primarySys = (ui.personPrimarySys && ui.personPrimarySys !== 'AUTO') ? ui.personPrimarySys : autoPrimarySys;
+    const allPersonSystems = Array.from(new Set([...sysList.map((s) => s.name), ...Array.from(sysFreq.keys())]));
+
+    const groupedMap = new Map();
+    personItems.forEach((t) => {
+      const sg = t.systemGroup || '綜合';
+      if (!groupedMap.has(sg)) groupedMap.set(sg, []);
+      groupedMap.get(sg).push(t);
+    });
+    const dateKey = (t) => String(t.dueDate || t.raiseDate || '9999/99/99').replace(/-/g, '/');
+    const sortedGroups = Array.from(groupedMap.entries())
+      .map(([sg, list]) => [sg, [...list].sort((a, b) => dateKey(a).localeCompare(dateKey(b)))])
+      .sort((a, b) => {
+        if (a[0] === primarySys && b[0] !== primarySys) return -1;
+        if (b[0] === primarySys && a[0] !== primarySys) return 1;
+        return b[1].length - a[1].length;
+      });
+
+    bodyHtml = `
+      <div class="card" style="margin-bottom:14px;border-top:3px solid var(--brand-ark);">
+        <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 class="card-title">👤 個人待辦條列總覽（依系統群組分類・負責系統置頂・依要求日期排序）</h3>
+            <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:2px;">
+              選擇任一主辦人員，系統自動將其主要負責系統排在最前方，並依要求／提出日期由早到晚條列顯示。
+            </div>
+          </div>
+          <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-pl-copy-line">📋 複製純條列文字（LINE 群組用）</button>
+          </div>
+        </div>
+        <div class="card-body" style="padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-top:1px solid var(--border);">
+          <div class="field" style="min-width:190px;margin:0;">
+            <label for="tk-person-select" style="font-size:0.74rem;">選擇人員（追蹤中 ${activeOwnerList.length} 人）</label>
+            <select id="tk-person-select" class="select">
+              ${activeOwnerList.map((o) => `<option value="${escapeHtml(o.name)}" ${ui.personOwner === o.name ? 'selected' : ''}>${escapeHtml(o.name)} (${o.active} 項${o.overdue ? ` / 逾${o.overdue}` : ''})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="min-width:190px;margin:0;">
+            <label for="tk-person-primary-sys" style="font-size:0.74rem;">優先置頂負責系統</label>
+            <select id="tk-person-primary-sys" class="select">
+              <option value="AUTO" ${ui.personPrimarySys === 'AUTO' ? 'selected' : ''}>自動置頂（最多項：${escapeHtml(autoPrimarySys || '無')}）</option>
+              ${allPersonSystems.map((sg) => `<option value="${escapeHtml(sg)}" ${ui.personPrimarySys === sg ? 'selected' : ''}>${escapeHtml(sg)}</option>`).join('')}
+            </select>
+          </div>
+          <div style="font-size:0.82rem;color:var(--text-secondary);">
+            目前共 <strong class="mono">${personItems.length}</strong> 筆追蹤中待辦，分屬 <strong>${sortedGroups.length}</strong> 個系統群組
+          </div>
+        </div>
+      </div>
+
+      ${sortedGroups.length ? sortedGroups.map(([sg, list]) => {
+        const isPrimary = sg === primarySys;
+        return `
+          <div class="card" style="margin-bottom:12px;border-left:4px solid ${isPrimary ? 'var(--brand-ark-dark)' : 'var(--brand-navy)'};">
+            <div class="card-header" style="padding:8px 14px;">
+              <h3 class="card-title" style="font-size:0.92rem;">
+                ${isPrimary ? '⭐ 負責系統優先：' : '🧩 '}${escapeHtml(sg)}（${list.length} 項）
+              </h3>
+              <span style="font-size:0.74rem;color:var(--text-muted);">依要求／提出日期由早到晚排序</span>
+            </div>
+            <div class="card-body" style="padding:8px 14px;">
+              <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;">
+                ${list.map((t) => `
+                  <li style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#fff;">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+                      <div style="flex:1;min-width:220px;">
+                        <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">
+                          ${escapeHtml(t.title)}
+                        </div>
+                        <div style="font-size:0.77rem;color:var(--text-secondary);margin-top:3px;">
+                          <span class="pill ${Number(t.overdueDays || 0) > 0 ? 'pill-red' : 'pill-amber'} mono" style="font-size:0.7rem;">
+                            ${t.dueDate ? `要求日：${escapeHtml(t.dueDate)}` : `提出日：${escapeHtml(t.raiseDate || '-')}`}
+                            ${Number(t.overdueDays || 0) > 0 ? `（逾期 ${t.overdueDays} 天）` : ''}
+                          </span>
+                          ${t.vendor ? ` ｜ 廠商/區域：<strong>${escapeHtml(t.vendor)}</strong>` : ''}
+                          ${t.latestUpdate ? ` ｜ 進度：${escapeHtml(t.latestUpdate)}` : ''}
+                        </div>
+                      </div>
+                      <div class="chips-row no-print">
+                        <button type="button" class="btn btn-sm btn-success" data-pl-close="${escapeHtml(t.id)}">✓ 結案</button>
+                        <button type="button" class="btn btn-sm" data-td-edit="${escapeHtml(t.id)}">✎ 編輯</button>
+                      </div>
+                    </div>
+                  </li>
+                `).join('')}
+              </ol>
+            </div>
+          </div>
+        `;
+      }).join('') : `<div class="card"><div class="card-body" style="text-align:center;color:var(--text-muted);padding:24px;">${escapeHtml(ui.personOwner)} 目前無追蹤中待辦事項</div></div>`}
+    `;
   } else {
     const filtered = todos.filter((t) => {
       if (ui.statusFilter === 'ACTIVE' && t.status === '已結案') return false;
@@ -210,7 +320,57 @@ export function renderTracker(container, state) {
     const shownTodos = filtered.slice(0, ui.visibleLimit);
     const statRows = ui.statsMode === 'system' ? shownSysList : shownOwnerList;
 
+    const gCfg = getAdminGeminiConfig();
+    const adminAiHtml = isAdmin ? `
+      <div class="card" style="margin-bottom:14px;border-left:4px solid #6366f1;" id="tk-admin-ai-card">
+        <div class="card-header" style="padding:8px 14px;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h3 class="card-title" style="font-size:0.94rem;">🤖 管理者專屬 AI 待辦指揮官（${escapeHtml(gCfg.model)} · 僅您可使用）</h3>
+            <span class="pill ${gCfg.apiKey ? 'pill-green' : 'pill-amber'}" style="font-size:0.72rem;">
+              ${gCfg.apiKey ? '🔑 Google API 已設定（本機儲存）' : '⚠️ 尚未設定 Google API Key'}
+            </span>
+          </div>
+          <div class="chips-row no-print">
+            <button type="button" class="btn btn-sm" id="btn-tk-ai-cfg">🔑 設定 Google API Key / 模型</button>
+          </div>
+        </div>
+        <div class="card-body" style="padding:10px 14px;">
+          <div style="font-size:0.76rem;color:var(--text-secondary);margin-bottom:6px;">
+            支援四種自然語言指令：<strong>① 新增匯入待辦</strong>（貼上需求/LINE對話）｜<strong>② 改派移動給別人</strong>（例如「把 15F 空調箱移交給張之謙」）｜<strong>③ 對話直接消除結案</strong>（例如「我已完成 15F 配電盤送審，幫我消除」）｜<strong>④ 快速查找</strong>。一般同仁僅使用下方本地關鍵字搜尋，不會耗用您的 API 流量。
+          </div>
+          <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
+            <textarea id="tk-ai-input" class="textarea" rows="2" style="flex:1;min-width:260px;" placeholder="輸入待辦需求、改派指令、已完成消除說明或查找問題...">${escapeHtml(ui.aiPrompt)}</textarea>
+            <button type="button" class="btn btn-primary" id="btn-tk-ai-run" ${ui.aiBusy ? 'disabled' : ''}>
+              ${ui.aiBusy ? '⏳ AI 解析中...' : '⚡ AI 解析執行'}
+            </button>
+          </div>
+          ${ui.aiResult ? `
+            <div style="margin-top:10px;padding:10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <strong style="font-size:0.84rem;color:var(--brand-navy);">🧠 AI 判讀結果：${escapeHtml(ui.aiResult.summary)}</strong>
+                <div class="chips-row">
+                  ${ui.aiResult.operations.some((op) => op.op !== 'find')
+                    ? `<button type="button" class="btn btn-sm btn-success" id="btn-tk-ai-apply">✅ 確認套用並同步試算表</button>`
+                    : ''}
+                  <button type="button" class="btn btn-sm" id="btn-tk-ai-clear">清除</button>
+                </div>
+              </div>
+              <ul style="margin:0;padding-left:18px;font-size:0.8rem;display:flex;flex-direction:column;gap:4px;">
+                ${ui.aiResult.operations.map((op) => {
+                  if (op.op === 'add') return `<li><strong>➕ 新增待辦：</strong>[${escapeHtml(op.owner)}｜${escapeHtml(op.systemGroup)}] ${escapeHtml(op.title)} ${op.dueDate ? `(期限 ${escapeHtml(op.dueDate)})` : ''}</li>`;
+                  if (op.op === 'reassign') return `<li><strong>🔄 改派給別人：</strong>${escapeHtml(op.todoId)} → 移交給 <strong>${escapeHtml(op.newOwner)}</strong> ${op.note ? `(${escapeHtml(op.note)})` : ''}</li>`;
+                  if (op.op === 'close') return `<li><strong>✅ 消除結案：</strong>${escapeHtml(op.todoId)} ${op.note ? `(${escapeHtml(op.note)})` : ''}</li>`;
+                  return `<li><strong>🔍 查找：</strong>${escapeHtml(op.answer || (op.todoIds || []).join(', '))}</li>`;
+                }).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    ` : '';
+
     bodyHtml = `
+      ${adminAiHtml}
       <div class="card" style="margin-bottom:14px;">
         <div class="card-header">
           <div>
@@ -366,7 +526,6 @@ export function renderTracker(container, state) {
 
   const cloudStatus = getCloudApiStatus();
   const gmailMeta = state.settings.gmailSyncMeta || {};
-  const isAdmin = Boolean(state.settings.isAdminUnlocked);
 
   container.innerHTML = `
     <div class="card" style="margin-bottom:12px;border-left:4px solid ${cloudStatus === 'connected' ? 'var(--status-green)' : (cloudStatus === 'pending_upgrade' ? 'var(--status-amber)' : 'var(--brand-ark)')};">
@@ -390,6 +549,7 @@ export function renderTracker(container, state) {
 
     <div class="tabs-bar">
       <button type="button" class="tab-btn ${ui.tab === 'todos' ? 'active' : ''}" data-tk-tab="todos">📌 主辦待辦總表 (追蹤中 ${activeCount}項/${activeOwnerList.length}人)</button>
+      <button type="button" class="tab-btn ${ui.tab === 'person_list' ? 'active' : ''}" data-tk-tab="person_list">👤 個人條列總覽</button>
       <button type="button" class="tab-btn ${ui.tab === 'meetings' ? 'active' : ''}" data-tk-tab="meetings">🗓 會議記錄與週報 (${(state.meetings || []).length}場)</button>
       <button type="button" class="tab-btn ${ui.tab === 'groups' ? 'active' : ''}" data-tk-tab="groups">💬 每日群組動態與叫料</button>
     </div>
@@ -427,6 +587,193 @@ export function renderTracker(container, state) {
   container.querySelectorAll('[data-tk-tab]').forEach((b) => {
     b.addEventListener('click', () => { ui.tab = b.dataset.tkTab; renderTracker(container, getState()); });
   });
+
+  if (ui.tab === 'person_list') {
+    document.getElementById('tk-person-select')?.addEventListener('change', (e) => {
+      ui.personOwner = e.target.value;
+      ui.personPrimarySys = 'AUTO';
+      renderTracker(container, getState());
+    });
+    document.getElementById('tk-person-primary-sys')?.addEventListener('change', (e) => {
+      ui.personPrimarySys = e.target.value;
+      renderTracker(container, getState());
+    });
+    document.getElementById('btn-pl-copy-line')?.addEventListener('click', async () => {
+      const personItems = (getState().todos || []).filter((t) => t.status !== '已結案' && (t.owner || '待指派') === ui.personOwner);
+      const grp = new Map();
+      personItems.forEach((t) => {
+        const sg = t.systemGroup || '綜合';
+        if (!grp.has(sg)) grp.set(sg, []);
+        grp.get(sg).push(t);
+      });
+      const dk = (t) => String(t.dueDate || t.raiseDate || '9999/99/99').replace(/-/g, '/');
+      const lines = [`【${ui.personOwner} 待辦事項清單（共 ${personItems.length} 項）】`];
+      Array.from(grp.entries()).forEach(([sg, list]) => {
+        lines.push(`\n▸ ${sg}（${list.length}項）`);
+        list.sort((a, b) => dk(a).localeCompare(dk(b))).forEach((t, idx) => {
+          lines.push(`${idx + 1}. ${t.title}（${t.dueDate ? `要求:${t.dueDate}` : `提出:${t.raiseDate || '-'}`}${t.vendor ? `｜${t.vendor}` : ''}）`);
+        });
+      });
+      try {
+        await navigator.clipboard.writeText(lines.join('\n'));
+        toast('已複製純條列文字，可直接貼上 LINE 群組', 'success');
+      } catch (_) {
+        toast('複製失敗，請手動選取', 'error');
+      }
+    });
+    container.querySelectorAll('[data-pl-close]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.plClose;
+        const todo = (getState().todos || []).find((x) => x.id === id);
+        if (!todo) return;
+        const now = nowTimestamp();
+        const who = getState().settings?.userName || ui.personOwner || '現場人員';
+        const updated = { ...todo, status: '已結案', closedAt: now, updatedBy: who, syncState: 'pending' };
+        saveState((prev) => ({
+          ...prev,
+          todos: (prev.todos || []).map((x) => (x.id === id ? updated : x))
+        }), 'todo-person-close');
+        renderTracker(container, getState());
+        toast(`✓ 已結案：${todo.title}`, 'success');
+        const res = await postToGas({ action: 'updateTodoStatus', todo: updated });
+        if (res.ok) {
+          saveState((prev) => ({
+            ...prev,
+            todos: (prev.todos || []).map((x) => (x.id === id ? { ...x, syncState: 'synced' } : x))
+          }), 'todo-person-close-sync');
+        }
+      });
+    });
+  }
+
+  if (isAdmin && ui.tab === 'todos') {
+    document.getElementById('btn-tk-ai-cfg')?.addEventListener('click', () => {
+      const cfg = getAdminGeminiConfig();
+      openModal({
+        title: '🔑 設定管理者 Google Gemini API（僅存於本機）',
+        maxWidth: '480px',
+        bodyHtml: `
+          <div style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:10px;">
+            API Key 僅儲存於您本人瀏覽器本機 <code>localStorage</code>，不會上傳至公開網頁或讓其他同仁使用。
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label for="ai-cfg-key">Google Gemini API Key</label>
+            <input id="ai-cfg-key" type="password" class="input mono" placeholder="AIza..." value="${escapeHtml(cfg.apiKey)}" />
+          </div>
+          <div class="field">
+            <label for="ai-cfg-model">快速模型選擇</label>
+            <select id="ai-cfg-model" class="select">
+              ${GEMINI_FAST_MODELS.map((m) => `<option value="${escapeHtml(m.id)}" ${cfg.model === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+            </select>
+          </div>
+        `,
+        footerHtml: `
+          <button type="button" class="btn" id="ai-cfg-cancel">取消</button>
+          <button type="button" class="btn btn-primary" id="ai-cfg-save">💾 儲存設定</button>
+        `,
+        onMount: () => {
+          document.getElementById('ai-cfg-cancel')?.addEventListener('click', closeModal);
+          document.getElementById('ai-cfg-save')?.addEventListener('click', () => {
+            saveAdminGeminiConfig({
+              apiKey: document.getElementById('ai-cfg-key').value,
+              model: document.getElementById('ai-cfg-model').value
+            });
+            closeModal();
+            toast('✅ 已儲存管理者 Google Gemini API 設定', 'success');
+            renderTracker(container, getState());
+          });
+        }
+      });
+    });
+
+    document.getElementById('tk-ai-input')?.addEventListener('input', (e) => { ui.aiPrompt = e.target.value; });
+    document.getElementById('btn-tk-ai-clear')?.addEventListener('click', () => { ui.aiResult = null; renderTracker(container, getState()); });
+
+    document.getElementById('btn-tk-ai-run')?.addEventListener('click', async () => {
+      const txt = (document.getElementById('tk-ai-input')?.value || '').trim();
+      if (!txt) { toast('請先輸入指令或待辦需求', 'warning'); return; }
+      ui.aiPrompt = txt;
+      ui.aiBusy = true;
+      renderTracker(container, getState());
+      try {
+        ui.aiResult = await executeTodoCommandWithGemini(txt, getState());
+        toast('🧠 AI 已完成判讀，請確認預覽結果', 'success');
+      } catch (err) {
+        toast(err.message, 'error', 4200);
+      } finally {
+        ui.aiBusy = false;
+        renderTracker(container, getState());
+      }
+    });
+
+    document.getElementById('btn-tk-ai-apply')?.addEventListener('click', async () => {
+      if (!ui.aiResult || !Array.isArray(ui.aiResult.operations)) return;
+      const now = nowTimestamp();
+      const who = getState().settings?.userName || 'Kevin(AI)';
+      const toSync = [];
+      saveState((prev) => {
+        let nextTodos = [...(prev.todos || [])];
+        ui.aiResult.operations.forEach((op, idx) => {
+          if (op.op === 'add' && op.title) {
+            const nt = {
+              id: `TD-${Date.now()}-${idx}`,
+              dept: op.dept || 'YKE工務',
+              owner: op.owner || '待指派',
+              systemGroup: op.systemGroup || '綜合',
+              vendor: op.vendor || '',
+              raiseDate: todayIso().replace(/-/g, '/'),
+              dueDate: op.dueDate || '',
+              title: op.title,
+              overdueDays: 0,
+              status: '進行中',
+              latestUpdate: op.latestUpdate || '由管理者 AI 指令匯入',
+              closedAt: '',
+              updatedBy: who,
+              syncState: 'pending'
+            };
+            nextTodos.unshift(nt);
+            toSync.push(nt);
+          } else if (op.op === 'reassign' && op.todoId && op.newOwner) {
+            nextTodos = nextTodos.map((t) => {
+              if (t.id !== op.todoId) return t;
+              const ut = {
+                ...t,
+                owner: op.newOwner,
+                latestUpdate: op.note ? `[AI改派給 ${op.newOwner}] ${op.note}` : `[AI改派給 ${op.newOwner}] ${t.latestUpdate || ''}`,
+                updatedBy: who,
+                syncState: 'pending'
+              };
+              toSync.push(ut);
+              return ut;
+            });
+          } else if (op.op === 'close' && op.todoId) {
+            nextTodos = nextTodos.map((t) => {
+              if (t.id !== op.todoId) return t;
+              const ut = {
+                ...t,
+                status: '已結案',
+                closedAt: t.closedAt || now,
+                latestUpdate: op.note || t.latestUpdate || '管理者 AI 對話結案',
+                updatedBy: who,
+                syncState: 'pending'
+              };
+              toSync.push(ut);
+              return ut;
+            });
+          }
+        });
+        return { ...prev, todos: nextTodos };
+      }, 'todo-ai-apply');
+
+      ui.aiResult = null;
+      ui.aiPrompt = '';
+      renderTracker(container, getState());
+      toast(`✅ 已套用 ${toSync.length} 筆 AI 指令並同步試算表`, 'success');
+      for (const td of toSync) {
+        await postToGas({ action: 'updateTodoStatus', todo: td });
+      }
+    });
+  }
 
   if (ui.tab === 'meetings') {
     container.querySelectorAll('[data-mtg-pick]').forEach((b) => {

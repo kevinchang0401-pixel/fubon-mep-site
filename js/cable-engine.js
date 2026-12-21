@@ -9,7 +9,7 @@ export const CABLE_SYSTEMS = [
 export const CABLE_STAGES = ['配管', '拉線', '高阻測試', '結線', '送電'];
 
 export const CABLE_STATUS_OPTIONS = [
-  '未施工', '配管中', '拉線完成', '高阻測試', '結線完成', '已送電'
+  '未施工', '配管中', '拉線完成', '高阻測試', '結線完成', '已送電', '異常待處理'
 ];
 
 export const CABLE_FLOOR_ORDER = [

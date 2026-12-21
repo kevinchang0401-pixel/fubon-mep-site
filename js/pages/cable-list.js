@@ -25,6 +25,7 @@ export function setCableFilter({ sys = 'ALL', dstFl = 'ALL' } = {}) {
 }
 
 function statusPillClass(st) {
+  if (st === '異常待處理') return 'pill-red';
   if (st === '已送電' || st === '結線完成') return 'pill-green';
   if (st === '配管中' || st === '拉線完成' || st === '高阻測試') return 'pill-amber';
   return 'pill-gray';
@@ -73,6 +74,13 @@ export function renderCableListTab(hostEl, state, onRerender) {
   if (!hostEl) return;
   const items = getMergedCableItems(state.cableProgress);
   const matrix = computeCableFloorMatrix(items);
+  const lc = { green: 0, amber: 0, red: 0, gray: 0 };
+  items.forEach((it) => {
+    if (it.st === '異常待處理') lc.red += 1;
+    else if (it.st === '已送電' || it.st === '結線完成') lc.green += 1;
+    else if (it.st === '配管中' || it.st === '拉線完成' || it.st === '高阻測試') lc.amber += 1;
+    else lc.gray += 1;
+  });
 
   const srcFloors = Array.from(new Set(items.map((x) => x.srcFl).filter(Boolean)));
   const dstFloors = Array.from(new Set(items.map((x) => x.dstFl).filter(Boolean)));
@@ -99,9 +107,15 @@ export function renderCableListTab(hostEl, state, onRerender) {
           <div style="font-weight:800;font-size:0.95rem;color:var(--brand-navy);">
             ⚡ 電力-Cable list（共 ${items.length} 迴路 ｜ 整體進度：<span class="mono" style="color:var(--brand-ark-dark);">${matrix.overallPct.toFixed(1)}%</span>）
           </div>
-          <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:2px;">
+          <div class="chips-row" style="margin-top:4px;gap:6px;">
+            <span class="pill pill-green mono" style="font-size:0.71rem;">🟢 完成/送電 ${lc.green}</span>
+            <span class="pill pill-amber mono" style="font-size:0.71rem;">🟡 施工中 ${lc.amber}</span>
+            <span class="pill pill-red mono" style="font-size:0.71rem;">🔴 異常 ${lc.red}</span>
+            <span class="pill pill-gray mono" style="font-size:0.71rem;">⚪ 未施工 ${lc.gray}</span>
+          </div>
+          <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:4px;">
             ${ui.unlocked
-              ? '🔓 <strong>已解鎖編輯模式</strong>：可直接勾選「配管 / 拉線 / 高阻測試 / 結線 / 送電」並自動連動目前狀態與首頁樓層進度。'
+              ? '🔓 <strong>已解鎖編輯模式</strong>：可直接勾選「配管 / 拉線 / 高阻測試 / 結線 / 送電」或修正狀態，自動連動首頁樓層進度。'
               : '🔒 <strong>唯讀瀏覽模式</strong>：可依系統、圖號、一/二次側設備與樓層查詢；更新施工進度需輸入密碼解鎖。'}
           </div>
         </div>

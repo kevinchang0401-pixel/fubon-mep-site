@@ -5,7 +5,7 @@ import { escapeHtml, toast, openModal, closeModal, exportWorkbook, todayIso } fr
 import { navigate } from '../app.js';
 import { queueSpecForSelfCheck } from './self-check.js';
 import { computeSystemDeliveryStats } from '../billing-engine.js';
-import { EQUIP_STATUS_OPTIONS, getEquipItemProgressPct } from './project-progress.js';
+import { EQUIP_STATUS_OPTIONS, getEquipItemProgressPct, getEquipLight, openEquipIssueModal } from './project-progress.js';
 
 export function openSpecsCheckFilter({ floor = 'ALL', system = 'ALL', subSystem = '' } = {}) {
   ui.tab = 'floor_kb';
@@ -504,9 +504,9 @@ export function renderSpecs(container, state) {
                             全數到貨
                           </label>
                           <select class="select" data-dl-status="${escapeHtml(eq.id)}" style="padding:2px 5px;min-height:24px;font-size:0.73rem;max-width:116px;" ${canLogDelivery ? '' : 'disabled'}>
-                            ${EQUIP_STATUS_OPTIONS.map((opt) => `<option value="${escapeHtml(opt)}" ${dl.status === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`).join('')}
+                            ${EQUIP_STATUS_OPTIONS.map((opt) => `<option value="${escapeHtml(opt)}" ${dl.status === opt ? 'selected' : ''}>${opt === '異常卡關' ? '🔴 ' : ''}${escapeHtml(opt)}</option>`).join('')}
                           </select>
-                          <span class="pill ${pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.72rem;font-weight:800;">${dl.progressPct}%</span>
+                          <span class="pill ${getEquipLight(dl.status, dl.progressPct) === 'red' ? 'pill-red' : pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.72rem;font-weight:800;">${dl.status === '異常卡關' ? '🔴 異常' : `${dl.progressPct}%`}</span>
                         </div>
                         <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                           <input type="number" min="0" step="any" class="form-control mono" style="width:72px;padding:2px 5px;font-size:0.75rem;" placeholder="已到量" value="${dl.deliveredQty || ''}" data-dl-qty="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
@@ -518,6 +518,7 @@ export function renderSpecs(container, state) {
                         <div class="chips-row">
                           <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
                           <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層到貨</button>
+                          <button type="button" class="btn btn-sm ${dl.status === '異常卡關' ? 'btn-danger' : ''}" data-dl-issue="${escapeHtml(eq.id)}">🚨 異常/修正</button>
                           ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
                         </div>
                       </td>
@@ -638,6 +639,13 @@ export function renderSpecs(container, state) {
       inp.addEventListener('change', () => {
         updateDeliveryLog(inp.dataset.dlDate, { deliveryDate: inp.value });
         toast('已更新實際到貨日期', 'success');
+      });
+    });
+
+    pane.querySelectorAll('[data-dl-issue]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eq = floorItems.find((x) => x.id === b.dataset.dlIssue);
+        if (eq) openEquipIssueModal(eq, () => renderKbResults());
       });
     });
 
