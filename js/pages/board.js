@@ -1,7 +1,9 @@
 import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
-  getStatusLight, getStatusLightDetail, getLightBadgeClass, isPublicBoardOnly
+  getStatusLight, getStatusLightDetail, getLightBadgeClass, isPublicBoardOnly,
+  getBoardStepIndex, canTransitionBoardStatus
 } from '../config.js';
+import { ORIGINAL_BOARD_BASELINE, ORIGINAL_BOARD_BASELINE_META } from '../board-baseline.js';
 import { getState, saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
 import {
@@ -43,6 +45,8 @@ const ui = {
   photoLight: 'ALL',
   photoSearch: '',
   photoOnlyWithImg: true,
+  baselineOnlyDiff: true,
+  baselineFloor: 'ALL',
   pendingPhotoBase64: ''
 };
 
@@ -139,7 +143,7 @@ function openReadOnlyDetailModal(item, isBasement = false) {
   const hasImg = Boolean(item['照片連結']);
   const schedHtml = isBasement
     ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
-    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 油漆：${escapeHtml(item['達欣油漆'] || '-')}`;
+    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 批土：${escapeHtml(item['達欣批土'] || '-')} ｜ 移交匯僑：${escapeHtml(item['移交匯僑時間'] || '-')}`;
 
   openModal({
     title: `📊 ${item['樓層']} ${item['區域']} — 現場進度詳情`,
@@ -187,7 +191,7 @@ function openPhotoLightboxModal(container, state, item) {
   const light = getStatusLight(item['目前現況'], item);
   const schedHtml = isBasement
     ? `土建移交：${escapeHtml(item['土建移交時間'] || '-')}`
-    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 油漆：${escapeHtml(item['達欣油漆'] || '-')}`;
+    : `單面板：${escapeHtml(item['達欣單面板'] || '-')} ｜ 機電配管：${escapeHtml(item['洋基機電配管'] || '-')}<br>雙面板：${escapeHtml(item['達欣雙面板'] || '-')} ｜ 批土：${escapeHtml(item['達欣批土'] || '-')} ｜ 移交匯僑：${escapeHtml(item['移交匯僑時間'] || '-')}`;
 
   openModal({
     title: `📷 ${item['樓層']} ${item['區域']} — 現場實況`,
@@ -497,25 +501,37 @@ function renderEditorCardHtml(row, state, isBasement = false) {
         ` : `
           <div style="background:var(--bg-muted);border:1px solid var(--border);border-radius:8px;padding:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:0.78rem;font-weight:700;">
-              <span>📅 核定時程（單→配→雙→油漆）</span>
+              <span>📅 核定時程（單→配→雙→批土→移交匯僑）</span>
               <span>${adminUnlocked ? '🔓 可編輯' : '🔒 鎖定中'}</span>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="field"><label>達欣單面板</label><input id="ed-s1" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['達欣單面板'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
               <div class="field"><label>洋基機電配管</label><input id="ed-s2" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['洋基機電配管'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
               <div class="field"><label>達欣雙面板</label><input id="ed-s3" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['達欣雙面板'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
-              <div class="field"><label>達欣油漆</label><input id="ed-s4" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['達欣油漆'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
+              <div class="field"><label>達欣批土</label><input id="ed-s5" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['達欣批土'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
+              <div class="field"><label>移交匯僑時間</label><input id="ed-s6" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['移交匯僑時間'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
+              <div class="field"><label>達欣油漆 (備用)</label><input id="ed-s4" class="input mono" style="min-height:34px;font-size:0.8rem;" value="${escapeHtml(row['達欣油漆'] || '')}" ${adminUnlocked ? '' : 'readonly'}></div>
             </div>
+            ${(() => {
+              const bl = ORIGINAL_BOARD_BASELINE.find((x) => x['樓層'] === row['樓層'] && x['分區'] === row['分區'] && x['區域'] === row['區域']);
+              if (!bl) return '';
+              const changed = (bl['原_單面板'] !== (row['達欣單面板'] || '')) || (bl['原_機電配管'] !== (row['洋基機電配管'] || '')) || (bl['原_雙面板'] !== (row['達欣雙面板'] || ''));
+              if (!changed) return '';
+              return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#fffbeb;border:1px solid #fcd34d;font-size:0.73rem;color:#92400e;">
+                <strong>📜 原版留底佐證：</strong>單面板 ${escapeHtml(bl['原_單面板'] || '-')} ｜ 配管 ${escapeHtml(bl['原_機電配管'] || '-')} ｜ 雙面板 ${escapeHtml(bl['原_雙面板'] || '-')}（土建順延交付）
+              </div>`;
+            })()}
           </div>
         `}
 
         <div class="form-grid" style="grid-template-columns:1fr 1fr;">
           <div class="field">
-            <label for="ed-status">目前現況狀態</label>
+            <label for="ed-status">目前現況狀態 ${adminUnlocked ? '（🔓 管理者模式）' : '（🔒 依序推進防呆）'}</label>
             <select id="ed-status" class="select">
-              ${[...new Set([row['目前現況'], ...statusOptions].filter(Boolean))].map((st) => `
-                <option value="${escapeHtml(st)}" ${st === row['目前現況'] ? 'selected' : ''}>${escapeHtml(st)}</option>
-              `).join('')}
+              ${[...new Set([row['目前現況'], ...statusOptions].filter(Boolean))].map((st) => {
+                const chk = canTransitionBoardStatus(row['目前現況'], st, adminUnlocked);
+                return `<option value="${escapeHtml(st)}" ${st === row['目前現況'] ? 'selected' : ''} ${chk.ok ? '' : 'disabled'}>${chk.ok ? '' : '🔒 '}${escapeHtml(st)}</option>`;
+              }).join('')}
             </select>
           </div>
           <div class="field">
@@ -523,6 +539,33 @@ function renderEditorCardHtml(row, state, isBasement = false) {
             <input id="ed-updater" class="input" value="${escapeHtml(state.settings.userName || row['更新者'] || '')}" placeholder="例：張瑋哲" />
           </div>
         </div>
+        ${(() => {
+          const curIdx = getBoardStepIndex(row['目前現況']);
+          const nextIdx = curIdx + 1;
+          return `
+            <div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:0.75rem;font-weight:700;color:var(--brand-navy);">
+                <span>✅ 施工步驟 Check List（必須一步一步完成，禁止跳步）</span>
+                <span class="mono" style="color:var(--text-muted);">${Math.max(0, curIdx + 1)} / ${BOARD_STATUS_OPTIONS.length}</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;" id="ed-step-checklist">
+                ${BOARD_STATUS_OPTIONS.map((st, idx) => {
+                  const done = idx <= curIdx;
+                  const isNext = idx === nextIdx;
+                  const allowed = adminUnlocked || idx <= nextIdx;
+                  const style = done
+                    ? 'background:#dcfce7;border:1px solid #86efac;color:#166534;font-weight:700;'
+                    : (isNext
+                        ? 'background:#fef3c7;border:2px solid #f59e0b;color:#92400e;font-weight:800;'
+                        : (allowed
+                            ? 'background:#fff;border:1px solid var(--border);color:var(--text-primary);'
+                            : 'background:#f1f5f9;border:1px solid #e2e8f0;color:#94a3b8;opacity:0.65;cursor:not-allowed;'));
+                  return `<button type="button" class="btn btn-sm" data-step-pick="${escapeHtml(st)}" ${allowed ? '' : 'disabled'} style="min-height:26px;padding:2px 7px;font-size:0.71rem;${style}" title="${allowed ? '點擊選取此步驟' : '需先完成前一步驟才能點選'}">${done ? '✓ ' : (isNext ? '▶ ' : (allowed ? '' : '🔒 '))}${escapeHtml(st)}</button>`;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        })()}
 
         <div class="field">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -607,12 +650,27 @@ function bindEditorEvents(container, state, row, isBasement, isModal = false) {
     refreshEditorUi();
   });
 
+  document.querySelectorAll('#ed-step-checklist [data-step-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sel = document.getElementById('ed-status');
+      if (sel) sel.value = btn.dataset.stepPick;
+      document.querySelectorAll('#ed-step-checklist [data-step-pick]').forEach((b) => {
+        b.style.outline = b === btn ? '2px solid var(--brand-ark)' : '';
+      });
+    });
+  });
+
   document.getElementById('btn-save-board-cell')?.addEventListener('click', async () => {
     const status = document.getElementById('ed-status').value;
     const updater = document.getElementById('ed-updater').value.trim() || '現場人員';
     const note = document.getElementById('ed-note').value.trim();
     const nowStr = nowTimestamp();
     const adminUnlocked = state.settings.isAdminUnlocked;
+    const stepChk = canTransitionBoardStatus(row['目前現況'], status, adminUnlocked);
+    if (!stepChk.ok) {
+      toast(stepChk.reason, 'error', 4000);
+      return;
+    }
     const newPhoto = ui.pendingPhotoBase64 || row['照片連結'] || '';
 
     const payload = isBasement
@@ -637,6 +695,8 @@ function bindEditorEvents(container, state, row, isBasement, isModal = false) {
           達欣單面板: document.getElementById('ed-s1')?.value.trim() ?? row['達欣單面板'],
           洋基機電配管: document.getElementById('ed-s2')?.value.trim() ?? row['洋基機電配管'],
           達欣雙面板: document.getElementById('ed-s3')?.value.trim() ?? row['達欣雙面板'],
+          達欣批土: document.getElementById('ed-s5')?.value.trim() ?? row['達欣批土'],
+          移交匯僑時間: document.getElementById('ed-s6')?.value.trim() ?? row['移交匯僑時間'],
           達欣油漆: document.getElementById('ed-s4')?.value.trim() ?? row['達欣油漆'],
           備註: note,
           照片連結: row['照片連結'] || '',
@@ -859,6 +919,8 @@ export function renderBoard(container, state) {
                         ${cell['達欣單面板'] ? `<div>單：${escapeHtml(cell['達欣單面板'])}</div>` : ''}
                         ${cell['洋基機電配管'] ? `<div>配：${escapeHtml(cell['洋基機電配管'])}</div>` : ''}
                         ${cell['達欣雙面板'] ? `<div>雙：${escapeHtml(cell['達欣雙面板'])}</div>` : ''}
+                        ${cell['達欣批土'] ? `<div>批：${escapeHtml(cell['達欣批土'])}</div>` : ''}
+                        ${cell['移交匯僑時間'] ? `<div style="color:#0369a1;font-weight:700;">移：${escapeHtml(cell['移交匯僑時間'])}</div>` : ''}
                       </div>
                       ${cell['備註'] ? `<div class="cell-note-preview">${escapeHtml(cell['備註'])}</div>` : ''}
                       ${cell['照片連結'] ? `<div class="cell-photo-badge">📷 已附圖</div>` : ''}
@@ -1017,7 +1079,7 @@ export function renderBoard(container, state) {
       if (!matchPhotoArea(p, ui.photoArea)) return false;
       if (ui.photoSearch) {
         const q = ui.photoSearch.toLowerCase();
-        const hay = `${p['樓層']} ${p['分區'] || ''} ${p['區域']} ${p['目前現況']} ${p['達欣單面板'] || ''} ${p['洋基機電配管'] || ''} ${p['達欣雙面板'] || ''} ${p['達欣油漆'] || ''} ${p['土建移交時間'] || ''} ${p['備註'] || ''} ${p['更新者'] || ''}`.toLowerCase();
+        const hay = `${p['樓層']} ${p['分區'] || ''} ${p['區域']} ${p['目前現況']} ${p['達欣單面板'] || ''} ${p['洋基機電配管'] || ''} ${p['達欣雙面板'] || ''} ${p['達欣批土'] || ''} ${p['移交匯僑時間'] || ''} ${p['達欣油漆'] || ''} ${p['土建移交時間'] || ''} ${p['備註'] || ''} ${p['更新者'] || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1111,7 +1173,7 @@ export function renderBoard(container, state) {
                 const hasImg = Boolean(p['照片連結']);
                 const schedHtml = p._isBasement
                   ? `土建移交：${escapeHtml(p['土建移交時間'] || '-')}`
-                  : `單：${escapeHtml(p['達欣單面板'] || '-')} ｜ 配：${escapeHtml(p['洋基機電配管'] || '-')}<br>雙：${escapeHtml(p['達欣雙面板'] || '-')} ｜ 漆：${escapeHtml(p['達欣油漆'] || '-')}`;
+                  : `單：${escapeHtml(p['達欣單面板'] || '-')} ｜ 配：${escapeHtml(p['洋基機電配管'] || '-')}<br>雙：${escapeHtml(p['達欣雙面板'] || '-')} ｜ 批土：${escapeHtml(p['達欣批土'] || '-')} ｜ 匯僑：${escapeHtml(p['移交匯僑時間'] || '-')}`;
                 return `
                   <article class="p-card light-${light}">
                     <div class="p-img-box ${hasImg ? '' : 'no-photo'}" data-photo-zoom="${idx}" title="${hasImg ? '點擊放大照片與詳情' : (readOnly ? '點擊檢視詳情' : '尚無照片，點擊立即拍照上傳')}">
@@ -1151,6 +1213,84 @@ export function renderBoard(container, state) {
     tabContent = `<div id="board-progress-host"></div>`;
   } else if (ui.subTab === 'pressure') {
     tabContent = `<div id="board-pressure-host"></div>`;
+  } else if (ui.subTab === 'baseline') {
+    const blFloors = Array.from(new Set(ORIGINAL_BOARD_BASELINE.map((b) => b['樓層'])));
+    const mergedBl = ORIGINAL_BOARD_BASELINE.map((b) => {
+      const cur = state.boardRows.find((r) => r['樓層'] === b['樓層'] && r['分區'] === b['分區'] && r['區域'] === b['區域']) || {};
+      const s1Changed = (b['原_單面板'] || '') !== (cur['達欣單面板'] || '');
+      const s2Changed = (b['原_機電配管'] || '') !== (cur['洋基機電配管'] || '');
+      const s3Changed = (b['原_雙面板'] || '') !== (cur['達欣雙面板'] || '');
+      const hasDiff = s1Changed || s2Changed || s3Changed;
+      return { ...b, cur, s1Changed, s2Changed, s3Changed, hasDiff };
+    });
+    const shownBl = mergedBl.filter((x) => {
+      if (ui.baselineFloor !== 'ALL' && x['樓層'] !== ui.baselineFloor) return false;
+      if (ui.baselineOnlyDiff && !x.hasDiff) return false;
+      return true;
+    });
+    const diffCount = mergedBl.filter((x) => x.hasDiff).length;
+
+    tabContent = `
+      <div class="card" style="margin-bottom:12px;border-left:4px solid #b45309;background:#fffbeb;">
+        <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 class="card-title" style="color:#92400e;">📜 原版時程留底對照表（土建延遲交付／配管順延工程佐證）</h3>
+            <div style="font-size:0.78rem;color:#78350f;margin-top:2px;">
+              留底基準日：${escapeHtml(ORIGINAL_BOARD_BASELINE_META.snapshotDate)} ｜ ${escapeHtml(ORIGINAL_BOARD_BASELINE_META.note)}（共 ${diffCount} 筆時程有順延異動，原版欄位唯讀鎖定不可覆寫）。
+            </div>
+          </div>
+          <div class="chips-row">
+            <select id="bl-flt-floor" class="select" style="min-width:120px;">
+              <option value="ALL">全部樓層 (${blFloors.length})</option>
+              ${blFloors.map((fl) => `<option value="${escapeHtml(fl)}" ${ui.baselineFloor === fl ? 'selected' : ''}>${escapeHtml(fl)}</option>`).join('')}
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.82rem;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="bl-only-diff" ${ui.baselineOnlyDiff ? 'checked' : ''} /> 僅看有順延異動 (${diffCount})
+            </label>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-bl-export-xlsx">📊 匯出延遲證據對照表 (.xlsx)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-scroll-wrap" style="max-height:580px;">
+          <table class="data-table" style="font-size:0.76rem;">
+            <thead style="position:sticky;top:0;z-index:2;background:#1e293b;color:#fff;">
+              <tr>
+                <th>樓層</th>
+                <th>分區／區域</th>
+                <th>原版 單面板</th>
+                <th>新版 單面板</th>
+                <th>原版 機電配管</th>
+                <th>新版 機電配管</th>
+                <th>原版 雙面板</th>
+                <th>新版 雙面板</th>
+                <th>新版 批土</th>
+                <th>移交匯僑時間</th>
+                <th>異動摘要</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${shownBl.length ? shownBl.map((x) => `
+                <tr>
+                  <td class="mono" style="font-weight:800;">${escapeHtml(x['樓層'])}</td>
+                  <td>${escapeHtml(x['分區'])} · ${escapeHtml(x['區域'])}</td>
+                  <td class="mono" style="color:var(--text-muted);">${escapeHtml(x['原_單面板'] || '—')}</td>
+                  <td class="mono" style="${x.s1Changed ? 'background:#fef3c7;color:#92400e;font-weight:700;' : ''}">${escapeHtml(x.cur['達欣單面板'] || '—')}</td>
+                  <td class="mono" style="color:var(--text-muted);">${escapeHtml(x['原_機電配管'] || '—')}</td>
+                  <td class="mono" style="${x.s2Changed ? 'background:#fee2e2;color:#991b1b;font-weight:800;' : ''}">${escapeHtml(x.cur['洋基機電配管'] || '—')}</td>
+                  <td class="mono" style="color:var(--text-muted);">${escapeHtml(x['原_雙面板'] || '—')}</td>
+                  <td class="mono" style="${x.s3Changed ? 'background:#fef3c7;color:#92400e;font-weight:700;' : ''}">${escapeHtml(x.cur['達欣雙面板'] || '—')}</td>
+                  <td class="mono">${escapeHtml(x.cur['達欣批土'] || '—')}</td>
+                  <td class="mono" style="color:#0369a1;font-weight:700;">${escapeHtml(x.cur['移交匯僑時間'] || '—')}</td>
+                  <td>${x.s2Changed ? '<span class="pill pill-red">土建順延致配管延後</span>' : (x.hasDiff ? '<span class="pill pill-amber">土建排程順延</span>' : '<span class="pill pill-gray">未異動</span>')}</td>
+                </tr>
+              `).join('') : '<tr><td colspan="11" style="text-align:center;padding:24px;color:var(--text-muted);">無符合條件之留底紀錄</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
   } else {
     tabContent = `
       <div class="card">
@@ -1208,6 +1348,7 @@ export function renderBoard(container, state) {
       <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
+      ${readOnly ? '' : `<button type="button" class="tab-btn ${ui.subTab === 'baseline' ? 'active' : ''}" data-subtab="baseline">📜 原版留底(證據)</button>`}
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `
     : `
@@ -1217,6 +1358,7 @@ export function renderBoard(container, state) {
       <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
+      ${readOnly ? '' : `<button type="button" class="tab-btn ${ui.subTab === 'baseline' ? 'active' : ''}" data-subtab="baseline">📜 原版留底(證據)</button>`}
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `;
 
@@ -1269,10 +1411,10 @@ export function renderBoard(container, state) {
 
     document.getElementById('btn-board-xlsx')?.addEventListener('click', () => {
       const rows = [
-        ['樓層', '分區', '區域', '目前現況', '達欣單面板', '洋基機電配管', '達欣雙面板', '達欣油漆', '備註', '更新時間', '更新者'],
+        ['樓層', '分區', '區域', '目前現況', '達欣單面板', '洋基機電配管', '達欣雙面板', '達欣批土', '移交匯僑時間', '達欣油漆', '備註', '更新時間', '更新者'],
         ...filtered.map((r) => [
           r['樓層'], r['分區'], r['區域'], r['目前現況'], r['達欣單面板'], r['洋基機電配管'],
-          r['達欣雙面板'], r['達欣油漆'], r['備註'], r['更新時間'], r['更新者']
+          r['達欣雙面板'], r['達欣批土'] || '', r['移交匯僑時間'] || '', r['達欣油漆'], r['備註'], r['更新時間'], r['更新者']
         ])
       ];
       exportWorkbook([{ name: '紅黃綠燈看板', rows }], `台北富邦Y2225701_工地現況看板_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -1344,6 +1486,36 @@ export function renderBoard(container, state) {
     if (!readOnly && !usesModalEditor()) {
       bindEditorEvents(container, state, selectedBasementRow, true, false);
     }
+  } else if (ui.subTab === 'baseline') {
+    document.getElementById('bl-flt-floor')?.addEventListener('change', (e) => {
+      ui.baselineFloor = e.target.value;
+      renderBoard(container, state);
+    });
+    document.getElementById('bl-only-diff')?.addEventListener('change', (e) => {
+      ui.baselineOnlyDiff = e.target.checked;
+      renderBoard(container, state);
+    });
+    document.getElementById('btn-bl-export-xlsx')?.addEventListener('click', () => {
+      const rows = [
+        ['樓層', '分區', '區域', '原版_單面板', '新版_單面板', '原版_機電配管', '新版_機電配管', '原版_雙面板', '新版_雙面板', '新版_批土', '移交匯僑時間', '異動說明'],
+        ...ORIGINAL_BOARD_BASELINE.map((b) => {
+          const cur = state.boardRows.find((r) => r['樓層'] === b['樓層'] && r['分區'] === b['分區'] && r['區域'] === b['區域']) || {};
+          const s2Changed = (b['原_機電配管'] || '') !== (cur['洋基機電配管'] || '');
+          const s1Changed = (b['原_單面板'] || '') !== (cur['達欣單面板'] || '');
+          const s3Changed = (b['原_雙面板'] || '') !== (cur['達欣雙面板'] || '');
+          const note = s2Changed ? '土建延遲交付致機電配管順延' : ((s1Changed || s3Changed) ? '土建排程順延' : '無異動');
+          return [
+            b['樓層'], b['分區'], b['區域'],
+            b['原_單面板'], cur['達欣單面板'] || '',
+            b['原_機電配管'], cur['洋基機電配管'] || '',
+            b['原_雙面板'], cur['達欣雙面板'] || '',
+            cur['達欣批土'] || '', cur['移交匯僑時間'] || '', note
+          ];
+        })
+      ];
+      exportWorkbook([{ name: '原版vs新版延遲證據', rows }], `台北富邦Y2225701_原版時程留底延遲證據_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      toast('已匯出「原版時程留底延遲證據 (.xlsx)」', 'success');
+    });
   } else if (ui.subTab === 'photos') {
     const resetPhotoFilters = () => {
       ui.photoFloorGroup = 'ALL';

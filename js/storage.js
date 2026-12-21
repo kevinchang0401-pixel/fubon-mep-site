@@ -1,6 +1,7 @@
 import { DEFAULT_GAS_API_URL } from './config.js';
 import { buildSeedState } from './seed-data.js';
 import { buildVendorBillingSeed } from './vendor-billing-data.js';
+import { UPDATED_SCHEDULE_20261221 } from './board-baseline.js';
 
 const STORAGE_KEY = 'yke_epc_state_v2';
 const LEGACY_STORAGE_KEY = 'fubon_mep_state_v1';
@@ -387,7 +388,17 @@ function normalizeState(raw) {
       // Always enforce the project's single fixed official GAS endpoint
       gasApiUrl: DEFAULT_GAS_API_URL
     },
-    boardRows: Array.isArray(s.boardRows) && s.boardRows.length ? s.boardRows : seed.boardRows,
+    scheduleVersion: '2026-12-21-v4.6.8',
+    boardRows: (() => {
+      const baseRows = Array.isArray(s.boardRows) && s.boardRows.length ? s.boardRows : seed.boardRows;
+      if (s.scheduleVersion === '2026-12-21-v4.6.8') return baseRows;
+      return baseRows.map((r) => {
+        const key = `${r['樓層']}|${r['分區']}|${r['區域']}`;
+        const upd = UPDATED_SCHEDULE_20261221[key];
+        if (!upd) return r;
+        return { ...r, ...upd };
+      });
+    })(),
     basementRows: Array.isArray(s.basementRows) && s.basementRows.length ? s.basementRows : seed.basementRows,
     floorPlansMeta: Array.isArray(s.floorPlansMeta) ? s.floorPlansMeta : seed.floorPlansMeta,
     historyRows: Array.isArray(s.historyRows) && s.historyRows.length ? s.historyRows : seed.historyRows,

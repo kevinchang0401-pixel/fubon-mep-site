@@ -56,6 +56,40 @@ export const BASEMENT_STATUS_OPTIONS = [
   ...BOARD_STATUS_OPTIONS
 ];
 
+export function getBoardStepIndex(status) {
+  const s = String(status || '').trim();
+  const exact = BOARD_STATUS_OPTIONS.indexOf(s);
+  if (exact >= 0) return exact;
+  if (!s || /^(未移交|排程待進場|排程待移交|未進場)$/.test(s)) return -1;
+  if (/單面板未完成/.test(s)) return 0;
+  if (/機電配管未完成/.test(s)) return 4;
+  if (/^機電配管$|機電配管中/.test(s)) return 5;
+  if (/油漆未完成/.test(s)) return 12;
+  if (/油漆完成/.test(s)) return 14;
+  if (/待查驗/.test(s)) return 7;
+  if (/已完工/.test(s)) return 16;
+  return -1;
+}
+
+export function canTransitionBoardStatus(fromStatus, toStatus, isAdminUnlocked = false) {
+  if (isAdminUnlocked) return { ok: true, reason: '管理者可跨步修正' };
+  const fromStr = String(fromStatus || '').trim();
+  const toStr = String(toStatus || '').trim();
+  if (!toStr || toStr === fromStr) return { ok: true, reason: '' };
+  if (toStr === '未移交') return { ok: true, reason: '' };
+  const fromIdx = getBoardStepIndex(fromStr);
+  const toIdx = getBoardStepIndex(toStr);
+  if (toIdx < 0) return { ok: true, reason: '' };
+  if (toIdx > fromIdx + 1) {
+    const nextRequired = BOARD_STATUS_OPTIONS[Math.max(0, fromIdx + 1)] || '';
+    return {
+      ok: false,
+      reason: `⛔ 防呆鎖定：施工 Check List 必須依序完成，不可跳過「${nextRequired}」`
+    };
+  }
+  return { ok: true, reason: '' };
+}
+
 function parseSingleDateToken(token, refYear, refMonth) {
   const full = token.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
   if (full) {
@@ -95,8 +129,10 @@ function getRelevantScheduleForStatus(status, row) {
   if (/輕隔間|單面板/.test(s)) return row['達欣單面板'] || '';
   if (/機電配管|配管/.test(s)) return row['洋基機電配管'] || '';
   if (/雙面板/.test(s)) return row['達欣雙面板'] || '';
-  if (/油漆/.test(s)) return row['達欣油漆'] || '';
-  return row['土建移交時間'] || row['達欣油漆'] || row['達欣雙面板'] || row['洋基機電配管'] || row['達欣單面板'] || '';
+  if (/批土/.test(s)) return row['達欣批土'] || '';
+  if (/油漆/.test(s)) return row['達欣油漆'] || row['達欣批土'] || '';
+  if (/移交|匯僑|點交|全區已完工/.test(s)) return row['移交匯僑時間'] || row['達欣批土'] || '';
+  return row['土建移交時間'] || row['移交匯僑時間'] || row['達欣批土'] || row['達欣油漆'] || row['達欣雙面板'] || row['洋基機電配管'] || row['達欣單面板'] || '';
 }
 
 export function getStatusLightDetail(status, row = null, refDate = new Date()) {
