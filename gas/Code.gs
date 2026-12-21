@@ -389,7 +389,8 @@ function doGet(e) {
       defects: defects,
       pressureMatrix: pressureMatrix,
       recipients: recipients,
-      mailLogs: mailLogs
+      mailLogs: mailLogs,
+      cableProgress: readCableProgress_(ss)
     };
 
     const jsonStr = JSON.stringify(result);
@@ -505,6 +506,18 @@ function doPost(e) {
       action === 'deleteSelfCheck'
     ) {
       const res = dispatchFieldPostAction_(ss, action, body, actor, adminValid);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'updateCableStatus') {
+      const res = upsertCableRow_(ss, body.cable || {}, actor);
+      invalidateCache_();
+      return jsonOut_(res);
+    }
+
+    if (action === 'syncCableAll') {
+      const res = syncCableSheets_(ss, body.cableProgress || {}, body.summaryMatrix || {}, actor);
       invalidateCache_();
       return jsonOut_(res);
     }
@@ -2598,4 +2611,101 @@ function lockProtectedDriveFilesReadOnly(actor) {
   appendAuditBackup_(ss, '圖面規範連結', 'DRIVE_READONLY_LOCK', '鎖定禁止下載與複製', '管理者', who, '待檢查', doneMsg);
   return { ok: true, completed: true, locked: totalLocked, alreadyLocked: alreadyLocked, skipped: totalSkipped, remaining: 0, message: doneMsg };
 }
+
+function readCableProgress_(ss) {
+  const sh = ss.getSheetByName('電力-Cable list');
+  if (!sh || sh.getLastRow() < 2) return {};
+  const vals = sh.getDataRange().getValues();
+  const out = {};
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i];
+    const id = String(r[0] || '').trim();
+    if (!id) continue;
+    const isV = (v) => String(v || '').trim().toUpperCase() === 'V' || v === true;
+    const p = [isV(r[9]) ? 1 : 0, isV(r[10]) ? 1 : 0, isV(r[11]) ? 1 : 0, isV(r[12]) ? 1 : 0, isV(r[13]) ? 1 : 0];
+    const st = String(r[14] || '').trim();
+    if (p[0] || p[1] || p[2] || p[3] || p[4] || (st && st !== '未施工')) {
+      out[id] = { p: p, st: st || '未施工', updatedAt: String(r[15] || ''), updatedBy: String(r[16] || '') };
+    }
+  }
+  return out;
+}
+
+function ensureCableSheet_(ss) {
+  let sh = ss.getSheetByName('電力-Cable list');
+  if (!sh) {
+    sh = ss.insertSheet('電力-Cable list');
+    sh.appendRow(['ID', '系統', '圖號', '一次', '二次', '一次側樓層', '二次側樓層', '動力線徑', '電管管徑φ', '配管', '拉線', '高阻測試', '結線', '送電', '目前狀態', '更新時間', '更新者']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function upsertCableRow_(ss, cable, actor) {
+  if (!cable || !cable.id) return { ok: false, error: 'Missing cable id' };
+  const sh = ensureCableSheet_(ss);
+  const p = Array.isArray(cable.p) ? cable.p : [0, 0, 0, 0, 0];
+  const ts = cable.updatedAt || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const who = cable.updatedBy || actor || '工程部';
+  const rowArr = [
+    cable.id, cable.sys || '', cable.dwg || '', cable.src || '', cable.dst || '',
+    cable.srcFl || '', cable.dstFl || '', cable.wire || '', cable.conduit || '',
+    p[0] ? 'V' : '', p[1] ? 'V' : '', p[2] ? 'V' : '', p[3] ? 'V' : '', p[4] ? 'V' : '',
+    cable.st || '未施工', ts, who
+  ];
+  const lastRow = sh.getLastRow();
+  if (lastRow >= 2) {
+    const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() === String(cable.id).trim()) {
+        sh.getRange(i + 2, 1, 1, rowArr.length).setValues([rowArr]);
+        return { ok: true, id: cable.id, updated: true };
+      }
+    }
+  }
+  sh.appendRow(rowArr);
+  return { ok: true, id: cable.id, inserted: true };
+}
+
+function syncCableSheets_(ss, cableProgress, summaryMatrix, actor) {
+  ensureCableSheet_(ss);
+  let count = 0;
+  if (cableProgress && typeof cableProgress === 'object') {
+    Object.keys(cableProgress).forEach((id) => {
+      const rec = cableProgress[id];
+      if (rec) {
+        upsertCableRow_(ss, { id: id, p: rec.p, st: rec.st, updatedAt: rec.updatedAt, updatedBy: rec.updatedBy }, actor);
+        count += 1;
+      }
+    });
+  }
+  if (summaryMatrix && Array.isArray(summaryMatrix.rows) && Array.isArray(summaryMatrix.systems)) {
+    let shM = ss.getSheetByName('電力-各樓層進度表');
+    if (!shM) shM = ss.insertSheet('電力-各樓層進度表');
+    shM.clearContents();
+    const header = ['樓層'].concat(summaryMatrix.systems.map((s) => s + ' (%)')).concat(['全樓層合計 (%)']);
+    const grid = [header];
+    summaryMatrix.rows.forEach((r) => {
+      const line = [r.floor];
+      summaryMatrix.systems.forEach((s) => {
+        const c = r.cells && r.cells[s];
+        line.push(c ? Number(c.pct).toFixed(1) + '%' : '—');
+      });
+      line.push(Number(r.totalPct || 0).toFixed(1) + '%');
+      grid.push(line);
+    });
+    const totRow = ['樓層合計'];
+    summaryMatrix.systems.forEach((s) => {
+      const st = summaryMatrix.sysTotals && summaryMatrix.sysTotals[s];
+      totRow.push(st ? Number(st.pct || 0).toFixed(1) + '%' : '0.0%');
+    });
+    totRow.push(Number(summaryMatrix.overallPct || 0).toFixed(1) + '%');
+    grid.push(totRow);
+    shM.getRange(1, 1, grid.length, header.length).setValues(grid);
+    shM.setFrozenRows(1);
+    shM.setFrozenColumns(1);
+  }
+  return { ok: true, syncedCount: count };
+}
+
 

@@ -2,7 +2,10 @@ import { PROJECT, getStatusLight } from '../config.js';
 import { getTemplateMeta, templateIncludes } from '../templates.js';
 import { SPEC_REFERENCE } from '../seed-data.js';
 import { computeBillingSummary } from '../billing-engine.js';
+import { getMergedCableItems, computeCableFloorMatrix } from '../cable-engine.js';
 import { isBlockerClosed } from './blockers.js';
+import { openBoardCableList } from './board.js';
+import { navigate } from '../app.js';
 import { escapeHtml } from '../utils.js';
 
 function get14DayLaborChartData(state) {
@@ -324,6 +327,62 @@ export function renderHome(container, state) {
       </div>
     </section>
 
+    ${(() => {
+      const cableItems = getMergedCableItems(state.cableProgress);
+      const cm = computeCableFloorMatrix(cableItems);
+      const heatBg = (pct) => {
+        if (pct === null || pct === undefined) return '#f8fafc';
+        if (pct <= 0) return '#ffffff';
+        const alpha = (0.14 + (Math.min(100, pct) / 100) * 0.56).toFixed(2);
+        return `rgba(16, 185, 129, ${alpha})`;
+      };
+      return `
+        <section class="card" style="margin-bottom:16px;border-top:3px solid #0f766e;" id="home-cable-progress-card">
+          <div class="card-header" style="padding:8px 14px;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h3 class="card-title" style="font-size:0.95rem;">⚡ 電力 Cable List 各樓層施工進度總表</h3>
+              <span class="pill pill-green mono" style="font-size:0.75rem;">整體 ${cm.overallPct.toFixed(1)}% · ${cm.totalCircuits} 迴路</span>
+            </div>
+            <div class="chips-row">
+              <span style="font-size:0.73rem;color:var(--text-muted);">點擊任一樓層或用途格，可直達「電力-Cable list」明細</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-home-go-cable">⚡ 電力-Cable list →</button>
+            </div>
+          </div>
+          <div class="table-scroll-wrap" style="max-height:420px;border:none;">
+            <table class="data-table" style="font-size:0.75rem;">
+              <thead style="position:sticky;top:0;z-index:2;background:#1e293b;color:#fff;">
+                <tr>
+                  <th style="position:sticky;left:0;z-index:3;background:#0f172a;color:#fff;min-width:60px;">樓層</th>
+                  ${cm.systems.map((sys) => `<th style="text-align:center;min-width:68px;background:#1e293b;color:#fff;">${escapeHtml(sys)}</th>`).join('')}
+                  <th style="text-align:center;min-width:74px;background:#0f172a;color:#fff;">樓層合計</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${cm.rows.map((r) => `
+                  <tr>
+                    <td class="mono" style="position:sticky;left:0;background:#f1f5f9;font-weight:800;cursor:pointer;" data-home-cable-fl="${escapeHtml(r.floor)}">${escapeHtml(r.floor)}</td>
+                    ${cm.systems.map((sys) => {
+                      const c = r.cells[sys];
+                      if (!c) return `<td style="text-align:center;background:#f8fafc;color:#cbd5e1;">—</td>`;
+                      return `<td class="mono" style="text-align:center;background:${heatBg(c.pct)};font-weight:${c.pct > 0 ? '800' : '500'};cursor:pointer;" data-home-cable-cell="${escapeHtml(r.floor)}|${escapeHtml(sys)}" title="${escapeHtml(r.floor)} ${escapeHtml(sys)}：${c.circuits} 迴路">${c.pct.toFixed(1)}%</td>`;
+                    }).join('')}
+                    <td class="mono" style="text-align:center;background:${heatBg(r.totalPct)};font-weight:800;border-left:2px solid #cbd5e1;">${r.totalPct.toFixed(1)}%</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+              <tfoot style="position:sticky;bottom:0;z-index:2;background:#e2e8f0;font-weight:800;">
+                <tr>
+                  <td style="position:sticky;left:0;background:#cbd5e1;">樓層合計</td>
+                  ${cm.systems.map((sys) => `<td class="mono" style="text-align:center;">${(cm.sysTotals[sys]?.pct ?? 0).toFixed(1)}%</td>`).join('')}
+                  <td class="mono" style="text-align:center;background:#0f766e;color:#fff;">${cm.overallPct.toFixed(1)}%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      `;
+    })()}
+
     ${(state.todayHighlights || []).length ? `
       <section class="card" style="margin-bottom:16px;border-left:4px solid var(--brand-ark);">
         <div class="card-header">
@@ -391,4 +450,24 @@ export function renderHome(container, state) {
       </section>
     </div>
   `;
+
+  document.getElementById('btn-home-go-cable')?.addEventListener('click', () => {
+    openBoardCableList({});
+    navigate('/board');
+  });
+
+  container.querySelectorAll('[data-home-cable-fl]').forEach((el) => {
+    el.addEventListener('click', () => {
+      openBoardCableList({ dstFl: el.dataset.homeCableFl });
+      navigate('/board');
+    });
+  });
+
+  container.querySelectorAll('[data-home-cable-cell]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const [fl, sys] = el.dataset.homeCableCell.split('|');
+      openBoardCableList({ dstFl: fl, sys });
+      navigate('/board');
+    });
+  });
 }

@@ -418,6 +418,7 @@ function normalizeState(raw) {
     mailLogs: Array.isArray(s.mailLogs) ? s.mailLogs : [],
     deliveryLogs: (s.deliveryLogs && typeof s.deliveryLogs === 'object' && !Array.isArray(s.deliveryLogs)) ? s.deliveryLogs : {},
     vendorBilling: (s.vendorBilling && Array.isArray(s.vendorBilling.vendors) && s.vendorBilling.vendors.length) ? s.vendorBilling : buildVendorBillingSeed(),
+    cableProgress: (s.cableProgress && typeof s.cableProgress === 'object' && !Array.isArray(s.cableProgress)) ? s.cableProgress : {},
     purgedTodoKeys: nextPurgedTodoKeys,
     offlineQueue: normalizedQueue
   };

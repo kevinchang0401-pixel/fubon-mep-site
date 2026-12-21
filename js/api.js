@@ -320,6 +320,9 @@ export async function syncFromCloud({ nocache = false } = {}) {
         const deletedCalSet = new Set(Array.isArray(prev.settings?.deletedCalendarIds) ? prev.settings.deletedCalendarIds : []);
         next.calendarEvents = mergeSheetRecords(prev.calendarEvents || [], data.calendarEvents, []).filter((c) => !deletedCalSet.has(c.id));
       }
+      if (data.cableProgress && typeof data.cableProgress === 'object') {
+        next.cableProgress = { ...(prev.cableProgress || {}), ...data.cableProgress };
+      }
       if (Array.isArray(data.vendorLaborLogs) && data.vendorLaborLogs.length) {
         next.vendorLaborLogs = data.vendorLaborLogs.map((l) => ({
           ...l,

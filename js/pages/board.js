@@ -2,13 +2,20 @@ import {
   BOARD_COLUMNS, BOARD_FLOORS, BOARD_STATUS_OPTIONS, BASEMENT_STATUS_OPTIONS,
   getStatusLight, getLightBadgeClass, isPublicBoardOnly
 } from '../config.js';
-import { saveState, canEditFeature } from '../storage.js';
+import { getState, saveState, canEditFeature } from '../storage.js';
 import { postToGas } from '../api.js';
 import {
   escapeHtml, toast, openModal, closeModal, compressImageFile,
   exportWorkbook, nowTimestamp, todayShortMD
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
+import { renderCableListTab, setCableFilter } from './cable-list.js';
+
+export function openBoardCableList(opts = {}) {
+  ui.subTab = 'cable';
+  ui.userPickedTab = true;
+  setCableFilter(opts);
+}
 
 const isCompactView = () => typeof window !== 'undefined' && window.innerWidth <= 1023;
 const isPhoneView = () => typeof window !== 'undefined' && window.innerWidth <= 640;
@@ -708,7 +715,6 @@ function bindEditorEvents(container, state, row, isBasement, isModal = false) {
   });
 }
 
-import { getState } from '../storage.js';
 function getCurrentStateSafe() {
   return getState();
 }
@@ -1133,6 +1139,8 @@ export function renderBoard(container, state) {
         </div>
       </div>
     `;
+  } else if (ui.subTab === 'cable') {
+    tabContent = `<div id="board-cable-host"></div>`;
   } else {
     tabContent = `
       <div class="card">
@@ -1187,12 +1195,14 @@ export function renderBoard(container, state) {
     ? `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度(大表)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `
     : `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
       <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
       <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-subtab="history">🕒 歷史異動</button>
     `;
 
@@ -1211,6 +1221,11 @@ export function renderBoard(container, state) {
       renderBoard(container, state);
     });
   });
+
+  if (ui.subTab === 'cable') {
+    renderCableListTab(document.getElementById('board-cable-host'), state, () => renderBoard(container, getState()));
+    return;
+  }
 
   if (ui.subTab === 'matrix') {
     document.getElementById('flt-floor')?.addEventListener('change', (e) => { ui.filterFloor = e.target.value; renderBoard(container, state); });
