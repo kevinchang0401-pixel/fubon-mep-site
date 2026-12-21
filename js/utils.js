@@ -225,11 +225,28 @@ export function downloadBlob(blob, filename) {
 }
 
 export function exportWorkbook(sheetsSpec, filename) {
-  // sheetsSpec: [{ name: 'Sheet1', rows: [['col1','col2'], ['a','b']] }]
+  // sheetsSpec: [{ name: 'Sheet1', rows: [['col1','col2'], ['a','b']], cols?: [{wch:12}], merges?: [] }]
   if (window.XLSX) {
     const wb = window.XLSX.utils.book_new();
     sheetsSpec.forEach((s) => {
       const ws = window.XLSX.utils.aoa_to_sheet(s.rows);
+      if (Array.isArray(s.cols) && s.cols.length) {
+        ws['!cols'] = s.cols;
+      } else if (Array.isArray(s.rows) && s.rows.length) {
+        const maxCols = Math.max(...s.rows.map((r) => (r ? r.length : 0)));
+        ws['!cols'] = Array.from({ length: maxCols }, (_, ci) => {
+          let w = 10;
+          s.rows.forEach((r) => {
+            const val = String((r && r[ci]) ?? '');
+            const len = Array.from(val).reduce((acc, ch) => acc + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+            if (len + 3 > w) w = Math.min(46, len + 3);
+          });
+          return { wch: w };
+        });
+      }
+      if (Array.isArray(s.merges) && s.merges.length) {
+        ws['!merges'] = s.merges;
+      }
       window.XLSX.utils.book_append_sheet(wb, ws, (s.name || 'Sheet1').slice(0, 31));
     });
     window.XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);

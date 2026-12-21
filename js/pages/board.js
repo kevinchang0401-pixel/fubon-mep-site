@@ -14,6 +14,7 @@ import { openEmailDispatchModal } from './reports.js';
 import { renderCableListTab, setCableFilter } from './cable-list.js';
 import { renderProjectProgressTab } from './project-progress.js';
 import { renderPipePressureTab } from './pipe-pressure.js';
+import { renderFloorStepMatrixTab } from './floor-step-matrix.js';
 import { openSpecsCheckFilter } from './specs.js';
 import { navigate } from '../app.js';
 
@@ -1211,6 +1212,8 @@ export function renderBoard(container, state) {
     tabContent = `<div id="board-cable-host"></div>`;
   } else if (ui.subTab === 'progress') {
     tabContent = `<div id="board-progress-host"></div>`;
+  } else if (ui.subTab === 'steps') {
+    tabContent = `<div id="board-steps-host"></div>`;
   } else if (ui.subTab === 'pressure') {
     tabContent = `<div id="board-pressure-host"></div>`;
   } else if (ui.subTab === 'baseline') {
@@ -1345,6 +1348,7 @@ export function renderBoard(container, state) {
     ? `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度(大表)</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'steps' ? 'active' : ''}" data-subtab="steps">🪜 樓層步驟進度</button>
       <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'cable' ? 'active' : ''}" data-subtab="cable">⚡ 電力-Cable list</button>
@@ -1354,6 +1358,7 @@ export function renderBoard(container, state) {
     : `
       <button type="button" class="tab-btn ${ui.subTab === 'photos' ? 'active' : ''}" data-subtab="photos">📷 照片牆</button>
       <button type="button" class="tab-btn ${ui.subTab === 'matrix' ? 'active' : ''}" data-subtab="matrix">🚦 現況進度 (${ui.viewMode === 'cards' ? '卡片' : '大表'})</button>
+      <button type="button" class="tab-btn ${ui.subTab === 'steps' ? 'active' : ''}" data-subtab="steps">🪜 樓層步驟進度</button>
       <button type="button" class="tab-btn ${ui.subTab === 'basement' ? 'active' : ''}" data-subtab="basement">🏭 地下室與機房 (B1F–B5F/RF)</button>
       <button type="button" class="tab-btn ${ui.subTab === 'progress' ? 'active' : ''}" data-subtab="progress">📊 項目工程進度表</button>
       <button type="button" class="tab-btn ${ui.subTab === 'pressure' ? 'active' : ''}" data-subtab="pressure">🧪 管路試壓進度表</button>
@@ -1388,6 +1393,20 @@ export function renderBoard(container, state) {
       openSpecsCheckFilter({ floor, system, subSystem });
       navigate('/specs');
     });
+    return;
+  }
+
+  if (ui.subTab === 'steps') {
+    const host = document.getElementById('board-steps-host');
+    if (host) {
+      renderFloorStepMatrixTab(host, state, (row) => {
+        if (canEditFeature(state, 'boardEdit')) {
+          openPhotoItemEditorModal(container, state, { ...row, _isBasement: false });
+        } else {
+          openReadOnlyDetailModal(row, false);
+        }
+      });
+    }
     return;
   }
 
