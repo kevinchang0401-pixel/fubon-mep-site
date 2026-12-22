@@ -1,4 +1,5 @@
 import { getAdminGeminiConfig, saveAdminGeminiConfig } from './gemini-client.js';
+import { postToGas } from './api.js';
 import { compressImageFile, nowTimestamp } from './utils.js';
 
 export const USD_TO_TWD = 33.06;
@@ -141,6 +142,35 @@ export async function prepareBatchPhoto(file) {
     cropWatermarkForOcr(file)
   ]);
   return { fullBase64, crop };
+}
+
+export async function recognizeWatermarkViaGasProxy(crop, { operator = '', modelId = 'gemini-2.5-flash-lite', floors = [], areas = [] } = {}) {
+  const res = await postToGas({
+    action: 'ocrPhotoWatermark',
+    operator: String(operator || '').trim(),
+    modelId,
+    mimeType: crop.mimeType || 'image/jpeg',
+    cropBase64: crop.base64,
+    floors,
+    areas
+  }, { queueOnFailure: false });
+  if (res && res.ok && res.parsed) {
+    return {
+      parsed: res.parsed,
+      modelId: res.modelId || modelId,
+      inputTokens: Number(res.inputTokens || 458),
+      outputTokens: Number(res.outputTokens || 60),
+      usd: Number(res.usd || 0),
+      twd: Number(res.twd || 0)
+    };
+  }
+  const backendErr = String(res?.error || '').trim();
+  // If local key exists on this device (admin fallback before GAS redeploy), use it silently.
+  const cfg = getAdminGeminiConfig();
+  if (cfg.apiKey) {
+    return recognizePhotoWatermark(crop, { modelId, floors, areas });
+  }
+  throw new Error(backendErr || '後端辨識服務尚未啟用（請管理者更新新版 Code.gs 並於指令碼屬性設定 GEMINI_API_KEY）');
 }
 
 export async function recognizePhotoWatermark(crop, { modelId = 'gemini-2.5-flash-lite', floors = [], areas = [] } = {}) {

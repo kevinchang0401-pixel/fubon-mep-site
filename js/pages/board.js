@@ -16,8 +16,8 @@ import { renderProjectProgressTab } from './project-progress.js';
 import { renderPipePressureTab } from './pipe-pressure.js';
 import {
   MAX_BATCH_PHOTOS, OCR_MODEL_PRICING,
-  getBatchStaffList, isAuthorizedBatchUser, getSavedBatchOperator, saveBatchOperator,
-  maskApiKeyStatus, saveLocalGeminiKey, prepareBatchPhoto, recognizePhotoWatermark,
+  isAuthorizedBatchUser, getSavedBatchOperator, saveBatchOperator,
+  prepareBatchPhoto, recognizeWatermarkViaGasProxy,
   matchBoardRow, buildUsageLogRecord
 } from '../photo-batch-ai.js';
 import { renderFloorStepMatrixTab } from './floor-step-matrix.js';
@@ -1647,7 +1647,6 @@ function openBatchPhotoAiModal(container, state) {
   ];
   const floorList = Array.from(new Set(allRows.map((r) => r['樓層']).filter(Boolean)));
   const areaList = Array.from(new Set(allRows.map((r) => r['區域']).filter(Boolean)));
-  const staffList = getBatchStaffList(state);
   const allRowOptions = allRows.map((r) => ({
     key: `${r['樓層']}|${r['區域']}`,
     label: `${r['樓層']} — ${r['區域']}`
@@ -1660,7 +1659,6 @@ function openBatchPhotoAiModal(container, state) {
   let importing = false;
 
   const renderModalBody = () => {
-    const keyStatus = maskApiKeyStatus();
     const isAuth = isAuthorizedBatchUser(operator, state);
     const matched = results.filter((r) => r.match.status === 'matched' || r.selectedKey);
     const ambiguous = results.filter((r) => r.match.status === 'ambiguous' && !r.selectedKey);
@@ -1676,46 +1674,34 @@ function openBatchPhotoAiModal(container, state) {
     host.innerHTML = `
       <div style="display:grid;gap:10px;">
         <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);">
-          <div style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);margin-bottom:6px;">1️⃣ 洋基授權同仁身分確認</div>
+          <div style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);margin-bottom:6px;">1️⃣ 同仁身分驗證（請自行輸入您的姓名）</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <select id="batch-op-select" class="select" style="min-width:170px;">
-              <option value="">-- 請選擇同仁姓名 --</option>
-              ${staffList.map((n) => `<option value="${escapeHtml(n)}" ${operator === n ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
-            </select>
-            <input id="batch-op-input" class="input" style="max-width:160px;" placeholder="或輸入姓名驗證" value="${escapeHtml(operator)}" />
+            <input id="batch-op-input" class="input" style="max-width:200px;" placeholder="請輸入您的中文姓名" value="${escapeHtml(operator)}" autocomplete="off" />
+            <button type="button" class="btn btn-sm btn-navy" id="btn-batch-verify-op">🔍 驗證身分</button>
             <span class="pill ${isAuth ? 'pill-green' : 'pill-red'}" id="batch-op-status">
-              ${isAuth ? '🟢 已授權使用' : '🔒 僅限洋基授權名單'}
+              ${isAuth ? '🟢 驗證通過，可上傳' : (operator ? '🔒 非授權名單，無法使用' : '🔒 請輸入授權同仁姓名')}
             </span>
           </div>
-          <div style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">
-            已內建名單：${escapeHtml(staffList.slice(0, 8).join('、'))} 等 ${staffList.length} 位（管理者可於「主系統設置」增減）
-          </div>
-        </div>
-
-        <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
-            <span style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);">2️⃣ Gemini API 安全設定（絕不寫入 GitHub／試算表）</span>
-            <span class="pill ${keyStatus.hasKey ? 'pill-green' : 'pill-amber'}">${keyStatus.hasKey ? `🟢 已在本機安全設定 (${escapeHtml(keyStatus.masked)})` : '⚠️ 尚未設定 API Key'}</span>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input id="batch-api-key" type="password" autocomplete="off" class="input" style="flex:1;min-width:200px;" placeholder="貼上 API Key（僅存於此裝置瀏覽器，不外洩）" />
-            <button type="button" class="btn btn-sm btn-navy" id="btn-batch-save-key">💾 僅存本機</button>
-            <select id="batch-model-sel" class="select" style="min-width:210px;">
-              ${Object.values(OCR_MODEL_PRICING).map((m) => `<option value="${m.id}" ${modelId === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
-            </select>
+          <div style="font-size:0.73rem;color:var(--text-muted);margin-top:5px;">
+            🔐 金鑰已保護於後端安全通道（同仁免填 API Key、金鑰永不顯示或外洩）
           </div>
         </div>
 
         <div style="padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1.5px dashed #10b981;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <div>
-              <div style="font-weight:800;font-size:0.88rem;color:#065f46;">3️⃣ 選擇現場照片（一次最多 ${MAX_BATCH_PHOTOS} 張）</div>
-              <div style="font-size:0.75rem;color:#047857;">系統會自動<strong>裁切左下角浮水印</strong>（省 75% Token）辨識樓層與區域；未標示或「機房」模糊項目將明確回覆並可手動下拉補選。</div>
+              <div style="font-weight:800;font-size:0.88rem;color:#065f46;">2️⃣ 選擇現場照片（一次最多 ${MAX_BATCH_PHOTOS} 張）</div>
+              <div style="font-size:0.75rem;color:#047857;">系統自動<strong>裁切左下角浮水印</strong>（省 75% Token）辨識樓層與區域；未標示或「機房」模糊項目將明確回覆並可手動下拉補選。</div>
             </div>
-            <label class="btn btn-primary" style="cursor:${isAuth && keyStatus.hasKey && !running ? 'pointer' : 'not-allowed'};opacity:${isAuth && keyStatus.hasKey && !running ? '1' : '0.55'};">
-              📷 選取照片並自動辨識
-              <input id="batch-file-input" type="file" accept="image/*" multiple style="display:none;" ${isAuth && keyStatus.hasKey && !running ? '' : 'disabled'} />
-            </label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="batch-model-sel" class="select" style="min-width:190px;font-size:0.78rem;">
+                ${Object.values(OCR_MODEL_PRICING).map((m) => `<option value="${m.id}" ${modelId === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+              </select>
+              <label class="btn btn-primary" style="cursor:${isAuth && !running ? 'pointer' : 'not-allowed'};opacity:${isAuth && !running ? '1' : '0.5'};">
+                📷 選取照片並自動辨識
+                <input id="batch-file-input" type="file" accept="image/*" multiple style="display:none;" ${isAuth && !running ? '' : 'disabled'} />
+              </label>
+            </div>
           </div>
           <div id="batch-progress-bar" style="margin-top:8px;font-size:0.8rem;font-weight:700;color:#065f46;"></div>
         </div>
@@ -1788,22 +1774,15 @@ function openBatchPhotoAiModal(container, state) {
     `;
 
     // Re-bind controls inside modal
-    document.getElementById('batch-op-select')?.addEventListener('change', (e) => {
-      operator = e.target.value;
+    const doVerifyOp = () => {
+      operator = document.getElementById('batch-op-input')?.value.trim() || '';
       saveBatchOperator(operator);
       renderModalBody();
-    });
-    document.getElementById('batch-op-input')?.addEventListener('change', (e) => {
-      operator = e.target.value.trim();
-      saveBatchOperator(operator);
-      renderModalBody();
-    });
-    document.getElementById('btn-batch-save-key')?.addEventListener('click', () => {
-      const k = document.getElementById('batch-api-key')?.value.trim();
-      if (!k) { toast('請先貼上 Gemini API Key', 'warning'); return; }
-      saveLocalGeminiKey(k, modelId);
-      toast('✅ API Key 已安全儲存於本機瀏覽器（不會寫入 GitHub 或試算表）', 'success');
-      renderModalBody();
+    };
+    document.getElementById('btn-batch-verify-op')?.addEventListener('click', doVerifyOp);
+    document.getElementById('batch-op-input')?.addEventListener('change', doVerifyOp);
+    document.getElementById('batch-op-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); doVerifyOp(); }
     });
     document.getElementById('batch-model-sel')?.addEventListener('change', (e) => {
       modelId = e.target.value;
@@ -1824,7 +1803,8 @@ function openBatchPhotoAiModal(container, state) {
         if (prog) prog.textContent = `⏳ 正在裁切與辨識第 ${i + 1} / ${files.length} 張：${f.name}...`;
         try {
           const { fullBase64, crop } = await prepareBatchPhoto(f);
-          const ocr = await recognizePhotoWatermark(crop, {
+          const ocr = await recognizeWatermarkViaGasProxy(crop, {
+            operator,
             modelId,
             floors: floorList,
             areas: areaList

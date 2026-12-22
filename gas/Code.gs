@@ -442,6 +442,10 @@ function doPost(e) {
       return jsonOut_(out);
     }
 
+    if (action === 'ocrPhotoWatermark') {
+      return jsonOut_(handleOcrPhotoWatermark_(body, adminValid));
+    }
+
     if (
       action === 'adminSaveTemplate' ||
       action === 'adminSaveBillingData' ||
@@ -2939,6 +2943,92 @@ function syncPipePressureSheet_(ss, grid, actor) {
   }
   return { ok: true, syncedCount: count };
 }
+
+function handleOcrPhotoWatermark_(body, adminValid) {
+  const defaultStaff = [
+    'Kevin', '周春琛', '丁旭坤', '吳育穎',
+    '陳威翰', '張之謙', '劉宏凱', '孫開明', '邱子容',
+    '彭鈺欣', '洪珮瑄', '蕭政毅', '鄭亦盛', '劉士源', '黃士恭', '劉天民'
+  ];
+  const operator = String(body.operator || '').trim();
+  const isAllowed = adminValid || defaultStaff.some((n) => n.toLowerCase() === operator.toLowerCase());
+  if (!isAllowed) {
+    return { ok: false, error: '姓名不在洋基授權名單內，無法使用 AI 批次辨識' };
+  }
+  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return { ok: false, error: '後端尚未設定指令碼屬性 GEMINI_API_KEY，請管理者至 Apps Script 專案設定新增' };
+  }
+  const base64 = String(body.cropBase64 || '').trim();
+  if (!base64) {
+    return { ok: false, error: '缺少浮水印裁切圖片資料' };
+  }
+  const allowedModels = {
+    'gemini-2.5-flash-lite': { inPerM: 0.10, outPerM: 0.40 },
+    'gemini-2.5-flash': { inPerM: 0.30, outPerM: 2.50 }
+  };
+  const modelId = allowedModels[body.modelId] ? body.modelId : 'gemini-2.5-flash-lite';
+  const floors = Array.isArray(body.floors) ? body.floors.join(', ') : '';
+  const areas = Array.isArray(body.areas) ? body.areas.join(', ') : '';
+  const prompt = '你是工地照片浮水印 OCR 辨識器。請只讀取這張左下角浮水印截圖中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。\n'
+    + '已知合法樓層：' + floors + '\n'
+    + '已知合法區域：' + areas + '\n'
+    + '請只輸出純 JSON 物件：\n'
+    + '{"floor":"標準化樓層如 20F、B1F、RF，無則空字串","area":"項目/區域名稱如 辦公區、茶水間、廁所、機房、電氣室，無則空字串","date":"YYYY/MM/DD 或空字串","rawText":"浮水印原始文字（簡短）","confidence":"high|medium|low"}';
+
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(apiKey);
+  const payload = {
+    contents: [{
+      role: 'user',
+      parts: [
+        { text: prompt },
+        { inline_data: { mime_type: String(body.mimeType || 'image/jpeg'), data: base64 } }
+      ]
+    }],
+    generationConfig: {
+      temperature: 0.0,
+      responseMimeType: 'application/json'
+    }
+  };
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  const txt = resp.getContentText();
+  if (code < 200 || code >= 300) {
+    return { ok: false, error: 'Gemini 後端呼叫失敗 (' + code + ')：' + txt.replace(/AIza[0-9A-Za-z\-_]+/g, '[KEY_HIDDEN]').slice(0, 140) };
+  }
+  const data = JSON.parse(txt);
+  const outText = (((data.candidates || [])[0] || {}).content || {}).parts
+    ? data.candidates[0].content.parts.map((p) => p.text || '').join('')
+    : '';
+  const usage = data.usageMetadata || {};
+  const inputTokens = Number(usage.promptTokenCount || 458);
+  const outputTokens = Number(usage.candidatesTokenCount || 60);
+  const rate = allowedModels[modelId];
+  const usd = ((inputTokens * rate.inPerM) + (outputTokens * rate.outPerM)) / 1000000;
+  const twd = usd * 33.06;
+  let parsed = { floor: '', area: '', date: '', rawText: '', confidence: 'low' };
+  try {
+    const cleaned = outText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    parsed = Object.assign(parsed, JSON.parse(cleaned));
+  } catch (err) {
+    parsed.rawText = outText.slice(0, 120);
+  }
+  return {
+    ok: true,
+    parsed: parsed,
+    modelId: modelId,
+    inputTokens: inputTokens,
+    outputTokens: outputTokens,
+    usd: usd,
+    twd: twd
+  };
+}
+
 
 
 
