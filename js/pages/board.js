@@ -14,6 +14,12 @@ import { openEmailDispatchModal } from './reports.js';
 import { renderCableListTab, setCableFilter } from './cable-list.js';
 import { renderProjectProgressTab } from './project-progress.js';
 import { renderPipePressureTab } from './pipe-pressure.js';
+import {
+  MAX_BATCH_PHOTOS, OCR_MODEL_PRICING,
+  getBatchStaffList, isAuthorizedBatchUser, getSavedBatchOperator, saveBatchOperator,
+  maskApiKeyStatus, saveLocalGeminiKey, prepareBatchPhoto, recognizePhotoWatermark,
+  matchBoardRow, buildUsageLogRecord
+} from '../photo-batch-ai.js';
 import { renderFloorStepMatrixTab } from './floor-step-matrix.js';
 import { openSpecsCheckFilter } from './specs.js';
 import { navigate } from '../app.js';
@@ -1177,6 +1183,7 @@ export function renderBoard(container, state) {
             <button type="button" class="pill pill-gray" data-photo-light="gray" style="cursor:pointer;${ui.photoLight === 'gray' ? 'outline:2px solid var(--status-gray);' : ''}">⚪ ${pCounts.gray}</button>
           </div>
           <div class="chips-row">
+            ${(!readOnly && !publicOnly) ? `<button type="button" class="btn btn-sm btn-primary" id="btn-photo-batch-ai">📷 AI 批次上傳 (≤20張)</button>` : ''}
             <button type="button" class="btn btn-sm btn-navy" id="btn-photo-pdf-export">📄 匯出 6格 PDF</button>
             ${isDirtyFilter ? `<button type="button" class="btn btn-sm" id="btn-photo-reset">↺ 重設篩選</button>` : ''}
           </div>
@@ -1606,6 +1613,7 @@ export function renderBoard(container, state) {
       });
     });
 
+    document.getElementById('btn-photo-batch-ai')?.addEventListener('click', () => openBatchPhotoAiModal(container, state));
     document.getElementById('btn-photo-pdf-export')?.addEventListener('click', () => openPhotoPdfExportModal(state));
     document.getElementById('btn-photo-reset')?.addEventListener('click', resetPhotoFilters);
     document.getElementById('btn-photo-empty-reset')?.addEventListener('click', resetPhotoFilters);
@@ -1626,4 +1634,360 @@ export function renderBoard(container, state) {
       });
     });
   }
+}
+
+function openBatchPhotoAiModal(container, state) {
+  if (isPublicBoardOnly()) {
+    toast('此功能僅限洋基內部版授權同仁使用', 'warning');
+    return;
+  }
+  const allRows = [
+    ...(state.boardRows || []).map((r) => ({ ...r, _isBasement: false })),
+    ...(state.basementRows || []).map((b) => ({ ...b, _isBasement: true }))
+  ];
+  const floorList = Array.from(new Set(allRows.map((r) => r['樓層']).filter(Boolean)));
+  const areaList = Array.from(new Set(allRows.map((r) => r['區域']).filter(Boolean)));
+  const staffList = getBatchStaffList(state);
+  const allRowOptions = allRows.map((r) => ({
+    key: `${r['樓層']}|${r['區域']}`,
+    label: `${r['樓層']} — ${r['區域']}`
+  }));
+
+  let operator = getSavedBatchOperator();
+  let modelId = 'gemini-2.5-flash-lite';
+  let results = [];
+  let running = false;
+  let importing = false;
+
+  const renderModalBody = () => {
+    const keyStatus = maskApiKeyStatus();
+    const isAuth = isAuthorizedBatchUser(operator, state);
+    const matched = results.filter((r) => r.match.status === 'matched' || r.selectedKey);
+    const ambiguous = results.filter((r) => r.match.status === 'ambiguous' && !r.selectedKey);
+    const failed = results.filter((r) => r.match.status === 'failed' && !r.selectedKey);
+    const sumIn = results.reduce((a, r) => a + (r.inputTokens || 0), 0);
+    const sumOut = results.reduce((a, r) => a + (r.outputTokens || 0), 0);
+    const sumTwd = results.reduce((a, r) => a + (r.twd || 0), 0);
+    const importTargets = results.filter((r) => r.checked && (r.selectedKey || r.match.rowKey));
+
+    const host = document.getElementById('batch-ai-body');
+    if (!host) return;
+
+    host.innerHTML = `
+      <div style="display:grid;gap:10px;">
+        <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);">
+          <div style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);margin-bottom:6px;">1️⃣ 洋基授權同仁身分確認</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select id="batch-op-select" class="select" style="min-width:170px;">
+              <option value="">-- 請選擇同仁姓名 --</option>
+              ${staffList.map((n) => `<option value="${escapeHtml(n)}" ${operator === n ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
+            </select>
+            <input id="batch-op-input" class="input" style="max-width:160px;" placeholder="或輸入姓名驗證" value="${escapeHtml(operator)}" />
+            <span class="pill ${isAuth ? 'pill-green' : 'pill-red'}" id="batch-op-status">
+              ${isAuth ? '🟢 已授權使用' : '🔒 僅限洋基授權名單'}
+            </span>
+          </div>
+          <div style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">
+            已內建名單：${escapeHtml(staffList.slice(0, 8).join('、'))} 等 ${staffList.length} 位（管理者可於「主系統設置」增減）
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+            <span style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);">2️⃣ Gemini API 安全設定（絕不寫入 GitHub／試算表）</span>
+            <span class="pill ${keyStatus.hasKey ? 'pill-green' : 'pill-amber'}">${keyStatus.hasKey ? `🟢 已在本機安全設定 (${escapeHtml(keyStatus.masked)})` : '⚠️ 尚未設定 API Key'}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input id="batch-api-key" type="password" autocomplete="off" class="input" style="flex:1;min-width:200px;" placeholder="貼上 API Key（僅存於此裝置瀏覽器，不外洩）" />
+            <button type="button" class="btn btn-sm btn-navy" id="btn-batch-save-key">💾 僅存本機</button>
+            <select id="batch-model-sel" class="select" style="min-width:210px;">
+              ${Object.values(OCR_MODEL_PRICING).map((m) => `<option value="${m.id}" ${modelId === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1.5px dashed #10b981;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div>
+              <div style="font-weight:800;font-size:0.88rem;color:#065f46;">3️⃣ 選擇現場照片（一次最多 ${MAX_BATCH_PHOTOS} 張）</div>
+              <div style="font-size:0.75rem;color:#047857;">系統會自動<strong>裁切左下角浮水印</strong>（省 75% Token）辨識樓層與區域；未標示或「機房」模糊項目將明確回覆並可手動下拉補選。</div>
+            </div>
+            <label class="btn btn-primary" style="cursor:${isAuth && keyStatus.hasKey && !running ? 'pointer' : 'not-allowed'};opacity:${isAuth && keyStatus.hasKey && !running ? '1' : '0.55'};">
+              📷 選取照片並自動辨識
+              <input id="batch-file-input" type="file" accept="image/*" multiple style="display:none;" ${isAuth && keyStatus.hasKey && !running ? '' : 'disabled'} />
+            </label>
+          </div>
+          <div id="batch-progress-bar" style="margin-top:8px;font-size:0.8rem;font-weight:700;color:#065f46;"></div>
+        </div>
+
+        ${results.length ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b;">
+            <div class="chips-row" style="font-size:0.8rem;">
+              <span class="pill pill-green">🟢 已配對 ${matched.length}</span>
+              <span class="pill pill-amber">🟡 需確認 ${ambiguous.length}</span>
+              <span class="pill pill-red">🔴 失敗 ${failed.length}</span>
+              <span class="mono" style="font-weight:700;color:#92400e;">Token：入 ${sumIn.toLocaleString()} / 出 ${sumOut.toLocaleString()} ｜ 費用：<strong>NT$ ${sumTwd.toFixed(4)}</strong></span>
+            </div>
+            ${(ambiguous.length + failed.length) > 0 ? `<button type="button" class="btn btn-sm" id="btn-batch-copy-fail">📋 複製未成功回報</button>` : ''}
+          </div>
+
+          <div style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;">
+            <table class="data-table" style="font-size:0.78rem;width:100%;">
+              <thead>
+                <tr>
+                  <th style="width:32px;">匯入</th>
+                  <th style="width:76px;">浮水印預覽</th>
+                  <th>辨識文字／結果</th>
+                  <th style="min-width:190px;">對應看板位置（可改選）</th>
+                  <th style="width:92px;">Token / 費用</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${results.map((r, i) => {
+                  const chosen = r.selectedKey || r.match.rowKey || '';
+                  const badgeCls = chosen ? 'pill-green' : (r.match.status === 'ambiguous' ? 'pill-amber' : 'pill-red');
+                  const badgeTxt = chosen ? '✅ 已配對' : (r.match.status === 'ambiguous' ? '⚠️ 需指定' : '❌ 失敗');
+                  const candSet = new Set(r.match.candidates || []);
+                  const prioritizedOpts = [
+                    ...allRowOptions.filter((o) => candSet.has(o.key)),
+                    ...allRowOptions.filter((o) => !candSet.has(o.key))
+                  ];
+                  return `
+                    <tr>
+                      <td style="text-align:center;">
+                        <input type="checkbox" data-br-chk="${i}" ${r.checked && chosen ? 'checked' : ''} ${chosen ? '' : 'disabled'} />
+                      </td>
+                      <td>
+                        <img src="${r.cropDataUrl}" alt="crop" style="width:70px;height:44px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" />
+                      </td>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                          <span class="pill ${badgeCls}" style="font-size:0.68rem;">${badgeTxt}</span>
+                          <strong style="font-size:0.74rem;">${escapeHtml(r.fileName)}</strong>
+                        </div>
+                        <div style="color:var(--text-secondary);margin-top:2px;">${escapeHtml(r.match.reason || r.error || '')}</div>
+                        ${r.parsed?.rawText ? `<div style="color:var(--text-muted);font-size:0.7rem;">讀出：${escapeHtml(r.parsed.rawText.replace(/\s+/g, ' ').slice(0, 70))}</div>` : ''}
+                      </td>
+                      <td>
+                        <select class="select" data-br-sel="${i}" style="font-size:0.74rem;padding:2px 6px;min-height:28px;width:100%;">
+                          <option value="">-- 請選擇樓層與區域 --</option>
+                          ${prioritizedOpts.map((o) => `<option value="${escapeHtml(o.key)}" ${chosen === o.key ? 'selected' : ''}>${candSet.has(o.key) ? '★ ' : ''}${escapeHtml(o.label)}</option>`).join('')}
+                        </select>
+                      </td>
+                      <td class="mono" style="font-size:0.7rem;white-space:nowrap;">
+                        ${r.inputTokens || 0}/${r.outputTokens || 0}<br>NT$ ${(r.twd || 0).toFixed(4)}
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    // Re-bind controls inside modal
+    document.getElementById('batch-op-select')?.addEventListener('change', (e) => {
+      operator = e.target.value;
+      saveBatchOperator(operator);
+      renderModalBody();
+    });
+    document.getElementById('batch-op-input')?.addEventListener('change', (e) => {
+      operator = e.target.value.trim();
+      saveBatchOperator(operator);
+      renderModalBody();
+    });
+    document.getElementById('btn-batch-save-key')?.addEventListener('click', () => {
+      const k = document.getElementById('batch-api-key')?.value.trim();
+      if (!k) { toast('請先貼上 Gemini API Key', 'warning'); return; }
+      saveLocalGeminiKey(k, modelId);
+      toast('✅ API Key 已安全儲存於本機瀏覽器（不會寫入 GitHub 或試算表）', 'success');
+      renderModalBody();
+    });
+    document.getElementById('batch-model-sel')?.addEventListener('change', (e) => {
+      modelId = e.target.value;
+    });
+    document.getElementById('batch-file-input')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []).slice(0, MAX_BATCH_PHOTOS);
+      if (!files.length) return;
+      if ((e.target.files || []).length > MAX_BATCH_PHOTOS) {
+        toast(`單次最多處理 ${MAX_BATCH_PHOTOS} 張，已自動取前 ${MAX_BATCH_PHOTOS} 張`, 'warning');
+      }
+      running = true;
+      results = [];
+      renderModalBody();
+      const prog = document.getElementById('batch-progress-bar');
+
+      for (let i = 0; i < files.length; i += 1) {
+        const f = files[i];
+        if (prog) prog.textContent = `⏳ 正在裁切與辨識第 ${i + 1} / ${files.length} 張：${f.name}...`;
+        try {
+          const { fullBase64, crop } = await prepareBatchPhoto(f);
+          const ocr = await recognizePhotoWatermark(crop, {
+            modelId,
+            floors: floorList,
+            areas: areaList
+          });
+          const match = matchBoardRow(ocr.parsed, allRows);
+          results.push({
+            fileName: f.name,
+            fullBase64,
+            cropDataUrl: crop.dataUrl,
+            parsed: ocr.parsed,
+            match,
+            selectedKey: match.status === 'matched' ? match.rowKey : '',
+            checked: match.status === 'matched',
+            inputTokens: ocr.inputTokens,
+            outputTokens: ocr.outputTokens,
+            twd: ocr.twd,
+            error: ''
+          });
+        } catch (err) {
+          results.push({
+            fileName: f.name,
+            fullBase64: '',
+            cropDataUrl: '',
+            parsed: null,
+            match: { status: 'failed', reason: err.message || '辨識失敗', candidates: [] },
+            selectedKey: '',
+            checked: false,
+            inputTokens: 0,
+            outputTokens: 0,
+            twd: 0,
+            error: err.message || '辨識失敗'
+          });
+        }
+      }
+      running = false;
+      renderModalBody();
+      const okCnt = results.filter((r) => r.match.status === 'matched').length;
+      const failCnt = results.length - okCnt;
+      const totCost = results.reduce((a, r) => a + (r.twd || 0), 0);
+      toast(`辨識完成：成功配對 ${okCnt} 張｜需確認／失敗 ${failCnt} 張｜費用 NT$ ${totCost.toFixed(4)}`, okCnt ? 'success' : 'warning', 4500);
+    });
+
+    host.querySelectorAll('[data-br-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const i = Number(chk.dataset.brChk);
+        if (results[i]) results[i].checked = chk.checked;
+        const btnImp = document.getElementById('btn-batch-import-go');
+        if (btnImp) {
+          const cnt = results.filter((r) => r.checked && (r.selectedKey || r.match.rowKey)).length;
+          btnImp.textContent = `✅ 確認匯入已配對照片 (${cnt} 張)`;
+          btnImp.disabled = cnt === 0 || importing;
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-br-sel]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const i = Number(sel.dataset.brSel);
+        if (results[i]) {
+          results[i].selectedKey = sel.value;
+          results[i].checked = Boolean(sel.value);
+          renderModalBody();
+        }
+      });
+    });
+
+    document.getElementById('btn-batch-copy-fail')?.addEventListener('click', () => {
+      const bad = results.filter((r) => !r.selectedKey && r.match.status !== 'matched');
+      const lines = [
+        `【YKE 照片牆 AI 批次辨識 — 需人工確認/失敗清單】`,
+        `上傳同仁：${operator || '未填'}｜時間：${nowTimestamp()}`,
+        ...bad.map((r, idx) => `${idx + 1}. ${r.fileName}：${r.match.reason || r.error || '辨識失敗'}`)
+      ];
+      navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+        toast('已複製未成功清單，可直接貼給同仁補拍或確認', 'success');
+      }).catch(() => toast('複製失敗，請手動選取清單文字', 'warning'));
+    });
+
+    const btnImp = document.getElementById('btn-batch-import-go');
+    if (btnImp) {
+      btnImp.textContent = `✅ 確認匯入已配對照片 (${importTargets.length} 張)`;
+      btnImp.disabled = importTargets.length === 0 || importing;
+    }
+  };
+
+  openModal({
+    title: '📷 照片牆 AI 批次上傳與自動歸檔（最多 20 張）',
+    maxWidth: '940px',
+    bodyHtml: `<div id="batch-ai-body"></div>`,
+    footerHtml: `
+      <button type="button" class="btn btn-success" id="btn-batch-import-go" disabled>✅ 確認匯入已配對照片 (0 張)</button>
+      <button type="button" class="btn" id="btn-batch-close">關閉</button>
+    `,
+    onMount: () => {
+      renderModalBody();
+      document.getElementById('btn-batch-close')?.addEventListener('click', closeModal);
+      document.getElementById('btn-batch-import-go')?.addEventListener('click', async () => {
+        const targets = results.filter((r) => r.checked && (r.selectedKey || r.match.rowKey) && r.fullBase64);
+        if (!targets.length) return;
+        importing = true;
+        renderModalBody();
+
+        const nowStr = nowTimestamp();
+        let uploaded = 0;
+        for (const t of targets) {
+          const key = t.selectedKey || t.match.rowKey;
+          const [fl, ar] = key.split('|');
+          const curState = getState();
+          const bRow = (curState.boardRows || []).find((r) => r['樓層'] === fl && r['區域'] === ar);
+          const mRow = !bRow ? (curState.basementRows || []).find((b) => b['樓層'] === fl && b['區域'] === ar) : null;
+          const row = bRow || mRow;
+          if (!row) continue;
+
+          const isBasement = Boolean(!bRow && mRow);
+          const payload = {
+            樓層: fl,
+            區域: ar,
+            目前現況: row['目前現況'] || '',
+            最新備註: row['最新備註'] || `AI批次上傳(${operator})`,
+            更新人: operator || 'YKE同仁',
+            photoBase64: t.fullBase64
+          };
+
+          const updatedState = {
+            ...curState,
+            boardRows: !isBasement
+              ? curState.boardRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': t.fullBase64, '更新時間': nowStr } : b)
+              : curState.boardRows,
+            basementRows: isBasement
+              ? curState.basementRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': t.fullBase64, '更新時間': nowStr } : b)
+              : curState.basementRows
+          };
+          saveState(updatedState);
+          await postToGas({ action: 'updateBoardCell', isBasement, payload }, { queueOnFailure: true });
+          uploaded += 1;
+        }
+
+        // Record AI usage cost (NO API KEY included!)
+        const sumIn = results.reduce((a, r) => a + (r.inputTokens || 0), 0);
+        const sumOut = results.reduce((a, r) => a + (r.outputTokens || 0), 0);
+        const sumTwd = results.reduce((a, r) => a + (r.twd || 0), 0);
+        const usageRec = buildUsageLogRecord({
+          operator,
+          modelId,
+          totalPhotos: results.length,
+          matchedCount: uploaded,
+          failedCount: results.length - uploaded,
+          inputTokens: sumIn,
+          outputTokens: sumOut,
+          twd: sumTwd
+        });
+        const latestState = getState();
+        saveState({
+          ...latestState,
+          aiUsageLogs: [usageRec, ...(latestState.aiUsageLogs || [])].slice(0, 200)
+        });
+        postToGas({ action: 'saveRecord', sheetName: 'AI辨識費用紀錄', record: usageRec }, { queueOnFailure: true });
+
+        importing = false;
+        closeModal();
+        renderBoard(container, getState());
+        toast(`✅ 已匯入 ${uploaded} 張照片並記錄費用 NT$ ${sumTwd.toFixed(4)}（管理者可在「主系統設置」查看明細）`, 'success', 5000);
+      });
+    }
+  });
 }

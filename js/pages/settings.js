@@ -6,6 +6,7 @@ import {
 import { syncFromCloud, flushOfflineQueue, verifyEditorPassword, postToGas, getCloudApiStatus, saveBillingToCloud } from '../api.js';
 import { escapeHtml, toast, copyText, downloadBlob, nowTimestamp } from '../utils.js';
 import { openUnlockModal } from '../app.js';
+import { getBatchStaffList } from '../photo-batch-ai.js';
 
 let cachedGasCode = '';
 
@@ -170,6 +171,60 @@ export async function renderSettings(container, state) {
                 </div>
               `;
             }).join('')}
+          </div>
+        </section>
+
+        <section class="card" id="admin-ai-batch-section" style="border:2px solid #059669;">
+          <div class="card-header" style="background:#ecfdf5;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3 class="card-title" style="color:#065f46;">📷 照片牆 AI 批次上傳｜授權名單與費用紀錄（管理者專屬）</h3>
+              <div style="font-size:0.76rem;color:#047857;">API Key 僅存各裝置本機瀏覽器，絕不寫入 GitHub 或試算表；預設已納入周春琛、丁旭坤、吳育穎</div>
+            </div>
+            ${(() => {
+              const logs = state.aiUsageLogs || [];
+              const totalTwd = logs.reduce((a, x) => a + Number(x.costTwd || 0), 0);
+              const totalPhotos = logs.reduce((a, x) => a + Number(x.totalPhotos || 0), 0);
+              return `<span class="pill pill-green mono">累計 ${totalPhotos} 張 ｜ NT$ ${totalTwd.toFixed(4)}</span>`;
+            })()}
+          </div>
+          <div class="card-body" style="display:grid;gap:12px;">
+            <div>
+              <div style="font-weight:700;font-size:0.84rem;margin-bottom:6px;">允許使用 AI 批次上傳之洋基同仁名單：</div>
+              <div class="chips-row" style="margin-bottom:8px;flex-wrap:wrap;">
+                ${getBatchStaffList(state).map((name) => `
+                  <span class="pill pill-blue" style="display:inline-flex;align-items:center;gap:4px;">
+                    ${escapeHtml(name)}
+                    <button type="button" data-ai-staff-del="${escapeHtml(name)}" style="border:none;background:transparent;cursor:pointer;color:#1e3a8a;font-weight:800;padding:0 2px;">×</button>
+                  </span>
+                `).join('')}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input id="inp-ai-staff-add" class="input" style="max-width:200px;" placeholder="輸入同仁姓名新增..." />
+                <button type="button" class="btn btn-sm btn-primary" id="btn-ai-staff-add">＋ 新增授權同仁</button>
+              </div>
+            </div>
+            <div>
+              <div style="font-weight:700;font-size:0.84rem;margin-bottom:6px;">最近批次辨識費用明細（同步寫入試算表「AI辨識費用紀錄」）：</div>
+              ${(state.aiUsageLogs || []).length ? `
+                <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+                  <table class="data-table" style="font-size:0.78rem;">
+                    <thead><tr><th>時間</th><th>同仁</th><th>模型</th><th>張數 (成/敗)</th><th>Token (入/出)</th><th>費用 (NT$)</th></tr></thead>
+                    <tbody>
+                      ${(state.aiUsageLogs || []).slice(0, 30).map((lg) => `
+                        <tr>
+                          <td class="mono">${escapeHtml(lg.timestamp || '')}</td>
+                          <td><strong>${escapeHtml(lg.operator || '')}</strong></td>
+                          <td class="mono">${escapeHtml(lg.modelId || '')}</td>
+                          <td class="mono">${lg.totalPhotos} (${lg.matchedCount}/${lg.failedCount})</td>
+                          <td class="mono">${Number(lg.inputTokens || 0).toLocaleString()} / ${Number(lg.outputTokens || 0).toLocaleString()}</td>
+                          <td class="mono" style="font-weight:700;color:#059669;">NT$ ${Number(lg.costTwd || 0).toFixed(4)}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              ` : `<div class="muted" style="font-size:0.82rem;">尚無批次 AI 辨識紀錄。</div>`}
+            </div>
           </div>
         </section>
 
@@ -626,6 +681,29 @@ export async function renderSettings(container, state) {
     } catch (err) {
       toast('匯入失敗：' + err.message, 'error');
     }
+  });
+
+  document.getElementById('btn-ai-staff-add')?.addEventListener('click', () => {
+    if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+    const name = document.getElementById('inp-ai-staff-add')?.value.trim();
+    if (!name) return;
+    const prev = getState();
+    const nextList = Array.from(new Set([...getBatchStaffList(prev), name]));
+    saveState({ ...prev, settings: { ...prev.settings, batchPhotoStaff: nextList } });
+    toast(`已新增 AI 批次上傳授權同仁：${name}`, 'success');
+    renderSettings(container, getState());
+  });
+
+  container.querySelectorAll('[data-ai-staff-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+      const target = btn.dataset.aiStaffDel;
+      const prev = getState();
+      const nextList = getBatchStaffList(prev).filter((n) => n !== target);
+      saveState({ ...prev, settings: { ...prev.settings, batchPhotoStaff: nextList } });
+      toast(`已移除授權同仁：${target}`, 'info');
+      renderSettings(container, getState());
+    });
   });
 
   document.getElementById('btn-set-reset')?.addEventListener('click', () => {
