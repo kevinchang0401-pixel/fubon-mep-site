@@ -26,17 +26,17 @@ export const DEFAULT_BATCH_UPLOAD_STAFF = [
 ];
 
 export const OCR_MODEL_PRICING = {
+  'gemini-3.1-flash-lite': {
+    id: 'gemini-3.1-flash-lite',
+    label: 'Gemini 3.1 Flash-Lite（最省錢 $0.25/$1.50）',
+    inPerM: 0.25,
+    outPerM: 1.50
+  },
   'gemini-3.5-flash-lite': {
     id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite（最省錢推薦）',
+    label: 'Gemini 3.5 Flash-Lite（標準推薦 $0.30/$2.50）',
     inPerM: 0.30,
     outPerM: 2.50
-  },
-  'gemini-3.8-flash': {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash（高精度）',
-    inPerM: 0.75,
-    outPerM: 3.75
   }
 };
 
@@ -80,12 +80,12 @@ export function maskApiKeyStatus() {
   return { hasKey: true, masked, model: cfg.model };
 }
 
-export function saveLocalGeminiKey(apiKey, model = 'gemini-3.5-flash-lite') {
+export function saveLocalGeminiKey(apiKey, model = 'gemini-3.1-flash-lite') {
   return saveAdminGeminiConfig({ apiKey: String(apiKey || '').trim(), model });
 }
 
 export function computeOcrCostTwd(modelId, inputTokens = 0, outputTokens = 0) {
-  const p = OCR_MODEL_PRICING[modelId] || OCR_MODEL_PRICING['gemini-3.5-flash-lite'];
+  const p = OCR_MODEL_PRICING[modelId] || OCR_MODEL_PRICING['gemini-3.1-flash-lite'];
   const usd = ((Number(inputTokens || 0) * p.inPerM) + (Number(outputTokens || 0) * p.outPerM)) / 1_000_000;
   return { usd, twd: usd * USD_TO_TWD };
 }
@@ -105,18 +105,18 @@ function readFileAsImage(file) {
 }
 
 /**
- * 裁切照片左下角浮水印區域（預設左 38% × 下 30%），縮放至寬度 <= 384px
- * 讓 Gemini Vision 僅消耗 1 tile (258 image tokens)，節省約 75% token 費用。
+ * 裁切照片底部完整 32% 區域（同時涵蓋左下角與右下角浮水印，例如 #B1F排氣機房），
+ * 等比例縮放至寬度 <= 768px，維持清晰辨識度並大幅節省 token。
  */
 export async function cropWatermarkForOcr(file) {
   const img = await readFileAsImage(file);
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   const sx = 0;
-  const sy = Math.floor(h * 0.70);
-  const sw = Math.max(1, Math.floor(w * 0.38));
+  const sy = Math.floor(h * 0.68);
+  const sw = w;
   const sh = Math.max(1, h - sy);
-  const targetW = Math.min(384, sw);
+  const targetW = Math.min(768, sw);
   const targetH = Math.max(1, Math.round(sh * (targetW / sw)));
 
   const canvas = document.createElement('canvas');
@@ -144,7 +144,7 @@ export async function prepareBatchPhoto(file) {
   return { fullBase64, crop };
 }
 
-export async function recognizeWatermarkViaGasProxy(crop, { operator = '', modelId = 'gemini-3.5-flash-lite', floors = [], areas = [] } = {}) {
+export async function recognizeWatermarkViaGasProxy(crop, { operator = '', modelId = 'gemini-3.1-flash-lite', floors = [], areas = [] } = {}) {
   const res = await postToGas({
     action: 'ocrPhotoWatermark',
     operator: String(operator || '').trim(),
@@ -173,12 +173,12 @@ export async function recognizeWatermarkViaGasProxy(crop, { operator = '', model
   throw new Error(backendErr || '後端辨識服務尚未啟用（請管理者更新新版 Code.gs 並於指令碼屬性設定 GEMINI_API_KEY）');
 }
 
-export async function recognizePhotoWatermark(crop, { modelId = 'gemini-3.5-flash-lite', floors = [], areas = [] } = {}) {
+export async function recognizePhotoWatermark(crop, { modelId = 'gemini-3.1-flash-lite', floors = [], areas = [] } = {}) {
   const cfg = getAdminGeminiConfig();
   if (!cfg.apiKey) {
     throw new Error('本機尚未設定 Gemini API Key，請先於上方密碼欄輸入（僅存本機瀏覽器，絕不外傳）。');
   }
-  const useModel = OCR_MODEL_PRICING[modelId] ? modelId : (cfg.model || 'gemini-3.5-flash-lite');
+  const useModel = OCR_MODEL_PRICING[modelId] ? modelId : (cfg.model || 'gemini-3.1-flash-lite');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(useModel)}:generateContent`;
 
   const prompt = `你是工地照片浮水印 OCR 辨識器。請只讀取這張左下角浮水印截圖中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。
@@ -347,7 +347,7 @@ export function buildUsageLogRecord({ operator, modelId, totalPhotos, matchedCou
     timestamp: nowTimestamp(),
     operator: String(operator || '未知'),
     feature: '照片牆批次浮水印辨識',
-    modelId: String(modelId || 'gemini-3.5-flash-lite'),
+    modelId: String(modelId || 'gemini-3.1-flash-lite'),
     totalPhotos: Number(totalPhotos || 0),
     matchedCount: Number(matchedCount || 0),
     failedCount: Number(failedCount || 0),

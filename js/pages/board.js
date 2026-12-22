@@ -1653,7 +1653,7 @@ function openBatchPhotoAiModal(container, state) {
   }));
 
   let operator = getSavedBatchOperator();
-  let modelId = 'gemini-3.5-flash-lite';
+  let modelId = 'gemini-3.1-flash-lite';
   let results = [];
   let running = false;
   let importing = false;
@@ -1691,7 +1691,7 @@ function openBatchPhotoAiModal(container, state) {
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <div>
               <div style="font-weight:800;font-size:0.88rem;color:#065f46;">2️⃣ 選擇現場照片（一次最多 ${MAX_BATCH_PHOTOS} 張）</div>
-              <div style="font-size:0.75rem;color:#047857;">系統自動<strong>裁切左下角浮水印</strong>（省 75% Token）辨識樓層與區域；未標示或「機房」模糊項目將明確回覆並可手動下拉補選。</div>
+              <div style="font-size:0.75rem;color:#047857;">系統自動<strong>裁切底部完整區域</strong>（左下／右下角浮水印皆支援，如 <code>#B1F排氣機房</code>）；模糊項目將明確回覆並可手動下拉補選。</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <select id="batch-model-sel" class="select" style="min-width:190px;font-size:0.78rem;">

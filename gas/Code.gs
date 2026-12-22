@@ -2964,17 +2964,18 @@ function handleOcrPhotoWatermark_(body, adminValid) {
     return { ok: false, error: '缺少浮水印裁切圖片資料' };
   }
   const allowedModels = {
-    'gemini-3.5-flash-lite': { inPerM: 0.30, outPerM: 2.50 },
-    'gemini-3.8-flash': { inPerM: 0.75, outPerM: 3.75 }
+    'gemini-3.1-flash-lite': { inPerM: 0.25, outPerM: 1.50 },
+    'gemini-3.5-flash-lite': { inPerM: 0.30, outPerM: 2.50 }
   };
-  const modelId = allowedModels[body.modelId] ? body.modelId : 'gemini-3.5-flash-lite';
+  const modelId = allowedModels[body.modelId] ? body.modelId : 'gemini-3.1-flash-lite';
   const floors = Array.isArray(body.floors) ? body.floors.join(', ') : '';
   const areas = Array.isArray(body.areas) ? body.areas.join(', ') : '';
-  const prompt = '你是工地照片浮水印 OCR 辨識器。請只讀取這張左下角浮水印截圖中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。\n'
+  const prompt = '你是工地照片浮水印 OCR 辨識器。請讀取這張照片底部（左下角或右下角皆可能）浮水印中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。'
+    + '常見格式包含「施作樓層：20F／項目：辦公區」或「#B1F排氣機房」等標籤格式。\n'
     + '已知合法樓層：' + floors + '\n'
     + '已知合法區域：' + areas + '\n'
     + '請只輸出純 JSON 物件：\n'
-    + '{"floor":"標準化樓層如 20F、B1F、RF，無則空字串","area":"項目/區域名稱如 辦公區、茶水間、廁所、機房、電氣室，無則空字串","date":"YYYY/MM/DD 或空字串","rawText":"浮水印原始文字（簡短）","confidence":"high|medium|low"}';
+    + '{"floor":"標準化樓層如 20F、B1F、RF，無則空字串","area":"項目/區域名稱如 辦公區、茶水間、廁所、排氣機房、電氣室，無則空字串","date":"YYYY/MM/DD 或空字串","rawText":"浮水印原始文字（簡短）","confidence":"high|medium|low"}';
 
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelId) + ':generateContent';
   const payload = {
