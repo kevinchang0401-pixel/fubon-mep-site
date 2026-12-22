@@ -326,8 +326,26 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (data.deliveryLogs && typeof data.deliveryLogs === 'object') {
         next.deliveryLogs = { ...(prev.deliveryLogs || {}), ...data.deliveryLogs };
       }
-      if (data.pipePressureGrid && typeof data.pipePressureGrid === 'object') {
-        next.pipePressureGrid = { ...(prev.pipePressureGrid || {}), ...data.pipePressureGrid };
+      const cloudPipeGrid = (data.pipePressureGrid && typeof data.pipePressureGrid === 'object')
+        ? { ...data.pipePressureGrid }
+        : {};
+      const fallbackPipeRows = data.sheets?.['管路試壓進度表'] || data.records?.['管路試壓進度表'];
+      if (Array.isArray(fallbackPipeRows)) {
+        fallbackPipeRows.forEach((r) => {
+          const k = r.key || r.id || (r.floor && r.system ? `${r.floor}|${r.system}` : '');
+          if (k && !cloudPipeGrid[k]) cloudPipeGrid[k] = { ...r, key: k };
+        });
+      }
+      const pendingPipe = {};
+      dedupedQ.forEach((item) => {
+        if (item?.payload?.action === 'updatePipePressure' && item.payload.record?.key) {
+          pendingPipe[item.payload.record.key] = item.payload.record;
+        } else if (item?.payload?.action === 'saveRecord' && item?.payload?.sheetName === '管路試壓進度表' && item.payload.record?.key) {
+          pendingPipe[item.payload.record.key] = item.payload.record;
+        }
+      });
+      if (Object.keys(cloudPipeGrid).length || Object.keys(pendingPipe).length) {
+        next.pipePressureGrid = { ...(prev.pipePressureGrid || {}), ...cloudPipeGrid, ...pendingPipe };
       }
       if (Array.isArray(data.vendorLaborLogs) && data.vendorLaborLogs.length) {
         next.vendorLaborLogs = data.vendorLaborLogs.map((l) => ({

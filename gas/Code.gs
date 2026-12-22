@@ -390,7 +390,8 @@ function doGet(e) {
       pressureMatrix: pressureMatrix,
       recipients: recipients,
       mailLogs: mailLogs,
-      cableProgress: readCableProgress_(ss)
+      cableProgress: readCableProgress_(ss),
+      pipePressureGrid: readPipePressureGrid_(ss)
     };
 
     const jsonStr = JSON.stringify(result);
@@ -2836,10 +2837,39 @@ function ensurePipePressureSheet_(ss) {
   let sh = ss.getSheetByName('管路試壓進度表');
   if (!sh) {
     sh = ss.insertSheet('管路試壓進度表');
-    sh.appendRow(['Key', '樓層', '系統', '試壓狀態', '進度%', '試壓壓力', '試壓日期', '備註', '更新時間', '更新者']);
+    sh.appendRow(['Key', '樓層', '系統', '試壓狀態', '進度%', '試壓壓力', '試壓日期', '備註', '更新時間', '更新者', '異常說明', '影響與待解決']);
     sh.setFrozenRows(1);
   }
   return sh;
+}
+
+function readPipePressureGrid_(ss) {
+  const sh = ss.getSheetByName('管路試壓進度表');
+  const grid = {};
+  if (!sh) return grid;
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return grid;
+  const numCols = Math.min(12, Math.max(10, sh.getLastColumn()));
+  const rows = sh.getRange(2, 1, lastRow - 1, numCols).getValues();
+  rows.forEach((r) => {
+    const key = String(r[0] || '').trim();
+    if (!key) return;
+    grid[key] = {
+      key: key,
+      floor: String(r[1] || ''),
+      system: String(r[2] || ''),
+      status: String(r[3] || '未完成'),
+      pct: Number(r[4] || 0),
+      pressure: String(r[5] || ''),
+      date: String(r[6] || ''),
+      note: String(r[7] || ''),
+      updatedAt: String(r[8] || ''),
+      updatedBy: String(r[9] || ''),
+      issueNote: String(r[10] || ''),
+      issueImpact: String(r[11] || '')
+    };
+  });
+  return grid;
 }
 
 function upsertPipePressureRow_(ss, rec, actor) {
@@ -2848,8 +2878,9 @@ function upsertPipePressureRow_(ss, rec, actor) {
   const ts = rec.updatedAt || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
   const who = rec.updatedBy || actor || '現場工程師';
   const rowArr = [
-    rec.key, rec.floor || '', rec.system || '', rec.status || '未試壓',
-    Number(rec.pct || 0), rec.pressure || '', rec.date || '', rec.note || '', ts, who
+    rec.key, rec.floor || '', rec.system || '', rec.status || '未完成',
+    Number(rec.pct || 0), rec.pressure || '', rec.date || '', rec.note || '', ts, who,
+    rec.issueNote || '', rec.issueImpact || ''
   ];
   const lastRow = sh.getLastRow();
   if (lastRow >= 2) {

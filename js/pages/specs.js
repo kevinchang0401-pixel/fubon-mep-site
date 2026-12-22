@@ -31,7 +31,7 @@ const ui = {
   tab: 'floor_kb', // 'floor_kb' | 'core_specs'
   kbFloor: 'ALL',
   kbSystem: 'ALL',
-  kbCategory: 'ALL',
+  kbCategory: 'EQUIP_ONLY',
   kbDeliveryFilter: 'ALL', // 'ALL' | 'UNDELIVERED' | 'DELIVERED'
   kbSearch: '',
   kbShowAll: false,
@@ -365,7 +365,11 @@ export function renderSpecs(container, state) {
           if (!eq.floors || !(Number(eq.floors[ui.kbFloor] || 0) > 0)) return false;
         }
         if (ui.kbSystem !== 'ALL' && eq.system !== ui.kbSystem) return false;
-        if (ui.kbCategory !== 'ALL' && eq.category !== ui.kbCategory) return false;
+        if (ui.kbCategory === 'EQUIP_ONLY') {
+          if (eq.category === '管材／風管／電纜') return false;
+        } else if (ui.kbCategory !== 'ALL' && eq.category !== ui.kbCategory) {
+          return false;
+        }
         if (ui.kbDeliveryFilter !== 'ALL') {
           const dl = getDeliveryRecord(eq);
           if (ui.kbDeliveryFilter === 'DELIVERED' && !dl.isDelivered) return false;
@@ -865,14 +869,22 @@ export function renderSpecs(container, state) {
               ${ALL_37_FLOORS.map((fl) => `<option value="${fl}" ${ui.kbFloor === fl ? 'selected' : ''}>${fl}</option>`).join('')}
             </select>
             <select id="kb-flt-cat" class="select" aria-label="設備管材分類">
-              <option value="ALL">全部設備／管材分類</option>
-              ${['主設備與配電盤', '管材／風管／電纜', '閥件／末端／器具', '防火填塞與配件'].map((c) => `
+              <option value="EQUIP_ONLY" ${ui.kbCategory === 'EQUIP_ONLY' ? 'selected' : ''}>設備／閥件等（預設・不含管線）</option>
+              <option value="ALL" ${ui.kbCategory === 'ALL' ? 'selected' : ''}>全部設備／管材分類（含管線）</option>
+              ${['主設備與配電盤', '閥件／末端／器具', '管材／風管／電纜', '防火填塞與配件'].map((c) => `
                 <option value="${c}" ${ui.kbCategory === c ? 'selected' : ''}>${c}</option>
               `).join('')}
             </select>
             <input id="kb-search" class="input" style="min-width:240px;flex:1;" placeholder="搜尋主機、泵浦、配電盤、Busway、管徑、規格..." value="${escapeHtml(ui.kbSearch)}" />
           </div>
           <span class="pill pill-dark hide-mobile">${tplMeta.icon} ${escapeHtml(tplMeta.name)}</span>
+        </div>
+
+        <div class="chips-row scroll-strip" style="margin-top:6px;">
+          <span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;flex-shrink:0;">品項範圍：</span>
+          <button type="button" class="chip-btn ${ui.kbCategory === 'EQUIP_ONLY' ? 'active' : ''}" data-kb-qcat="EQUIP_ONLY">📦 設備／閥件 (預設)</button>
+          <button type="button" class="chip-btn ${ui.kbCategory === '管材／風管／電纜' ? 'active' : ''}" data-kb-qcat="管材／風管／電纜">🧵 只看管線／電纜</button>
+          <button type="button" class="chip-btn ${ui.kbCategory === 'ALL' ? 'active' : ''}" data-kb-qcat="ALL">📋 全部含管線</button>
         </div>
 
         <div class="chips-row scroll-strip" style="margin-top:6px;">
@@ -946,7 +958,23 @@ export function renderSpecs(container, state) {
     document.getElementById('kb-flt-cat')?.addEventListener('change', (e) => {
       ui.kbCategory = e.target.value;
       ui.kbShowAll = false;
+      container.querySelectorAll('[data-kb-qcat]').forEach((b2) => {
+        b2.classList.toggle('active', b2.dataset.kbQcat === ui.kbCategory);
+      });
       renderKbResults();
+    });
+
+    container.querySelectorAll('[data-kb-qcat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.kbCategory = btn.dataset.kbQcat;
+        ui.kbShowAll = false;
+        const sel = document.getElementById('kb-flt-cat');
+        if (sel) sel.value = ui.kbCategory;
+        container.querySelectorAll('[data-kb-qcat]').forEach((b2) => {
+          b2.classList.toggle('active', b2.dataset.kbQcat === ui.kbCategory);
+        });
+        renderKbResults();
+      });
     });
 
     document.getElementById('kb-search')?.addEventListener('input', (e) => {

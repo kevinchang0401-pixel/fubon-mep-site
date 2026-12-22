@@ -1,5 +1,5 @@
 import { getState, saveState } from '../storage.js';
-import { postToGas } from '../api.js';
+import { postToGas, syncFromCloud } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, exportWorkbook, nowTimestamp, todayIso } from '../utils.js';
 
 export const PIPE_PRESSURE_SYSTEMS = ['空調水', '消防', '消防灑水', '給水', '排水'];
@@ -156,8 +156,20 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
           }), 'pipe-pressure-update');
           closeModal();
           onRerender?.();
-          toast(`已更新 ${fl} ${sys}：${status} (${meta.pct}%)`, 'success');
-          await postToGas({ action: 'updatePipePressure', record: rec });
+          toast(`已更新 ${fl} ${sys}：${status} (${meta.pct}%)，正在同步試算表...`, 'info', 2000);
+          let res = await postToGas({ action: 'updatePipePressure', record: rec }, { queueOnFailure: false });
+          if (!res.ok) {
+            res = await postToGas({
+              action: 'saveRecord',
+              sheetName: '管路試壓進度表',
+              record: { id: rec.key, ...rec }
+            });
+          }
+          if (res.ok) {
+            toast(`☁️ ${fl} ${sys} 已同步寫入後台試算表！`, 'success', 2600);
+          } else {
+            toast(`⚠️ ${fl} ${sys} 已儲存於本機（待雲端連線後自動補傳）`, 'warn', 3500);
+          }
         });
       }
     });
@@ -271,15 +283,31 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
   });
 
   document.getElementById('btn-pp-sync-sheet')?.addEventListener('click', async () => {
-    toast('正在將管路試壓進度表同步寫入後台試算表...', 'info', 2500);
-    const res = await postToGas({
+    toast('正在雙向同步管路試壓進度表與後台試算表...', 'info', 2500);
+    const localGrid = getState().pipePressureGrid || {};
+    let res = await postToGas({
       action: 'syncPipePressureAll',
-      grid: getState().pipePressureGrid || {}
+      grid: localGrid
     }, { queueOnFailure: false });
-    if (res.ok) {
-      toast('✅ 已同步寫入後台試算表「管路試壓進度表」！', 'success', 3500);
+    if (!res.ok) {
+      const entries = Object.values(localGrid);
+      let okCount = 0;
+      for (const rec of entries) {
+        const r = await postToGas({
+          action: 'saveRecord',
+          sheetName: '管路試壓進度表',
+          record: { id: rec.key, ...rec }
+        }, { queueOnFailure: false });
+        if (r.ok) okCount += 1;
+      }
+      if (okCount === entries.length && entries.length > 0) res = { ok: true };
+    }
+    const pull = await syncFromCloud({ nocache: true });
+    onRerender?.();
+    if (res.ok || pull.ok) {
+      toast('✅ 已完成管路試壓進度表雙向同步！', 'success', 3200);
     } else {
-      toast('試算表 Apps Script 尚未更新，可先點「匯出試壓進度表 (.xlsx)」直接下載貼上。', 'warning', 4200);
+      toast('⚠️ 雲端連線異常或 Apps Script 尚未更新，已保留本機最新紀錄，可點「匯出試壓進度表 (.xlsx)」備份。', 'warning', 4200);
     }
   });
 
