@@ -116,10 +116,14 @@ function matchPhotoFloorGroup(floor, group) {
 function matchPhotoArea(item, areaFilter) {
   if (!areaFilter || areaFilter === 'ALL') return true;
   if (areaFilter === '機房') return Boolean(item._isBasement);
+  if (areaFilter.startsWith('ZONE:')) {
+    const z = areaFilter.slice(5);
+    return !item._isBasement && item['分區'] === z;
+  }
   if (areaFilter === 'AB區' || areaFilter === 'MEP機房' || areaFilter === 'C區') {
     return !item._isBasement && item['分區'] === areaFilter;
   }
-  return item['區域'] === areaFilter;
+  return item['區域'] === areaFilter || item['分區'] === areaFilter;
 }
 
 function openPhotoItemEditorModal(container, state, item) {
@@ -1073,13 +1077,18 @@ export function renderBoard(container, state) {
       ...photoAllItems.map((p) => p['樓層']).filter(Boolean)
     ])).filter((fl) => photoAllItems.some((p) => p['樓層'] === fl));
 
-    const standardAreas = dynamicCols.map((c) => c.area);
+    const standardZones = Array.from(new Set(state.boardRows.map((r) => r['分區']).filter(Boolean)));
+    const extraZones = standardZones.filter((z) => !['AB區', 'MEP機房', 'C區'].includes(z));
+    const standardAreas = Array.from(new Set([
+      ...dynamicCols.map((c) => c.area),
+      ...state.boardRows.map((r) => r['區域']).filter(Boolean)
+    ]));
     const basementAreas = Array.from(new Set(
       state.basementRows.map((b) => b['區域']).filter((a) => a && !standardAreas.includes(a))
     ));
 
-    const preLightItems = photoAllItems.filter((p) => {
-      if (ui.photoOnlyWithImg && !p['照片連結']) return false;
+    const filterPhotoBase = (requireImg) => photoAllItems.filter((p) => {
+      if (requireImg && !p['照片連結']) return false;
       if (ui.photoFloor !== 'ALL') {
         if (p['樓層'] !== ui.photoFloor) return false;
       } else if (!matchPhotoFloorGroup(p['樓層'], ui.photoFloorGroup)) {
@@ -1093,6 +1102,11 @@ export function renderBoard(container, state) {
       }
       return true;
     });
+
+    let preLightItems = filterPhotoBase(ui.photoOnlyWithImg);
+    if (ui.photoOnlyWithImg && preLightItems.length === 0 && (ui.photoArea !== 'ALL' || ui.photoFloor !== 'ALL' || ui.photoSearch)) {
+      preLightItems = filterPhotoBase(false);
+    }
 
     const pCounts = { red: 0, amber: 0, green: 0, gray: 0 };
     preLightItems.forEach((p) => { pCounts[getStatusLight(p['目前現況'], p)] += 1; });
@@ -1129,6 +1143,7 @@ export function renderBoard(container, state) {
             <option value="AB區" ${ui.photoArea === 'AB區' ? 'selected' : ''}>AB區 (辦公/茶水)</option>
             <option value="MEP機房" ${ui.photoArea === 'MEP機房' ? 'selected' : ''}>MEP機房 (標準層電/弱/空)</option>
             <option value="C區" ${ui.photoArea === 'C區' ? 'selected' : ''}>C區 (廁所)</option>
+            ${extraZones.map((z) => `<option value="ZONE:${escapeHtml(z)}" ${ui.photoArea === `ZONE:${z}` ? 'selected' : ''}>${escapeHtml(z)} (新增分區)</option>`).join('')}
             <option value="機房" ${ui.photoArea === '機房' ? 'selected' : ''}>機房 (B1F~B5F / 13F機房 / RF / 1F油槽)</option>
             <optgroup label="標準層分項區域">
               ${standardAreas.map((a) => `<option value="${escapeHtml(a)}" ${ui.photoArea === a ? 'selected' : ''}>僅看：${escapeHtml(a)}</option>`).join('')}

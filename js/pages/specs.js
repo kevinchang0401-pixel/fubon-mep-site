@@ -1,10 +1,11 @@
 import { getTemplateMeta, templateIncludes } from '../templates.js';
 import { getState, saveState, canEditFeature } from '../storage.js';
-import { postToGas } from '../api.js';
+import { postToGas, syncFromCloud } from '../api.js';
 import { escapeHtml, toast, openModal, closeModal, exportWorkbook, todayIso } from '../utils.js';
 import { navigate } from '../app.js';
 import { queueSpecForSelfCheck } from './self-check.js';
-import { computeSystemDeliveryStats } from '../billing-engine.js';
+import { computeSystemDeliveryStats, computeBillingSummary } from '../billing-engine.js';
+import { CONTRACT_SYSTEM_PCT, CONTRACT_EQUIP_PCT } from '../contract-pct-data.js';
 import { EQUIP_STATUS_OPTIONS, getEquipItemProgressPct, getEquipLight, openEquipIssueModal } from './project-progress.js';
 
 export function openSpecsCheckFilter({ floor = 'ALL', system = 'ALL', subSystem = '' } = {}) {
@@ -344,15 +345,17 @@ export function renderSpecs(container, state) {
       };
     }, 'delivery-log');
     const savedRec = (getState().deliveryLogs || {})[eqId] || {};
-    postToGas({
-      action: 'updateDeliveryLog',
-      record: {
-        id: eqId,
-        system: eq.system || '',
-        subSystem: eq.subSystem || '',
-        name: eq.spec || eq.name || '',
-        costQty,
-        ...savedRec
+    const recPayload = {
+      id: eqId,
+      system: eq.system || '',
+      subSystem: eq.subSystem || '',
+      name: eq.spec || eq.name || '',
+      costQty,
+      ...savedRec
+    };
+    postToGas({ action: 'updateDeliveryLog', record: recPayload }, { queueOnFailure: false }).then((r) => {
+      if (!r?.ok) {
+        postToGas({ action: 'saveRecord', sheetName: '設備進貨CheckList', record: recPayload });
       }
     });
   }
@@ -390,6 +393,18 @@ export function renderSpecs(container, state) {
 
     const latestState = getState();
     const deliveryStats = computeSystemDeliveryStats(floorItems, latestState.deliveryLogs);
+    const billingSum = computeBillingSummary(latestState);
+    const sysDeliveredContractPct = {};
+    let totalDeliveredContractPct = 0;
+    SYSTEM_ORDER.forEach((sys) => {
+      const sysShare = Number(CONTRACT_SYSTEM_PCT[sys] || 0);
+      const sysDelivRatio = (deliveryStats.bySystem.find((x) => x.system === sys)?.pct || 0) / 100;
+      const val = Number((sysShare * sysDelivRatio).toFixed(2));
+      sysDeliveredContractPct[sys] = val;
+      totalDeliveredContractPct += val;
+    });
+    const billingCumPct = Number(billingSum?.cumTotalPct || 0);
+    const gapPct = Number((totalDeliveredContractPct - billingCumPct).toFixed(2));
     const canLogDelivery = isAdmin || canEditFeature(latestState, 'diaryEdit') || canEditFeature(latestState, 'specsEdit');
 
     const currentFloorItems = floorItems.filter((eq) =>
@@ -424,9 +439,20 @@ export function renderSpecs(container, state) {
         <div class="chips-row scroll-strip" style="margin-top:8px;">
           ${deliveryStats.bySystem.map((s) => `
             <span class="pill ${s.pct > 0 ? 'pill-green' : 'pill-gray'} mono" style="font-size:0.74rem;">
-              ${escapeHtml(s.system)}：${s.pct.toFixed(1)}% (${s.deliveredItemCount}/${s.itemCount})
+              ${escapeHtml(s.system)}：${s.pct.toFixed(1)}% (合約${Number(CONTRACT_SYSTEM_PCT[s.system] || 0).toFixed(1)}%→已進${sysDeliveredContractPct[s.system].toFixed(2)}%)
             </span>
           `).join('')}
+        </div>
+        <div id="kb-contract-gap-card" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:0.78rem;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <strong>📊 進貨 vs 業主計價差異（僅顯示比例，無金額）：</strong>
+            <span class="pill pill-blue mono">已進貨換算合約：${totalDeliveredContractPct.toFixed(2)}%</span>
+            <span class="pill pill-dark mono">業主累計計價：${billingCumPct.toFixed(2)}%</span>
+            <span class="pill ${gapPct > 0.5 ? 'pill-amber' : 'pill-green'} mono">
+              ${gapPct > 0 ? `＋可提報差異 ${gapPct.toFixed(2)}%（貨已到尚未計價）` : `差異 ${gapPct.toFixed(2)}%`}
+            </span>
+          </div>
+          <a href="#/billing" class="btn btn-sm">💰 前往計價比例對照 →</a>
         </div>
       </div>
 
@@ -446,16 +472,17 @@ export function renderSpecs(container, state) {
           <div>
             <h3 class="card-title">
               ${ui.kbFloor === 'ALL'
-                ? `🏢 全棟 37 層設備與管材知識庫（共 ${filtered.length} 項）`
-                : `📍 ${escapeHtml(ui.kbFloor)} 現場設備與管材配置清冊（共 ${filtered.length} 項）`}
+                ? `🏢 設備到貨數量 Excel 控管表（共 ${filtered.length} 項）`
+                : `📍 ${escapeHtml(ui.kbFloor)} 設備到貨數量表（共 ${filtered.length} 項）`}
             </h3>
-            <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:2px;">
-              讓各系統主辦與協力廠商明確掌握「哪一樓層有哪些設備、什麼規格、該層有多少數量與驗收基準」，完全杜絕誤用。
+            <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px;">
+              輸入到貨數量與日期即自動儲存；需查看驗收標準請點「✅ 自檢」或「📍 明細」。
             </div>
           </div>
           <div class="chips-row no-print">
-            <button type="button" class="btn btn-sm btn-navy" id="btn-kb-sync-sheet">☁️ 同步 Check List 至試算表</button>
-            <button type="button" class="btn btn-sm btn-success" id="btn-kb-xlsx">📊 匯出${ui.kbFloor === 'ALL' ? '全棟' : escapeHtml(ui.kbFloor)}清冊</button>
+            <span class="pill pill-green" style="font-size:0.72rem;">✓ 異動自動儲存</span>
+            <button type="button" class="btn btn-sm btn-navy" id="btn-kb-sync-sheet">☁️ 雲端同步</button>
+            <button type="button" class="btn btn-sm btn-success" id="btn-kb-xlsx">📊 匯出 Excel</button>
             ${isAdmin
               ? `<button type="button" class="btn btn-sm btn-primary" id="btn-kb-add">＋ 新增項目</button>`
               : `<span class="pill pill-gray">🔒 成本規格唯讀（進貨數量可登記）</span>`}
@@ -464,15 +491,17 @@ export function renderSpecs(container, state) {
 
         <div class="desktop-only">
           <div class="table-scroll-wrap" style="border:none;">
-            <table class="data-table">
-              <thead>
+            <table class="data-table" style="font-size:0.76rem;">
+              <thead style="position:sticky;top:0;z-index:2;background:#1e293b;color:#fff;">
                 <tr>
-                  <th>系統 / 分類</th>
-                  <th>設備・管材核定規格＆定量驗收基準</th>
-                  <th>${ui.kbFloor === 'ALL' ? '樓層分布摘要' : `${escapeHtml(ui.kbFloor)} 數量`}</th>
-                  <th>成本總量</th>
-                  <th>📦 實際進貨登記（數量 / 日期 / %）</th>
-                  <th class="no-print">查核與明細</th>
+                  <th style="min-width:92px;">系統／種類</th>
+                  <th style="min-width:210px;">項目名稱</th>
+                  <th style="min-width:90px;">${ui.kbFloor === 'ALL' ? '樓層／總量' : `${escapeHtml(ui.kbFloor)}／總量`}</th>
+                  <th style="text-align:center;min-width:74px;">合約佔比</th>
+                  <th style="min-width:130px;">已到數量 / 進度</th>
+                  <th style="min-width:122px;">到貨日期</th>
+                  <th style="min-width:118px;">狀態</th>
+                  <th class="no-print" style="min-width:140px;">明細／自檢</th>
                 </tr>
               </thead>
               <tbody>
@@ -480,55 +509,50 @@ export function renderSpecs(container, state) {
                   const flQty = ui.kbFloor !== 'ALL' ? eq.floors?.[ui.kbFloor] : null;
                   const dl = getDeliveryRecord(eq);
                   const pillCls = dl.pct >= 100 ? 'pill-green' : (dl.pct > 0 ? 'pill-amber' : 'pill-gray');
+                  const cPct = Number(CONTRACT_EQUIP_PCT[eq.id] || 0);
                   return `
                     <tr>
-                      <td>
-                        <span class="pill pill-blue">${escapeHtml(eq.system)}</span>
-                        <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">${escapeHtml(eq.category)}</div>
-                        <div style="font-size:0.71rem;color:var(--text-muted);">${escapeHtml(eq.subSystem)}</div>
+                      <td style="padding:5px 7px;">
+                        <span class="pill pill-blue" style="font-size:0.68rem;">${escapeHtml(eq.system)}</span>
+                        <div style="font-size:0.68rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(eq.category)}</div>
                       </td>
-                      <td style="max-width:320px;">
-                        <div style="font-weight:800;font-size:0.88rem;color:var(--brand-navy);">${escapeHtml(eq.spec || eq.name)}</div>
-                        <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">驗收：${escapeHtml(eq.acceptanceRule)}</div>
-                        ${eq.measureUnit ? `<div class="mono" style="font-size:0.73rem;color:var(--brand-ark-dark);margin-top:2px;">容許值：${eq.minVal} ~ ${eq.maxVal} ${escapeHtml(eq.measureUnit)}</div>` : ''}
+                      <td style="padding:5px 7px;font-weight:700;color:var(--brand-navy);">
+                        ${escapeHtml(eq.spec || eq.name)}
                       </td>
-                      <td>
+                      <td class="mono" style="padding:5px 7px;">
                         ${ui.kbFloor === 'ALL'
-                          ? `<div style="font-size:0.8rem;max-width:200px;">${escapeHtml(eq.floorSummary)}</div>`
-                          : `<span class="pill pill-green mono" style="font-size:0.86rem;font-weight:800;">${flQty} ${escapeHtml(eq.unit)}</span>`}
+                          ? `<strong>${dl.costQty} ${escapeHtml(eq.unit)}</strong><div style="font-size:0.68rem;color:var(--text-muted);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(eq.floorSummary)}">${escapeHtml(eq.floorSummary)}</div>`
+                          : `<strong style="color:var(--status-green);">${flQty} ${escapeHtml(eq.unit)}</strong> <span style="font-size:0.68rem;color:var(--text-muted);">/ 全${dl.costQty}</span>`}
                       </td>
-                      <td class="mono">
-                        <strong>${eq.qty100R2} ${escapeHtml(eq.unit)}</strong>
-                        ${eq.qtyAdd > 0 ? `<div style="font-size:0.73rem;color:var(--status-amber);">+${eq.qtyAdd} 衍生 (合計 ${dl.costQty})</div>` : ''}
+                      <td class="mono" style="padding:5px 7px;text-align:center;font-weight:700;color:#0369a1;">
+                        ${cPct > 0 ? `${cPct.toFixed(3)}%` : '—'}
                       </td>
-                      <td class="no-print" style="min-width:250px;">
-                        <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;flex-wrap:wrap;">
-                          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.76rem;font-weight:700;cursor:pointer;">
-                            <input type="checkbox" data-dl-chk="${escapeHtml(eq.id)}" ${dl.checked ? 'checked' : ''} ${canLogDelivery ? '' : 'disabled'} />
-                            全數到貨
-                          </label>
-                          <select class="select" data-dl-status="${escapeHtml(eq.id)}" style="padding:2px 5px;min-height:24px;font-size:0.73rem;max-width:116px;" ${canLogDelivery ? '' : 'disabled'}>
-                            ${EQUIP_STATUS_OPTIONS.map((opt) => `<option value="${escapeHtml(opt)}" ${dl.status === opt ? 'selected' : ''}>${opt === '異常卡關' ? '🔴 ' : ''}${escapeHtml(opt)}</option>`).join('')}
-                          </select>
-                          <span class="pill ${getEquipLight(dl.status, dl.progressPct) === 'red' ? 'pill-red' : pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.72rem;font-weight:800;">${dl.status === '異常卡關' ? '🔴 異常' : `${dl.progressPct}%`}</span>
-                        </div>
-                        <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
-                          <input type="number" min="0" step="any" class="form-control mono" style="width:72px;padding:2px 5px;font-size:0.75rem;" placeholder="已到量" value="${dl.deliveredQty || ''}" data-dl-qty="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
-                          <input type="date" class="form-control mono" style="width:116px;padding:2px 4px;font-size:0.72rem;" title="預計進場日期" value="${escapeHtml(dl.plannedDate)}" data-dl-plan-date="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
-                          <input type="date" class="form-control mono" style="width:116px;padding:2px 4px;font-size:0.72rem;" title="實際到貨日期" value="${escapeHtml(dl.deliveryDate)}" data-dl-date="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                      <td class="no-print" style="padding:5px 7px;">
+                        <div style="display:flex;align-items:center;gap:4px;">
+                          <input type="checkbox" data-dl-chk="${escapeHtml(eq.id)}" ${dl.checked ? 'checked' : ''} ${canLogDelivery ? '' : 'disabled'} title="全數到貨" />
+                          <input type="number" min="0" step="any" class="form-control mono" style="width:62px;padding:2px 4px;font-size:0.75rem;" placeholder="數量" value="${dl.deliveredQty || ''}" data-dl-qty="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                          <span class="pill ${getEquipLight(dl.status, dl.progressPct) === 'red' ? 'pill-red' : pillCls} mono" data-dl-pct="${escapeHtml(eq.id)}" style="font-size:0.68rem;padding:1px 5px;">${dl.status === '異常卡關' ? '🔴' : `${dl.progressPct}%`}</span>
                         </div>
                       </td>
-                      <td class="no-print">
-                        <div class="chips-row">
-                          <button type="button" class="btn btn-sm btn-primary" data-kb-check="${escapeHtml(eq.id)}">✅ 帶入自檢</button>
-                          <button type="button" class="btn btn-sm" data-kb-detail="${escapeHtml(eq.id)}">📍 各層到貨</button>
-                          <button type="button" class="btn btn-sm ${dl.status === '異常卡關' ? 'btn-danger' : ''}" data-dl-issue="${escapeHtml(eq.id)}">🚨 異常/修正</button>
-                          ${isAdmin ? `<button type="button" class="btn btn-sm" data-kb-edit="${escapeHtml(eq.id)}">✎ 編輯</button>` : ''}
+                      <td class="no-print" style="padding:5px 7px;">
+                        <input type="date" class="form-control mono" style="width:116px;padding:2px 4px;font-size:0.73rem;" title="到貨日期" value="${escapeHtml(dl.deliveryDate)}" data-dl-date="${escapeHtml(eq.id)}" ${canLogDelivery ? '' : 'disabled'} />
+                      </td>
+                      <td class="no-print" style="padding:5px 7px;">
+                        <select class="select" data-dl-status="${escapeHtml(eq.id)}" style="padding:2px 4px;min-height:26px;font-size:0.72rem;" ${canLogDelivery ? '' : 'disabled'}>
+                          ${EQUIP_STATUS_OPTIONS.map((opt) => `<option value="${escapeHtml(opt)}" ${dl.status === opt ? 'selected' : ''}>${opt === '異常卡關' ? '🔴 ' : ''}${escapeHtml(opt)}</option>`).join('')}
+                        </select>
+                      </td>
+                      <td class="no-print" style="padding:5px 7px;">
+                        <div class="chips-row" style="gap:3px;">
+                          <button type="button" class="btn btn-sm btn-primary" style="min-height:26px;padding:2px 6px;font-size:0.7rem;" data-kb-check="${escapeHtml(eq.id)}">✅ 自檢</button>
+                          <button type="button" class="btn btn-sm" style="min-height:26px;padding:2px 6px;font-size:0.7rem;" data-kb-detail="${escapeHtml(eq.id)}">📍 明細</button>
+                          <button type="button" class="btn btn-sm ${dl.status === '異常卡關' ? 'btn-danger' : ''}" style="min-height:26px;padding:2px 6px;font-size:0.7rem;" data-dl-issue="${escapeHtml(eq.id)}">🚨</button>
+                          ${isAdmin ? `<button type="button" class="btn btn-sm" style="min-height:26px;padding:2px 6px;font-size:0.7rem;" data-kb-edit="${escapeHtml(eq.id)}">✎</button>` : ''}
                         </div>
                       </td>
                     </tr>
                   `;
-                }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
+                }).join('') : `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">此樓層與系統組合下尚無符合項目</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -692,15 +716,31 @@ export function renderSpecs(container, state) {
     });
 
     document.getElementById('btn-kb-sync-sheet')?.addEventListener('click', async () => {
-      toast('正在將成本數量 Check List 進度同步寫入試算表...', 'info', 2500);
-      const res = await postToGas({
+      toast('正在與雲端試算表雙向同步...', 'info', 2200);
+      const localLogs = getState().deliveryLogs || {};
+      let res = await postToGas({
         action: 'syncDeliveryAll',
-        deliveryLogs: getState().deliveryLogs || {}
+        deliveryLogs: localLogs
       }, { queueOnFailure: false });
-      if (res.ok) {
-        toast('✅ 已同步寫入試算表「設備進貨CheckList」！', 'success', 3500);
+      if (!res.ok) {
+        const entries = Object.entries(localLogs);
+        let okCnt = 0;
+        for (const [id, rec] of entries) {
+          const r = await postToGas({
+            action: 'saveRecord',
+            sheetName: '設備進貨CheckList',
+            record: { id, ...rec }
+          }, { queueOnFailure: false });
+          if (r.ok) okCnt += 1;
+        }
+        if (okCnt === entries.length && entries.length > 0) res = { ok: true };
+      }
+      const pull = await syncFromCloud({ nocache: true });
+      renderKbResults();
+      if (res.ok || pull.ok) {
+        toast('✅ 雲端同步完成！', 'success', 2800);
       } else {
-        toast('試算表 Apps Script 尚未更新，可先點「匯出清冊 (.xlsx)」下載。', 'warning', 4200);
+        toast('⚠️ 雲端連線異常，已保留本機儲存紀錄，可先匯出 Excel 備份。', 'warning', 3800);
       }
     });
 

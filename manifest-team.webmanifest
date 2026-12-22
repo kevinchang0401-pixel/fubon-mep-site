@@ -1,0 +1,27 @@
+{
+  "name": "YKE 工程助理｜洋基工程 EPC 統包＆台北富邦 Y2225701",
+  "short_name": "YKE工程助理",
+  "id": "./team.html",
+  "description": "洋基工程股份有限公司 YKE ARK 專案戰術平台（團隊完整版）— 整合裝修介面控管表、照片牆、會議待辦追蹤、圖面規範、設備 Check List、試壓與報表寄送",
+  "start_url": "./team.html#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0b151e",
+  "background_color": "#f3f6f8",
+  "lang": "zh-Hant-TW",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

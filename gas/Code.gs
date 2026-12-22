@@ -391,7 +391,8 @@ function doGet(e) {
       recipients: recipients,
       mailLogs: mailLogs,
       cableProgress: readCableProgress_(ss),
-      pipePressureGrid: readPipePressureGrid_(ss)
+      pipePressureGrid: readPipePressureGrid_(ss),
+      deliveryLogs: readDeliveryLogs_(ss)
     };
 
     const jsonStr = JSON.stringify(result);
@@ -2791,6 +2792,34 @@ function upsertDeliveryRow_(ss, rec, actor) {
   }
   sh.appendRow(rowArr);
   return { ok: true, id: rec.id, inserted: true };
+}
+
+function readDeliveryLogs_(ss) {
+  const sh = ss.getSheetByName('設備進貨CheckList');
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(12, sh.getLastColumn())).getValues();
+  rows.forEach((r) => {
+    const id = String(r[0] || '').trim();
+    if (!id) return;
+    let floorDone = {};
+    try { floorDone = r[9] ? JSON.parse(String(r[9])) : {}; } catch (e) {}
+    out[id] = {
+      id: id,
+      system: String(r[1] || ''),
+      subSystem: String(r[2] || ''),
+      name: String(r[3] || ''),
+      status: String(r[4] || '未進貨'),
+      checked: Boolean(r[5]),
+      deliveredQty: Number(r[6] || 0),
+      plannedDate: String(r[7] || ''),
+      deliveryDate: String(r[8] || ''),
+      floorDone: floorDone,
+      updatedAt: String(r[10] || ''),
+      updatedBy: String(r[11] || '')
+    };
+  });
+  return out;
 }
 
 function syncDeliverySheet_(ss, deliveryLogs, actor) {

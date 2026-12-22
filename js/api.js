@@ -323,8 +323,17 @@ export async function syncFromCloud({ nocache = false } = {}) {
       if (data.cableProgress && typeof data.cableProgress === 'object') {
         next.cableProgress = { ...(prev.cableProgress || {}), ...data.cableProgress };
       }
-      if (data.deliveryLogs && typeof data.deliveryLogs === 'object') {
-        next.deliveryLogs = { ...(prev.deliveryLogs || {}), ...data.deliveryLogs };
+      const cloudDeliv = (data.deliveryLogs && typeof data.deliveryLogs === 'object') ? { ...data.deliveryLogs } : {};
+      const pendingDeliv = {};
+      dedupedQ.forEach((item) => {
+        if (item?.payload?.action === 'updateDeliveryLog' && item.payload.record?.id) {
+          pendingDeliv[item.payload.record.id] = item.payload.record;
+        } else if (item?.payload?.action === 'saveRecord' && item?.payload?.sheetName === '設備進貨CheckList' && item.payload.record?.id) {
+          pendingDeliv[item.payload.record.id] = item.payload.record;
+        }
+      });
+      if (Object.keys(cloudDeliv).length || Object.keys(pendingDeliv).length) {
+        next.deliveryLogs = { ...(prev.deliveryLogs || {}), ...cloudDeliv, ...pendingDeliv };
       }
       const cloudPipeGrid = (data.pipePressureGrid && typeof data.pipePressureGrid === 'object')
         ? { ...data.pipePressureGrid }
