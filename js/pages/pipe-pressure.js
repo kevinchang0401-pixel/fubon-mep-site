@@ -13,16 +13,21 @@ export const PIPE_PRESSURE_FLOORS = [
 ];
 
 export const PIPE_PRESSURE_STATUSES = [
-  { label: '未試壓', pct: 0, bg: '#ffffff', fg: '#64748b', light: 'gray' },
-  { label: '配管準備中', pct: 25, bg: '#fef3c7', fg: '#92400e', light: 'amber' },
-  { label: '分段試壓中', pct: 50, bg: '#fde68a', fg: '#92400e', light: 'amber' },
-  { label: '自主試壓合格', pct: 80, bg: '#a7f3d0', fg: '#065f46', light: 'green' },
-  { label: '監造/業主會驗合格', pct: 100, bg: '#34d399', fg: '#064e3b', light: 'green' },
-  { label: '異常/洩壓失敗', pct: 0, bg: '#fee2e2', fg: '#991b1b', light: 'red' }
+  { label: '未完成', pct: 0, bg: '#ffffff', fg: '#64748b', light: 'gray' },
+  { label: '試壓完成', pct: 100, bg: '#dcfce7', fg: '#166534', light: 'green' },
+  { label: '有缺失', pct: 0, bg: '#fee2e2', fg: '#991b1b', light: 'red' }
 ];
 
+function normalizePipeStatus(statusLabel) {
+  const s = String(statusLabel || '').trim();
+  if (s === '試壓完成' || s === '自主試壓合格' || s === '監造/業主會驗合格') return '試壓完成';
+  if (s === '有缺失' || s === '異常/洩壓失敗') return '有缺失';
+  return '未完成';
+}
+
 function getStatusMeta(statusLabel) {
-  return PIPE_PRESSURE_STATUSES.find((s) => s.label === statusLabel) || PIPE_PRESSURE_STATUSES[0];
+  const norm = normalizePipeStatus(statusLabel);
+  return PIPE_PRESSURE_STATUSES.find((s) => s.label === norm) || PIPE_PRESSURE_STATUSES[0];
 }
 
 export function renderPipePressureTab(hostEl, state, onRerender) {
@@ -31,11 +36,12 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
 
   const getCell = (fl, sys) => {
     const rec = grid[`${fl}|${sys}`];
-    if (!rec) return { status: '未試壓', pct: 0, pressure: '', date: '', note: '', issueNote: '', issueImpact: '', light: 'gray' };
-    const meta = getStatusMeta(rec.status);
+    if (!rec) return { status: '未完成', pct: 0, pressure: '', date: '', note: '', issueNote: '', issueImpact: '', light: 'gray' };
+    const status = normalizePipeStatus(rec.status);
+    const meta = getStatusMeta(status);
     return {
-      status: rec.status || '未試壓',
-      pct: rec.pct !== undefined ? Number(rec.pct) : meta.pct,
+      status,
+      pct: meta.pct,
       pressure: rec.pressure || '',
       date: rec.date || '',
       note: rec.note || '',
@@ -166,7 +172,7 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
             左側為樓層、上方為 5 大管路系統（空調水／消防／消防灑水／給水／排水）；點擊任一格即可修正狀態、登記紅燈異常說明與對策，並同步試算表。
           </div>
           <div style="font-size:0.72rem;color:var(--brand-navy);font-weight:700;margin-top:4px;">
-            流程步驟：未試壓 → 管路施工 → 試壓中 → 缺失改善 → 查驗完成
+            試壓狀態：未完成 → 試壓完成（如有異常請選「有缺失」）
           </div>
         </div>
         <div class="chips-row no-print">
@@ -176,10 +182,9 @@ export function renderPipePressureTab(hostEl, state, onRerender) {
       </div>
       <div class="card-body" style="padding:8px 14px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
         <div class="chips-row" style="gap:6px;">
-          <span class="pill pill-green mono">🟢 合格/正常 ${lightCounts.green}</span>
-          <span class="pill pill-amber mono">🟡 準備/試壓中 ${lightCounts.amber}</span>
-          <span class="pill pill-red mono">🔴 異常 ${lightCounts.red}</span>
-          <span class="pill pill-gray mono">⚪ 未試壓 ${lightCounts.gray}</span>
+          <span class="pill pill-green mono">🟢 試壓完成 ${lightCounts.green}</span>
+          <span class="pill pill-red mono">🔴 有缺失 ${lightCounts.red}</span>
+          <span class="pill pill-gray mono">⚪ 未完成 ${lightCounts.gray}</span>
         </div>
         <div class="chips-row" style="gap:5px;">
           ${PIPE_PRESSURE_STATUSES.map((st) => `
