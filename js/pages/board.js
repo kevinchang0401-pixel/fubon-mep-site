@@ -1801,8 +1801,29 @@ function openBatchPhotoAiModal(container, state) {
       for (let i = 0; i < files.length; i += 1) {
         const f = files[i];
         if (prog) prog.textContent = `⏳ 正在裁切與辨識第 ${i + 1} / ${files.length} 張：${f.name}...`;
+        let fullBase64 = '';
+        let crop = null;
         try {
-          const { fullBase64, crop } = await prepareBatchPhoto(f);
+          const prep = await prepareBatchPhoto(f);
+          fullBase64 = prep.fullBase64;
+          crop = prep.crop;
+        } catch (prepErr) {
+          results.push({
+            fileName: f.name,
+            fullBase64: '',
+            cropDataUrl: '',
+            parsed: null,
+            match: { status: 'failed', reason: `圖片壓縮失敗：${prepErr.message || '無法讀取'}`, candidates: [] },
+            selectedKey: '',
+            checked: false,
+            inputTokens: 0,
+            outputTokens: 0,
+            twd: 0,
+            error: prepErr.message || '圖片壓縮失敗'
+          });
+          continue;
+        }
+        try {
           const ocr = await recognizeWatermarkViaGasProxy(crop, {
             operator,
             modelId,
@@ -1826,10 +1847,10 @@ function openBatchPhotoAiModal(container, state) {
         } catch (err) {
           results.push({
             fileName: f.name,
-            fullBase64: '',
-            cropDataUrl: '',
+            fullBase64,
+            cropDataUrl: crop.dataUrl,
             parsed: null,
-            match: { status: 'failed', reason: err.message || '辨識失敗', candidates: [] },
+            match: { status: 'failed', reason: err.message || '辨識失敗（可直接下拉選擇樓層區域上傳）', candidates: [] },
             selectedKey: '',
             checked: false,
             inputTokens: 0,
