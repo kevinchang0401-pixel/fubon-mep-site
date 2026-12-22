@@ -1,7 +1,7 @@
-import { PROJECT, getStatusLight } from '../config.js';
+import { PROJECT, getStatusLight, getBoardStepIndex, getAreaStatusOptions } from '../config.js';
 import { getTemplateMeta, templateIncludes } from '../templates.js';
 import { SPEC_REFERENCE } from '../seed-data.js';
-import { computeBillingSummary } from '../billing-engine.js';
+import { computeBillingSummary, computeSystemDeliveryStats } from '../billing-engine.js';
 import { getMergedCableItems, computeCableFloorMatrix, computeCableStageStats } from '../cable-engine.js';
 import { isBlockerClosed } from './blockers.js';
 import { openBoardCableList } from './board.js';
@@ -134,6 +134,18 @@ export function renderHome(container, state) {
   const floorKbCount = (state.floorEquipment || []).length;
 
   const billingSummary = computeBillingSummary(state.billing);
+  const deliveryStats = computeSystemDeliveryStats(state.floorEquipment || [], state.deliveryLogs || {});
+  const boardPctSum = (state.boardRows || []).reduce((acc, r) => {
+    const opts = getAreaStatusOptions(r['區域'] || '');
+    const idx = getBoardStepIndex(r['目前現況'], r['區域'] || '');
+    if (idx < 0 || !opts.length) return acc;
+    return acc + (((idx + 1) / opts.length) * 100);
+  }, 0);
+  const constructionPct = state.boardRows.length ? Number((boardPctSum / state.boardRows.length).toFixed(1)) : 0;
+  const inspectedBoardCount = (state.boardRows || []).filter((r) => /查驗完成|已完工|移交匯僑|天花板/.test(r['目前現況'] || '')).length;
+  const pipeVals = Object.values(state.pipePressureGrid || {});
+  const pipeDoneCount = pipeVals.filter((v) => v === '試壓完成' || (v && v.status === '試壓完成')).length;
+  const selfChecksDoneCount = (state.selfChecks || []).length;
   const trend14Days = get14DayLaborChartData(state);
   const latestTrend = trend14Days[trend14Days.length - 1] || null;
   const avg14Days = trend14Days.length
@@ -278,6 +290,44 @@ export function renderHome(container, state) {
         <a href="#/diary?tab=matrix" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(0,184,148,0.45);">📈 廠商出工矩陣</a>
         <a href="#/assistant" class="btn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">🤖 問助理</a>
       </div>
+    </section>
+
+    <section id="home-three-core-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
+      <a href="#/billing" class="card" style="text-decoration:none;color:inherit;border-top:4px solid #d97706;padding:12px 14px;display:block;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="font-size:0.84rem;font-weight:800;color:var(--brand-navy);">💰 計價比例</span>
+          <span class="pill pill-amber mono">${escapeHtml(billingSummary.periodLabel.split(' ')[1] || '31')}期</span>
+        </div>
+        <div class="mono" style="font-size:1.65rem;font-weight:900;color:#d97706;margin:4px 0 6px;">${(Number(billingSummary.prevPct || 0) + Number(billingSummary.currentPct || 0)).toFixed(2)}%</div>
+        <div style="height:6px;background:#fef3c7;border-radius:99px;overflow:hidden;margin-bottom:6px;">
+          <div style="height:100%;width:${Math.min(100, Number(billingSummary.prevPct || 0) + Number(billingSummary.currentPct || 0))}%;background:#d97706;border-radius:99px;"></div>
+        </div>
+        <div class="muted" style="font-size:0.76rem;">上期 ${Number(billingSummary.prevPct || 0).toFixed(2)}% ＋ 本期 ${Number(billingSummary.currentPct || 0).toFixed(2)}%</div>
+      </a>
+
+      <a href="#/specs" class="card" style="text-decoration:none;color:inherit;border-top:4px solid #0284c7;padding:12px 14px;display:block;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="font-size:0.84rem;font-weight:800;color:var(--brand-navy);">📦 實際到貨進度</span>
+          <span class="pill pill-blue mono">${deliveryStats.deliveredItemCount}/${deliveryStats.totalItemCount} 項</span>
+        </div>
+        <div class="mono" style="font-size:1.65rem;font-weight:900;color:#0284c7;margin:4px 0 6px;">${deliveryStats.overallPct.toFixed(2)}%</div>
+        <div style="height:6px;background:#e0f2fe;border-radius:99px;overflow:hidden;margin-bottom:6px;">
+          <div style="height:100%;width:${Math.min(100, deliveryStats.overallPct)}%;background:#0284c7;border-radius:99px;"></div>
+        </div>
+        <div class="muted" style="font-size:0.76rem;">依 100R2 成本數量累計到貨（已到 ${deliveryStats.deliveredItemCount} 項）</div>
+      </a>
+
+      <a href="#/board" class="card" style="text-decoration:none;color:inherit;border-top:4px solid #059669;padding:12px 14px;display:block;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="font-size:0.84rem;font-weight:800;color:var(--brand-navy);">🏗️ 施工查驗進度</span>
+          <span class="pill pill-green mono">查驗 ${inspectedBoardCount} 區</span>
+        </div>
+        <div class="mono" style="font-size:1.65rem;font-weight:900;color:#059669;margin:4px 0 6px;">${constructionPct.toFixed(1)}%</div>
+        <div style="height:6px;background:#dcfce7;border-radius:99px;overflow:hidden;margin-bottom:6px;">
+          <div style="height:100%;width:${Math.min(100, constructionPct)}%;background:#059669;border-radius:99px;"></div>
+        </div>
+        <div class="muted" style="font-size:0.76rem;">裝修步驟平均 ｜ 試壓完成 ${pipeDoneCount} 區 ｜ 自檢 ${selfChecksDoneCount} 份</div>
+      </a>
     </section>
 
     <section class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:12px;">
