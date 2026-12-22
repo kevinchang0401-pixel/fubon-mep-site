@@ -2,7 +2,10 @@ import { escapeHtml, toast, openModal, closeModal } from '../utils.js';
 
 export const MIR_ATTACHMENTS = [
   '自主檢查表',
+  '自主檢查照片',
+  '查驗照片',
   '材料/設備送審核可文件',
+  '出貨單／銷貨單',
   '自主檢查缺失改善紀錄',
   '本項材料/設備證明文件',
   '其他'
@@ -20,10 +23,67 @@ function fmtRocDate(iso) {
   return `${m[1]}.${m[2]}.${m[3]}`;
 }
 
+export async function convertPdfOrImagesToEntries(files, defaultCaption = '附件') {
+  const out = [];
+  for (const file of Array.from(files || [])) {
+    if (!file) continue;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf) {
+      if (!window.pdfjsLib) {
+        toast('PDF 解析元件尚未載入，請確認網路連線後重試（或改上傳圖片）', 'warn', 3500);
+        continue;
+      }
+      if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+      const buf = await file.arrayBuffer();
+      const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const limit = Math.min(pdf.numPages, 12);
+      let detectedText = '';
+      for (let p = 1; p <= limit; p += 1) {
+        const page = await pdf.getPage(p);
+        if (p === 1) {
+          try {
+            const tc = await page.getTextContent();
+            detectedText = tc.items.map((it) => it.str).join(' ');
+          } catch {}
+        }
+        const vp = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(vp.width);
+        canvas.height = Math.round(vp.height);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        const src = canvas.toDataURL('image/jpeg', 0.82);
+        out.push({
+          src,
+          caption: `${file.name.replace(/\.pdf$/i, '')} (第 ${p}/${pdf.numPages} 頁)`,
+          detectedText: p === 1 ? detectedText : ''
+        });
+      }
+    } else if (file.type.startsWith('image/')) {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      out.push({
+        src: dataUrl,
+        caption: file.name.replace(/\.[^.]+$/, '') || defaultCaption,
+        detectedText: ''
+      });
+    }
+  }
+  return out;
+}
+
 export function buildMirLineSummary(rec) {
   const items = rec.items || [];
   const fails = items.filter((i) => i.result === '✗');
   const passes = items.filter((i) => i.result === '✓');
+  const subCnt = (rec.submittalDocs || []).length;
+  const delCnt = (rec.deliveryDocs || []).length;
+  const inspCnt = (rec.inspectPhotos || []).length;
   const lines = [
     `【YKE 材料/設備查驗及自主檢查表】`,
     `文件編號：${rec.mirDocNo || rec.code || '-'}`,
@@ -33,6 +93,7 @@ export function buildMirLineSummary(rec) {
     `檢查時機：${(rec.stage || []).join('、')}`,
     `進場數量：${rec.entryQty || '詳附件'}`,
     `判定結果：${fails.length ? `有缺失 (${fails.length}項)` : '合格'}（✓ ${passes.length} / ✗ ${fails.length}）`,
+    `檢附檔案：送審核可 ${subCnt} 頁｜出貨單 ${delCnt} 頁｜查驗照 ${inspCnt} 張`,
     `線上簽名：檢查員 ${rec.inspector || '-'} ${rec.inspectorSig ? '(已簽)' : '(未簽)'}｜主任 ${rec.reviewer || '-'} ${rec.reviewerSig ? '(已簽)' : '(未簽)'}`
   ];
   if (fails.length) {
@@ -49,20 +110,34 @@ export function buildMirLineSummary(rec) {
 
 export function buildMirPrintableHtml(rec) {
   const attSet = new Set(Array.isArray(rec.attachments) && rec.attachments.length ? rec.attachments : ['自主檢查表', '材料/設備送審核可文件']);
+  if ((rec.extraPhotos || []).length) attSet.add('自主檢查照片');
+  if ((rec.inspectPhotos || []).length) attSet.add('查驗照片');
+  if ((rec.submittalDocs || []).length) attSet.add('材料/設備送審核可文件');
+  if ((rec.deliveryDocs || []).length) attSet.add('出貨單／銷貨單');
+  if ((rec.otherDocs || []).length) attSet.add('其他');
+
   const resText = rec.mirResult || MIR_RESULTS[0];
   const items = rec.items || [];
-  const allPhotos = [];
+  const allSelfPhotos = [];
   items.forEach((it, idx) => {
-    if (it.photo) allPhotos.push({ src: it.photo, caption: `${idx + 1}. ${it.text}` });
+    if (it.photo) allSelfPhotos.push({ src: it.photo, caption: `${idx + 1}. ${it.text}` });
   });
   (rec.extraPhotos || []).forEach((p) => {
-    if (p && p.src) allPhotos.push({ src: p.src, caption: p.caption || '自主檢查照片' });
+    if (p && p.src) allSelfPhotos.push({ src: p.src, caption: p.caption || '自主檢查照片' });
   });
 
-  const photoPages = [];
-  for (let i = 0; i < allPhotos.length; i += 6) {
-    photoPages.push(allPhotos.slice(i, i + 6));
-  }
+  const chunk6 = (arr) => {
+    const pages = [];
+    for (let i = 0; i < arr.length; i += 6) pages.push(arr.slice(i, i + 6));
+    return pages;
+  };
+  const selfPhotoPages = chunk6(allSelfPhotos);
+  const inspectPhotoPages = chunk6(rec.inspectPhotos || []);
+  const fullDocPages = [
+    ...(rec.submittalDocs || []).map((d) => ({ ...d, section: '送審核可文件' })),
+    ...(rec.deliveryDocs || []).map((d) => ({ ...d, section: '出貨單／銷貨單／證明文件' })),
+    ...(rec.otherDocs || []).map((d) => ({ ...d, section: '其他檢附文件' }))
+  ];
 
   const pageCss = `
     * { box-sizing: border-box; }
@@ -83,6 +158,7 @@ export function buildMirPrintableHtml(rec) {
     .photo-box { width: 100%; height: 55mm; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #fafafa; }
     .photo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
     .photo-cap { font-size: 11px; margin-top: 3px; border-top: 1px solid #ccc; padding-top: 2px; text-align: left; }
+    .doc-full-img { width: 100%; max-height: 245mm; object-fit: contain; border: 1px solid #cbd5e1; display: block; margin: 0 auto; }
     @media print {
       .toolbar { display: none !important; }
       .a4-page { margin: 0; padding: 10mm 12mm; width: auto; min-height: auto; }
@@ -236,7 +312,7 @@ export function buildMirPrintableHtml(rec) {
     </section>
   `;
 
-  const photoPagesHtml = photoPages.map((group, pIdx) => {
+  const renderPhotoPages = (pages, headingTitle) => pages.map((group, pIdx) => {
     const padded = [...group];
     while (padded.length < 6) padded.push(null);
     const rowsHtml = [0, 2, 4].map((start) => `
@@ -255,7 +331,7 @@ export function buildMirPrintableHtml(rec) {
     return `
       <section class="a4-page">
         <h1>達欣工程股份有限公司</h1>
-        <h2>自主檢查照片（第 ${pIdx + 1} 頁）</h2>
+        <h2>${escapeHtml(headingTitle)}（第 ${pIdx + 1} 頁）</h2>
         <div class="hdr-line">
           <div class="hdr-item"><strong>工程名稱：</strong>富邦產險總部大樓總包工程</div>
           <div class="hdr-item"><strong>編　　號：</strong>${escapeHtml(rec.mirDocNo || rec.code || '')}</div>
@@ -269,14 +345,28 @@ export function buildMirPrintableHtml(rec) {
     `;
   }).join('');
 
+  const fullDocsHtml = fullDocPages.map((d, idx) => `
+    <section class="a4-page">
+      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px;border-bottom:1px solid #000;padding-bottom:3px;">
+        <strong>${escapeHtml(d.section)} — ${escapeHtml(d.caption || `附件 ${idx + 1}`)}</strong>
+        <span>${escapeHtml(rec.mirDocNo || rec.code || '')}</span>
+      </div>
+      <img class="doc-full-img" src="${d.src}" alt="${escapeHtml(d.caption)}" />
+    </section>
+  `).join('');
+
+  const totalPages = 2 + selfPhotoPages.length + inspectPhotoPages.length + fullDocPages.length;
+
   return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>${escapeHtml(rec.mirDocNo || rec.code)}_${escapeHtml(rec.title)}</title><style>${pageCss}</style></head><body>
     <div class="toolbar">
-      <span>📄 ${escapeHtml(rec.mirDocNo || rec.code)} — ${escapeHtml(rec.title)}（共 ${2 + photoPages.length} 頁）</span>
+      <span>📄 ${escapeHtml(rec.mirDocNo || rec.code)} — ${escapeHtml(rec.title)}（共 ${totalPages} 頁）</span>
       <button onclick="window.print()">🖨 儲存 PDF / 列印 A4</button>
     </div>
     ${page1Html}
     ${page2Html}
-    ${photoPagesHtml}
+    ${renderPhotoPages(selfPhotoPages, '自主檢查照片')}
+    ${renderPhotoPages(inspectPhotoPages, '查驗照片')}
+    ${fullDocsHtml}
   </body></html>`;
 }
 
@@ -287,10 +377,9 @@ export function openMirPdfPreview(rec) {
     w.document.open();
     w.document.write(html);
     w.document.close();
-    toast('已開啟「MIR + 自主檢查表 + 6格照片」A4 列印／另存 PDF 視窗', 'success');
+    toast('已開啟「MIR + 自主檢查表 + 照片與附件」A4 列印／另存 PDF 視窗', 'success');
     return;
   }
-  // Fallback if popup blocked
   openModal({
     title: '📄 MIR + 自主檢查表預覽（另存 PDF）',
     maxWidth: '900px',
@@ -301,9 +390,7 @@ export function openMirPdfPreview(rec) {
     `,
     onMount: () => {
       const fr = document.getElementById('mir-pdf-frame');
-      if (fr) {
-        fr.srcdoc = html;
-      }
+      if (fr) fr.srcdoc = html;
       document.getElementById('btn-mir-frame-close')?.addEventListener('click', closeModal);
       document.getElementById('btn-mir-frame-print')?.addEventListener('click', () => {
         fr?.contentWindow?.focus();

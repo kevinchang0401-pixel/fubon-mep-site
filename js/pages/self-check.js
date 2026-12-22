@@ -7,7 +7,7 @@ import {
   escapeHtml, toast, todayIso, nowTimestamp, compressImageFile, initSignaturePad, openModal, closeModal, copyText
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
-import { MIR_ATTACHMENTS, MIR_RESULTS, buildMirLineSummary, openMirPdfPreview } from './mir-pdf.js';
+import { MIR_ATTACHMENTS, MIR_RESULTS, buildMirLineSummary, openMirPdfPreview, convertPdfOrImagesToEntries } from './mir-pdf.js';
 
 const CHECK_STAGES = ['進料檢查', '施工完成', '運轉測試'];
 
@@ -79,6 +79,10 @@ function startFillFromTemplate(tpl, state) {
     mirResult: MIR_RESULTS[0],
     defectNote: '',
     extraPhotos: [],
+    inspectPhotos: [],
+    submittalDocs: [],
+    deliveryDocs: [],
+    otherDocs: [],
     stage: ['施工完成'],
     createdBy: state.settings.userName || '現場品管人員',
     boundSpecName: '',
@@ -352,6 +356,43 @@ export function renderSelfCheck(container, state) {
             ` : '<div style="font-size:0.76rem;color:var(--text-muted);">尚未新增額外照片（各檢查項目內附的照片也會自動合併列印至 6 格照片頁）。</div>'}
           </div>
 
+          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc;" class="no-print">
+            <div style="font-weight:800;font-size:0.84rem;color:var(--brand-navy);margin-bottom:8px;">
+              📥 檢附文件與查驗照片（支援直接匯入 PDF 檔自動拆頁、或上傳圖片合併產出完整 MIR PDF）
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+              ${[
+                { key: 'inspectPhotos', title: '🔍 查驗照片 (6格排版)', accept: 'image/*', btn: '＋ 上傳查驗照片' },
+                { key: 'submittalDocs', title: '📑 送審核可文件 (PDF/圖)', accept: 'application/pdf,image/*', btn: '📥 匯入 PDF / 圖片' },
+                { key: 'deliveryDocs', title: '🧾 出貨單／銷貨單 (PDF/圖)', accept: 'application/pdf,image/*', btn: '📥 匯入 PDF / 圖片' },
+                { key: 'otherDocs', title: '📎 其他證明文件 (PDF/圖)', accept: 'application/pdf,image/*', btn: '📥 匯入 PDF / 圖片' }
+              ].map((cat) => {
+                const list = rec[cat.key] || [];
+                return `
+                  <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                      <strong style="font-size:0.78rem;">${cat.title} (${list.length})</strong>
+                      <label class="btn btn-sm btn-navy" style="cursor:pointer;min-height:26px;padding:2px 8px;font-size:0.72rem;">
+                        ${cat.btn}
+                        <input type="file" accept="${cat.accept}" multiple class="hidden" data-att-upload="${cat.key}" />
+                      </label>
+                    </div>
+                    ${list.length ? `
+                      <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto;">
+                        ${list.map((d, i) => `
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:0.72rem;background:#f1f5f9;padding:3px 6px;border-radius:4px;">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.caption || `附件 ${i + 1}`)}</span>
+                            <button type="button" class="btn btn-sm btn-ghost" style="color:var(--status-red);min-height:20px;padding:0 5px;font-size:0.7rem;" data-att-del="${cat.key}:${i}">✕</button>
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : '<div style="font-size:0.72rem;color:var(--text-muted);">尚未附檔（可選 PDF 自動轉頁匯入）</div>'}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">
             <div class="field">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -523,6 +564,38 @@ export function renderSelfCheck(container, state) {
         syncForm();
         const i = Number(b.dataset.epDel);
         rec.extraPhotos = (rec.extraPhotos || []).filter((_, idx) => idx !== i);
+        renderSelfCheck(container, getState());
+      });
+    });
+
+    container.querySelectorAll('[data-att-upload]').forEach((inp) => {
+      inp.addEventListener('change', async (e) => {
+        syncForm();
+        const key = inp.dataset.attUpload;
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        toast('正在處理並匯入檔案（PDF 將自動拆頁）...', 'info', 2500);
+        const entries = await convertPdfOrImagesToEntries(files, key);
+        if (entries.length) {
+          rec[key] = [...(rec[key] || []), ...entries];
+          const firstTxt = entries.find((x) => x.detectedText)?.detectedText || '';
+          if (firstTxt) {
+            const mirM = firstTxt.match(/MIR-[A-Z0-9\-]+/i);
+            const srM = firstTxt.match(/SR-[A-Z0-9\-]+/i);
+            if (mirM && (!rec.mirDocNo || rec.mirDocNo.startsWith('MIR-YKE-YKE'))) rec.mirDocNo = mirM[0];
+            if (srM && !rec.specRefBasis) rec.specRefBasis = srM[0];
+          }
+          toast(`✅ 已成功匯入 ${entries.length} 頁／張附件！`, 'success');
+          renderSelfCheck(container, getState());
+        }
+      });
+    });
+    container.querySelectorAll('[data-att-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        syncForm();
+        const [key, idxStr] = b.dataset.attDel.split(':');
+        const idx = Number(idxStr);
+        rec[key] = (rec[key] || []).filter((_, i) => i !== idx);
         renderSelfCheck(container, getState());
       });
     });
