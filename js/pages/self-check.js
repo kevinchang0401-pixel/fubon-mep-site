@@ -4,9 +4,10 @@ import { getSystemMeta, BOARD_FLOORS } from '../config.js';
 import { getState, saveState } from '../storage.js';
 import { postToGas } from '../api.js';
 import {
-  escapeHtml, toast, todayIso, nowTimestamp, compressImageFile, initSignaturePad, openModal, closeModal
+  escapeHtml, toast, todayIso, nowTimestamp, compressImageFile, initSignaturePad, openModal, closeModal, copyText
 } from '../utils.js';
 import { openEmailDispatchModal } from './reports.js';
+import { MIR_ATTACHMENTS, MIR_RESULTS, buildMirLineSummary, openMirPdfPreview } from './mir-pdf.js';
 
 const CHECK_STAGES = ['進料檢查', '施工完成', '運轉測試'];
 
@@ -70,6 +71,14 @@ function startFillFromTemplate(tpl, state) {
     vendor: '',
     subVendor: '洋基工程',
     date: todayIso(),
+    entryDate: todayIso(),
+    mirDocNo: `MIR-YKE-${tpl.code || '001'}`,
+    specRefBasis: tpl.specRef || '',
+    entryQty: '詳附件',
+    attachments: ['自主檢查表', '材料/設備送審核可文件'],
+    mirResult: MIR_RESULTS[0],
+    defectNote: '',
+    extraPhotos: [],
     stage: ['施工完成'],
     createdBy: state.settings.userName || '現場品管人員',
     boundSpecName: '',
@@ -192,8 +201,9 @@ export function renderSelfCheck(container, state) {
             ${ui.editingIsNew
               ? `<button type="button" class="btn btn-sm btn-danger" id="btn-sc-discard">🗑 放棄誤開</button>`
               : (allowDelete ? `<button type="button" class="btn btn-sm btn-danger" id="btn-sc-del-rec">🗑 刪除此紀錄</button>` : '')}
-            <button type="button" class="btn btn-sm" id="btn-sc-print">🖨 列印 A4</button>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-sc-email">📧 寄出</button>
+            <button type="button" class="btn btn-sm btn-navy" id="btn-sc-mir-pdf">📄 產出 PDF (MIR+自檢表)</button>
+            <button type="button" class="btn btn-sm btn-success" id="btn-sc-line">💬 傳送 LINE</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-sc-email">📧 Mail 寄出</button>
           </div>
         </div>
 
@@ -210,6 +220,32 @@ export function renderSelfCheck(container, state) {
                 </select>
                 <button type="button" class="btn btn-sm btn-navy" id="btn-sc-bind-spec">＋ 帶入標準</button>
               </div>
+            </div>
+          </div>
+
+          <div style="padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;">
+            <div style="font-weight:800;font-size:0.84rem;color:var(--brand-navy);margin-bottom:8px;">📄 達欣／洋基 材料設備查驗申請單（MIR 表頭資料）</div>
+            <div class="form-grid" style="gap:8px;">
+              <div class="field"><label for="sc-mir-docno">文件編號 (MIR No.)</label><input id="sc-mir-docno" class="input mono" value="${escapeHtml(rec.mirDocNo || `MIR-YKE-${rec.code || '001'}`)}" placeholder="例：MIR-YKE-M-036" /></div>
+              <div class="field"><label for="sc-spec-basis">依據 (送審核可編號)</label><input id="sc-spec-basis" class="input mono" value="${escapeHtml(rec.specRefBasis || '')}" placeholder="例：SR-16000-M-030" /></div>
+              <div class="field"><label for="sc-entry-qty">進場／檢查數量</label><input id="sc-entry-qty" class="input" value="${escapeHtml(rec.entryQty || '詳附件')}" placeholder="例：詳附件 / 18&quot; 6支..." /></div>
+              <div class="field">
+                <label for="sc-mir-result">查驗試驗結果</label>
+                <select id="sc-mir-result" class="select">
+                  ${MIR_RESULTS.map((r) => `<option value="${escapeHtml(r)}" ${(rec.mirResult || MIR_RESULTS[0]) === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;font-size:0.78rem;align-items:center;">
+              <strong style="color:var(--text-secondary);">檢附資料：</strong>
+              ${MIR_ATTACHMENTS.map((a) => {
+                const chk = (rec.attachments || ['自主檢查表', '材料/設備送審核可文件']).includes(a);
+                return `<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-sc-att="${escapeHtml(a)}" ${chk ? 'checked' : ''} /> ${escapeHtml(a)}</label>`;
+              }).join('')}
+            </div>
+            <div class="field" style="margin-top:8px;">
+              <label for="sc-defect-note">缺失說明／備註（同步列印於 MIR 與自檢表）</label>
+              <input id="sc-defect-note" class="input" value="${escapeHtml(rec.defectNote || '')}" placeholder="若無缺失可留空，有缺失請填寫說明..." />
             </div>
           </div>
 
@@ -295,10 +331,31 @@ export function renderSelfCheck(container, state) {
             }).join('')}
           </div>
 
+          <div style="padding:10px 12px;border:1px dashed var(--border-strong);border-radius:10px;background:#fff;" class="no-print">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <strong style="font-size:0.84rem;">📷 自主檢查照片（PDF 自動排版為 2×3 六格照片頁，目前已附 ${(rec.extraPhotos || []).length} 張）</strong>
+              <label class="btn btn-sm btn-navy" style="cursor:pointer;">
+                ＋ 拍照 / 新增自檢照片
+                <input type="file" accept="image/*" multiple class="hidden" id="sc-extra-photo-input" />
+              </label>
+            </div>
+            ${(rec.extraPhotos || []).length ? `
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;">
+                ${(rec.extraPhotos || []).map((ep, pIdx) => `
+                  <div style="border:1px solid var(--border);border-radius:8px;padding:6px;background:#f8fafc;">
+                    <img src="${escapeHtml(ep.src)}" alt="自檢照片" style="width:100%;height:96px;object-fit:cover;border-radius:4px;" />
+                    <input class="input" style="min-height:28px;font-size:0.75rem;margin-top:4px;" data-ep-cap="${pIdx}" value="${escapeHtml(ep.caption || '')}" placeholder="照片說明（如：遠照/近照）" />
+                    <button type="button" class="btn btn-sm btn-ghost" style="color:var(--status-red);width:100%;min-height:24px;font-size:0.72rem;margin-top:2px;" data-ep-del="${pIdx}">✕ 移除</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : '<div style="font-size:0.76rem;color:var(--text-muted);">尚未新增額外照片（各檢查項目內附的照片也會自動合併列印至 6 格照片頁）。</div>'}
+          </div>
+
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">
             <div class="field">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                <label for="sc-inspector">現場檢查人員簽名</label>
+                <label for="sc-inspector">現場檢查人員簽名 (YKE)</label>
                 <div class="chips-row no-print">
                   <button type="button" class="btn btn-sm" id="btn-undo-sig1" style="min-height:28px;padding:2px 9px;font-size:0.76rem;">↺ 一鍵復原</button>
                   <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-sig1" style="min-height:28px;padding:2px 8px;font-size:0.76rem;">🗑 清除重簽</button>
@@ -325,7 +382,11 @@ export function renderSelfCheck(container, state) {
               <input type="checkbox" id="sc-auto-ncr" ${rec.autoCreateNcr !== false ? 'checked' : ''} />
               若含不合格項目 (✗)，儲存時自動轉入「缺失改善 NCR」追蹤
             </label>
-            <button type="button" class="btn btn-primary" id="btn-sc-save">💾 儲存自主檢查表</button>
+            <div class="chips-row">
+              <button type="button" class="btn btn-navy" id="btn-sc-mir-pdf-btm">📄 產出 PDF</button>
+              <button type="button" class="btn btn-success" id="btn-sc-line-btm">💬 傳送 LINE</button>
+              <button type="button" class="btn btn-primary" id="btn-sc-save">💾 儲存自主檢查表</button>
+            </div>
           </div>
         </div>
       </div>
@@ -343,6 +404,13 @@ export function renderSelfCheck(container, state) {
       rec.location = document.getElementById('sc-location')?.value || '';
       rec.vendor = document.getElementById('sc-vendor')?.value || '';
       rec.date = document.getElementById('sc-date')?.value || todayIso();
+      rec.mirDocNo = document.getElementById('sc-mir-docno')?.value.trim() || rec.mirDocNo || '';
+      rec.specRefBasis = document.getElementById('sc-spec-basis')?.value.trim() || '';
+      rec.entryQty = document.getElementById('sc-entry-qty')?.value.trim() || '詳附件';
+      rec.mirResult = document.getElementById('sc-mir-result')?.value || MIR_RESULTS[0];
+      rec.defectNote = document.getElementById('sc-defect-note')?.value.trim() || '';
+      const checkedAtts = Array.from(document.querySelectorAll('[data-sc-att]:checked')).map((el) => el.dataset.scAtt);
+      if (checkedAtts.length) rec.attachments = checkedAtts;
       rec.inspector = document.getElementById('sc-inspector')?.value || '';
       rec.reviewer = document.getElementById('sc-reviewer')?.value || '';
       rec.autoCreateNcr = Boolean(document.getElementById('sc-auto-ncr')?.checked);
@@ -415,7 +483,49 @@ export function renderSelfCheck(container, state) {
     });
     document.getElementById('btn-sc-del-rec')?.addEventListener('click', () => confirmAndDeleteSelfCheck(container, rec));
 
-    document.getElementById('btn-sc-print')?.addEventListener('click', () => window.print());
+    const handleMirPdf = () => {
+      syncForm();
+      openMirPdfPreview(rec);
+    };
+    const handleLineSend = async () => {
+      syncForm();
+      const summary = buildMirLineSummary(rec);
+      await copyText(summary);
+      toast('已複製查驗摘要，正在開啟 LINE 傳送...', 'success', 2500);
+      window.open(`https://line.me/R/msg/text/?${encodeURIComponent(summary)}`, '_blank', 'noopener');
+    };
+    document.getElementById('btn-sc-mir-pdf')?.addEventListener('click', handleMirPdf);
+    document.getElementById('btn-sc-mir-pdf-btm')?.addEventListener('click', handleMirPdf);
+    document.getElementById('btn-sc-line')?.addEventListener('click', handleLineSend);
+    document.getElementById('btn-sc-line-btm')?.addEventListener('click', handleLineSend);
+
+    document.getElementById('sc-extra-photo-input')?.addEventListener('change', async (e) => {
+      syncForm();
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      rec.extraPhotos = rec.extraPhotos || [];
+      for (const f of files.slice(0, 12)) {
+        try {
+          const src = await compressImageFile(f, 1000, 0.72);
+          rec.extraPhotos.push({ src, caption: `${rec.title} 查驗照片` });
+        } catch {}
+      }
+      renderSelfCheck(container, getState());
+    });
+    container.querySelectorAll('[data-ep-cap]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const i = Number(inp.dataset.epCap);
+        if (rec.extraPhotos?.[i]) rec.extraPhotos[i].caption = inp.value;
+      });
+    });
+    container.querySelectorAll('[data-ep-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        syncForm();
+        const i = Number(b.dataset.epDel);
+        rec.extraPhotos = (rec.extraPhotos || []).filter((_, idx) => idx !== i);
+        renderSelfCheck(container, getState());
+      });
+    });
     document.getElementById('btn-sc-email')?.addEventListener('click', () => {
       syncForm();
       rec.status = (rec.items || []).some((i) => i.result === '✗') ? '有缺失待改善' : '合格';
