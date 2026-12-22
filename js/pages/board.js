@@ -1653,7 +1653,7 @@ function openBatchPhotoAiModal(container, state) {
   }));
 
   let operator = getSavedBatchOperator();
-  let modelId = 'gemini-2.5-flash-lite';
+  let modelId = 'gemini-3.5-flash-lite';
   let results = [];
   let running = false;
   let importing = false;

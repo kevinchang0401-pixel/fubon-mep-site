@@ -2964,10 +2964,10 @@ function handleOcrPhotoWatermark_(body, adminValid) {
     return { ok: false, error: '缺少浮水印裁切圖片資料' };
   }
   const allowedModels = {
-    'gemini-2.5-flash-lite': { inPerM: 0.10, outPerM: 0.40 },
-    'gemini-2.5-flash': { inPerM: 0.30, outPerM: 2.50 }
+    'gemini-3.5-flash-lite': { inPerM: 0.30, outPerM: 2.50 },
+    'gemini-3.8-flash': { inPerM: 0.75, outPerM: 3.75 }
   };
-  const modelId = allowedModels[body.modelId] ? body.modelId : 'gemini-2.5-flash-lite';
+  const modelId = allowedModels[body.modelId] ? body.modelId : 'gemini-3.5-flash-lite';
   const floors = Array.isArray(body.floors) ? body.floors.join(', ') : '';
   const areas = Array.isArray(body.areas) ? body.areas.join(', ') : '';
   const prompt = '你是工地照片浮水印 OCR 辨識器。請只讀取這張左下角浮水印截圖中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。\n'
