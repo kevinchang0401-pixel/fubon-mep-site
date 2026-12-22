@@ -179,7 +179,7 @@ export async function recognizePhotoWatermark(crop, { modelId = 'gemini-2.5-flas
     throw new Error('本機尚未設定 Gemini API Key，請先於上方密碼欄輸入（僅存本機瀏覽器，絕不外傳）。');
   }
   const useModel = OCR_MODEL_PRICING[modelId] ? modelId : (cfg.model || 'gemini-2.5-flash-lite');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(useModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(useModel)}:generateContent`;
 
   const prompt = `你是工地照片浮水印 OCR 辨識器。請只讀取這張左下角浮水印截圖中的文字，擷取「施作樓層」與「項目／區域」與「拍攝日期」。
 已知合法樓層：${floors.join(', ')}
@@ -209,13 +209,16 @@ export async function recognizePhotoWatermark(crop, { modelId = 'gemini-2.5-flas
 
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': cfg.apiKey
+    },
     body: JSON.stringify(body)
   });
 
   if (!resp.ok) {
     const errTxt = await resp.text().catch(() => '');
-    const safeMsg = errTxt.replace(/AIza[0-9A-Za-z\-_]+/g, '[KEY_HIDDEN]').slice(0, 140);
+    const safeMsg = errTxt.replace(/(?:AIza|AQ\.)[0-9A-Za-z\-_.]+/g, '[KEY_HIDDEN]').slice(0, 140);
     throw new Error(`API 錯誤 (${resp.status})：${safeMsg}`);
   }
 

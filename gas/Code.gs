@@ -2976,7 +2976,7 @@ function handleOcrPhotoWatermark_(body, adminValid) {
     + '請只輸出純 JSON 物件：\n'
     + '{"floor":"標準化樓層如 20F、B1F、RF，無則空字串","area":"項目/區域名稱如 辦公區、茶水間、廁所、機房、電氣室，無則空字串","date":"YYYY/MM/DD 或空字串","rawText":"浮水印原始文字（簡短）","confidence":"high|medium|low"}';
 
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(apiKey);
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelId) + ':generateContent';
   const payload = {
     contents: [{
       role: 'user',
@@ -2993,13 +2993,14 @@ function handleOcrPhotoWatermark_(body, adminValid) {
   const resp = UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'application/json',
+    headers: { 'x-goog-api-key': apiKey },
     payload: JSON.stringify(payload),
     muteHttpExceptions: true
   });
   const code = resp.getResponseCode();
   const txt = resp.getContentText();
   if (code < 200 || code >= 300) {
-    return { ok: false, error: 'Gemini 後端呼叫失敗 (' + code + ')：' + txt.replace(/AIza[0-9A-Za-z\-_]+/g, '[KEY_HIDDEN]').slice(0, 140) };
+    return { ok: false, error: 'Gemini 後端呼叫失敗 (' + code + ')：' + txt.replace(/(?:AIza|AQ\.)[0-9A-Za-z\-_.]+/g, '[KEY_HIDDEN]').slice(0, 140) };
   }
   const data = JSON.parse(txt);
   const outText = (((data.candidates || [])[0] || {}).content || {}).parts
