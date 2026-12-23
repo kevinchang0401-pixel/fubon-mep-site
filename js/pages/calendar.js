@@ -7,11 +7,16 @@ const ui = {
   month: '2026-12', // YYYY-MM
   selectedDate: '2026-12-15',
   view: 'calendar', // calendar | list
-  catFilter: 'ALL',
+  catFilter: 'HANDOVER',
   floorFilter: 'ALL',
   statusFilter: 'ALL', // ALL | CONFLICT | NORMAL
   search: ''
 };
+
+function isHandoverEvent(e) {
+  if (!e) return false;
+  return e.category === '封板/交場窗口' || /移交|交場|封板/.test(`${e.title || ''} ${e.note || ''}`);
+}
 
 const CAT_COLORS = {
   '進料/進設備': { bg: '#dbeafe', fg: '#1e40af', border: '#93c5fd', icon: '🚚' },
@@ -382,8 +387,14 @@ export function renderCalendar(container, state) {
   const { pairs: conflictPairs, conflictIds } = detectCalendarConflicts(allEvents);
   const floors = ['ALL', ...Array.from(new Set(allEvents.map((e) => e.floor).filter(Boolean)))];
 
+  const handoverCount = allEvents.filter(isHandoverEvent).length;
+
   const filtered = allEvents.filter((e) => {
-    if (ui.catFilter !== 'ALL' && e.category !== ui.catFilter) return false;
+    if (ui.catFilter === 'HANDOVER') {
+      if (!isHandoverEvent(e)) return false;
+    } else if (ui.catFilter !== 'ALL' && e.category !== ui.catFilter) {
+      return false;
+    }
     if (ui.floorFilter !== 'ALL' && e.floor !== ui.floorFilter) return false;
     if (ui.statusFilter === 'CONFLICT' && !conflictIds.has(e.id)) return false;
     if (ui.statusFilter === 'NORMAL' && conflictIds.has(e.id)) return false;
@@ -460,6 +471,7 @@ export function renderCalendar(container, state) {
 
         <div class="filter-row">
           <div class="chips-row scroll-strip">
+            <button type="button" class="chip-btn ${ui.catFilter === 'HANDOVER' ? 'active' : ''}" data-cal-cat="HANDOVER">🧱 僅看移交／交場 (${handoverCount})</button>
             <button type="button" class="chip-btn ${ui.catFilter === 'ALL' ? 'active' : ''}" data-cal-cat="ALL">全部 (${allEvents.length})</button>
             ${Object.entries(CAT_COLORS).map(([c, st]) => `
               <button type="button" class="chip-btn ${ui.catFilter === c ? 'active' : ''}" data-cal-cat="${escapeHtml(c)}">${st.icon} ${escapeHtml(c)} (${allEvents.filter((x) => x.category === c).length})</button>
