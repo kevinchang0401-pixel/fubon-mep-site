@@ -17,8 +17,8 @@ import { renderPipePressureTab } from './pipe-pressure.js';
 import {
   MAX_BATCH_PHOTOS, OCR_MODEL_PRICING,
   isAuthorizedBatchUser, getSavedBatchOperator, saveBatchOperator,
-  prepareBatchPhoto, recognizeWatermarkViaGasProxy,
-  matchBoardRow, buildUsageLogRecord
+  prepareBatchPhoto, recognizeWatermarkViaGasProxy, recognizeWatermarkLocallyFree,
+  buildGeminiWebTaskPrompt, matchBoardRow, buildUsageLogRecord
 } from '../photo-batch-ai.js';
 import { renderFloorStepMatrixTab } from './floor-step-matrix.js';
 import { openSpecsCheckFilter } from './specs.js';
@@ -1654,7 +1654,9 @@ function openBatchPhotoAiModal(container, state) {
 
   let operator = getSavedBatchOperator();
   let modelId = 'gemini-3.1-flash-lite';
+  const batchMode = state?.settings?.batchPhotoMode === 'gemini_api' ? 'gemini_api' : 'free_ocr';
   let results = [];
+  let showOnlyRemaining = true;
   let running = false;
   let importing = false;
 
@@ -1663,10 +1665,14 @@ function openBatchPhotoAiModal(container, state) {
     const matched = results.filter((r) => r.match.status === 'matched' || r.selectedKey);
     const ambiguous = results.filter((r) => r.match.status === 'ambiguous' && !r.selectedKey);
     const failed = results.filter((r) => r.match.status === 'failed' && !r.selectedKey);
+    const remaining = results.filter((r) => !r.selectedKey && r.match.status !== 'matched');
     const sumIn = results.reduce((a, r) => a + (r.inputTokens || 0), 0);
     const sumOut = results.reduce((a, r) => a + (r.outputTokens || 0), 0);
     const sumTwd = results.reduce((a, r) => a + (r.twd || 0), 0);
     const importTargets = results.filter((r) => r.checked && (r.selectedKey || r.match.rowKey));
+    const displayRows = results
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => (!showOnlyRemaining || (!r.selectedKey && r.match.status !== 'matched')));
 
     const host = document.getElementById('batch-ai-body');
     if (!host) return;
@@ -1674,7 +1680,12 @@ function openBatchPhotoAiModal(container, state) {
     host.innerHTML = `
       <div style="display:grid;gap:10px;">
         <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);">
-          <div style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);margin-bottom:6px;">1️⃣ 同仁身分驗證（請自行輸入您的姓名）</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+            <span style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);">1️⃣ 同仁身分驗證（請自行輸入您的姓名）</span>
+            <span class="pill ${batchMode === 'free_ocr' ? 'pill-green' : 'pill-blue'}" style="font-size:0.72rem;">
+              ${batchMode === 'free_ocr' ? '🆓 方案 1：免費本機 OCR（NT$ 0）' : '⚡ 方案 3：雲端 Gemini API（管理者已開啟）'}
+            </span>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <input id="batch-op-input" class="input" style="max-width:200px;" placeholder="請輸入您的中文姓名" value="${escapeHtml(operator)}" autocomplete="off" />
             <button type="button" class="btn btn-sm btn-navy" id="btn-batch-verify-op">🔍 驗證身分</button>
@@ -1683,20 +1694,24 @@ function openBatchPhotoAiModal(container, state) {
             </span>
           </div>
           <div style="font-size:0.73rem;color:var(--text-muted);margin-top:5px;">
-            🔐 金鑰已保護於後端安全通道（同仁免填 API Key、金鑰永不顯示或外洩）
+            ${batchMode === 'free_ocr'
+              ? '🆓 預設不呼叫付費 API；自動辨識成功者直接準備匯入，<strong>辨識不出來的才留在清單轉「方案 2：Gemini 訂閱任務」或手動補選</strong>。'
+              : '🔐 金鑰已保護於後端安全通道（同仁免填 API Key、金鑰永不顯示或外洩）；可於「主系統設置」切回免費模式。'}
           </div>
         </div>
 
         <div style="padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1.5px dashed #10b981;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <div>
-              <div style="font-weight:800;font-size:0.88rem;color:#065f46;">2️⃣ 選擇現場照片（一次最多 ${MAX_BATCH_PHOTOS} 張）</div>
-              <div style="font-size:0.75rem;color:#047857;">系統自動<strong>裁切底部完整區域</strong>（左下／右下角浮水印皆支援，如 <code>#B1F排氣機房</code>）；模糊項目將明確回覆並可手動下拉補選。</div>
+              <div style="font-weight:800;font-size:0.88rem;color:#065f46;">2️⃣ 選擇現場照片（一次最多 ${batchMode === 'free_ocr' ? 30 : MAX_BATCH_PHOTOS} 張）</div>
+              <div style="font-size:0.75rem;color:#047857;">系統自動<strong>裁切底部完整區域</strong>（左下／右下角浮水印皆支援，如 <code>#B1F排氣機房</code>）；成功項目將自動收合，只留下待確認照片。</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <select id="batch-model-sel" class="select" style="min-width:190px;font-size:0.78rem;">
-                ${Object.values(OCR_MODEL_PRICING).map((m) => `<option value="${m.id}" ${modelId === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
-              </select>
+              ${batchMode === 'gemini_api' ? `
+                <select id="batch-model-sel" class="select" style="min-width:190px;font-size:0.78rem;">
+                  ${Object.values(OCR_MODEL_PRICING).map((m) => `<option value="${m.id}" ${modelId === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+                </select>
+              ` : ''}
               <label class="btn btn-primary" style="cursor:${isAuth && !running ? 'pointer' : 'not-allowed'};opacity:${isAuth && !running ? '1' : '0.5'};">
                 📷 選取照片並自動辨識
                 <input id="batch-file-input" type="file" accept="image/*" multiple style="display:none;" ${isAuth && !running ? '' : 'disabled'} />
@@ -1708,13 +1723,23 @@ function openBatchPhotoAiModal(container, state) {
 
         ${results.length ? `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b;">
-            <div class="chips-row" style="font-size:0.8rem;">
-              <span class="pill pill-green">🟢 已配對 ${matched.length}</span>
+            <div class="chips-row" style="font-size:0.8rem;flex-wrap:wrap;">
+              <span class="pill pill-green">🟢 已配對 ${matched.length}（準備匯入）</span>
               <span class="pill pill-amber">🟡 需確認 ${ambiguous.length}</span>
               <span class="pill pill-red">🔴 失敗 ${failed.length}</span>
-              <span class="mono" style="font-weight:700;color:#92400e;">Token：入 ${sumIn.toLocaleString()} / 出 ${sumOut.toLocaleString()} ｜ 費用：<strong>NT$ ${sumTwd.toFixed(4)}</strong></span>
+              <span class="mono" style="font-weight:700;color:#92400e;">${batchMode === 'free_ocr' ? '費用：NT$ 0（免費本機 OCR）' : `Token：入 ${sumIn.toLocaleString()} / 出 ${sumOut.toLocaleString()} ｜ 費用：NT$ ${sumTwd.toFixed(4)}`}</span>
             </div>
-            ${(ambiguous.length + failed.length) > 0 ? `<button type="button" class="btn btn-sm" id="btn-batch-copy-fail">📋 複製未成功回報</button>` : ''}
+            <div class="chips-row" style="flex-wrap:wrap;">
+              ${matched.length > 0 ? `
+                <button type="button" class="btn btn-sm ${showOnlyRemaining ? 'btn-navy' : ''}" id="btn-batch-toggle-rem">
+                  ${showOnlyRemaining ? `👁️ 顯示全部 (${results.length})` : `🔍 僅看剩餘待確認 (${remaining.length})`}
+                </button>
+              ` : ''}
+              ${remaining.length > 0 ? `
+                <button type="button" class="btn btn-sm btn-primary" id="btn-batch-gemini-task">📋 複製方案 2（Gemini 任務）</button>
+                <button type="button" class="btn btn-sm" id="btn-batch-copy-fail">📋 複製失敗回報</button>
+              ` : ''}
+            </div>
           </div>
 
           <div style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;">
@@ -1725,11 +1750,11 @@ function openBatchPhotoAiModal(container, state) {
                   <th style="width:76px;">浮水印預覽</th>
                   <th>辨識文字／結果</th>
                   <th style="min-width:190px;">對應看板位置（可改選）</th>
-                  <th style="width:92px;">Token / 費用</th>
+                  <th style="width:92px;">模式 / 費用</th>
                 </tr>
               </thead>
               <tbody>
-                ${results.map((r, i) => {
+                ${displayRows.length ? displayRows.map(({ r, i }) => {
                   const chosen = r.selectedKey || r.match.rowKey || '';
                   const badgeCls = chosen ? 'pill-green' : (r.match.status === 'ambiguous' ? 'pill-amber' : 'pill-red');
                   const badgeTxt = chosen ? '✅ 已配對' : (r.match.status === 'ambiguous' ? '⚠️ 需指定' : '❌ 失敗');
@@ -1761,11 +1786,11 @@ function openBatchPhotoAiModal(container, state) {
                         </select>
                       </td>
                       <td class="mono" style="font-size:0.7rem;white-space:nowrap;">
-                        ${r.inputTokens || 0}/${r.outputTokens || 0}<br>NT$ ${(r.twd || 0).toFixed(4)}
+                        ${batchMode === 'free_ocr' ? '免費 OCR<br>NT$ 0' : `${r.inputTokens || 0}/${r.outputTokens || 0}<br>NT$ ${(r.twd || 0).toFixed(4)}`}
                       </td>
                     </tr>
                   `;
-                }).join('')}
+                }).join('') : `<tr><td colspan="5" style="text-align:center;padding:18px;color:#065f46;font-weight:700;">🎉 本批所有照片皆已成功配對（已自動隱藏，請直接點下方「確認匯入已配對照片」）！</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -1788,19 +1813,25 @@ function openBatchPhotoAiModal(container, state) {
       modelId = e.target.value;
     });
     document.getElementById('batch-file-input')?.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files || []).slice(0, MAX_BATCH_PHOTOS);
+      const maxBatch = batchMode === 'free_ocr' ? 30 : MAX_BATCH_PHOTOS;
+      const files = Array.from(e.target.files || []).slice(0, maxBatch);
       if (!files.length) return;
-      if ((e.target.files || []).length > MAX_BATCH_PHOTOS) {
-        toast(`單次最多處理 ${MAX_BATCH_PHOTOS} 張，已自動取前 ${MAX_BATCH_PHOTOS} 張`, 'warning');
+      if ((e.target.files || []).length > maxBatch) {
+        toast(`單次最多處理 ${maxBatch} 張，已自動取前 ${maxBatch} 張`, 'warning');
       }
       running = true;
       results = [];
+      showOnlyRemaining = true;
       renderModalBody();
       const prog = document.getElementById('batch-progress-bar');
 
       for (let i = 0; i < files.length; i += 1) {
         const f = files[i];
-        if (prog) prog.textContent = `⏳ 正在裁切與辨識第 ${i + 1} / ${files.length} 張：${f.name}...`;
+        if (prog) {
+          prog.textContent = batchMode === 'free_ocr'
+            ? `⏳ [免費本機 OCR] 正在辨識第 ${i + 1} / ${files.length} 張：${f.name}（首次需載入繁中字庫）...`
+            : `⏳ [Gemini API] 正在辨識第 ${i + 1} / ${files.length} 張：${f.name}...`;
+        }
         let fullBase64 = '';
         let crop = null;
         try {
@@ -1824,12 +1855,14 @@ function openBatchPhotoAiModal(container, state) {
           continue;
         }
         try {
-          const ocr = await recognizeWatermarkViaGasProxy(crop, {
-            operator,
-            modelId,
-            floors: floorList,
-            areas: areaList
-          });
+          const ocr = batchMode === 'free_ocr'
+            ? await recognizeWatermarkLocallyFree(crop, { floors: floorList, areas: areaList })
+            : await recognizeWatermarkViaGasProxy(crop, {
+                operator,
+                modelId,
+                floors: floorList,
+                areas: areaList
+              });
           const match = matchBoardRow(ocr.parsed, allRows);
           results.push({
             fileName: f.name,
@@ -1850,7 +1883,7 @@ function openBatchPhotoAiModal(container, state) {
             fullBase64,
             cropDataUrl: crop.dataUrl,
             parsed: null,
-            match: { status: 'failed', reason: err.message || '辨識失敗（可直接下拉選擇樓層區域上傳）', candidates: [] },
+            match: { status: 'failed', reason: err.message || '辨識失敗（可轉方案 2 Gemini 任務或下拉手動選）', candidates: [] },
             selectedKey: '',
             checked: false,
             inputTokens: 0,
@@ -1865,7 +1898,26 @@ function openBatchPhotoAiModal(container, state) {
       const okCnt = results.filter((r) => r.match.status === 'matched').length;
       const failCnt = results.length - okCnt;
       const totCost = results.reduce((a, r) => a + (r.twd || 0), 0);
-      toast(`辨識完成：成功配對 ${okCnt} 張｜需確認／失敗 ${failCnt} 張｜費用 NT$ ${totCost.toFixed(4)}`, okCnt ? 'success' : 'warning', 4500);
+      toast(
+        batchMode === 'free_ocr'
+          ? `✅ 免費 OCR 完成：已配對 ${okCnt} 張（已收合準備匯入）｜剩餘待確認 ${failCnt} 張｜費用 NT$ 0`
+          : `辨識完成：成功配對 ${okCnt} 張｜需確認／失敗 ${failCnt} 張｜費用 NT$ ${totCost.toFixed(4)}`,
+        okCnt ? 'success' : 'warning',
+        4800
+      );
+    });
+
+    document.getElementById('btn-batch-toggle-rem')?.addEventListener('click', () => {
+      showOnlyRemaining = !showOnlyRemaining;
+      renderModalBody();
+    });
+
+    document.getElementById('btn-batch-gemini-task')?.addEventListener('click', () => {
+      const rem = results.filter((r) => !r.selectedKey && r.match.status !== 'matched');
+      const prompt = buildGeminiWebTaskPrompt(rem, floorList, areaList);
+      navigator.clipboard?.writeText(prompt).then(() => {
+        toast(`✅ 已複製 ${rem.length} 張待辨識照片的「方案 2：Gemini 訂閱任務」提示詞！請貼至 Gemini 網頁版處理`, 'success', 4500);
+      }).catch(() => toast('複製失敗，請重試', 'warning'));
     });
 
     host.querySelectorAll('[data-br-chk]').forEach((chk) => {

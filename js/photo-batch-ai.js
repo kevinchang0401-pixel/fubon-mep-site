@@ -356,3 +356,120 @@ export function buildUsageLogRecord({ operator, modelId, totalPhotos, matchedCou
     costTwd: Number(Number(twd || 0).toFixed(4))
   };
 }
+
+let tesseractLoadPromise = null;
+let tesseractWorkerPromise = null;
+
+function loadTesseractScript() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (tesseractLoadPromise) return tesseractLoadPromise;
+  tesseractLoadPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.async = true;
+    s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract 載入失敗')));
+    s.onerror = () => {
+      tesseractLoadPromise = null;
+      reject(new Error('無法載入免費本機 OCR 元件（請確認網路連線）'));
+    };
+    document.head.appendChild(s);
+  });
+  return tesseractLoadPromise;
+}
+
+async function getFreeOcrWorker() {
+  if (tesseractWorkerPromise) return tesseractWorkerPromise;
+  tesseractWorkerPromise = (async () => {
+    const T = await loadTesseractScript();
+    return T.createWorker(['chi_tra', 'eng']);
+  })();
+  try {
+    return await tesseractWorkerPromise;
+  } catch (err) {
+    tesseractWorkerPromise = null;
+    throw err;
+  }
+}
+
+export function parseWatermarkTextLocal(rawText = '', { floors = [], areas = [] } = {}) {
+  const txt = String(rawText || '').replace(/\r/g, '\n');
+  const compact = txt.replace(/\s+/g, '');
+  const normUp = compact.toUpperCase();
+
+  let floor = '';
+  // 1) Explicit "施作樓層：20F" or "#B1F排氣機房"
+  const mFloor = txt.match(/樓\s*層\s*[：:]?\s*(B\s*\d+\s*F?|\d+\s*[F樓]|R\s*1?\s*F?)/i)
+    || txt.match(/#\s*(B\s*\d+\s*F?|\d+\s*F|R\s*1?\s*F?)/i)
+    || txt.match(/\b(B[1-5]F|[1-2]?\dF|RF|R1F)\b/i);
+  if (mFloor) {
+    floor = normalizeFloorToken(mFloor[1]);
+  } else {
+    const sortedFloors = [...floors].sort((a, b) => b.length - a.length);
+    for (const fl of sortedFloors) {
+      if (normUp.includes(String(fl).toUpperCase())) { floor = fl; break; }
+    }
+  }
+
+  let area = '';
+  // 1) Known area dictionary match (longest first so 排氣機房 beats 機房)
+  const sortedAreas = [...areas].sort((a, b) => b.length - a.length);
+  for (const ar of sortedAreas) {
+    if (ar && compact.includes(ar.replace(/\s+/g, ''))) {
+      area = ar;
+      break;
+    }
+  }
+  // 2) Fallback regex "項目：xxx"
+  if (!area) {
+    const mArea = txt.match(/項\s*目\s*[：:]?\s*([^\s\n：:]{2,12})/);
+    if (mArea) area = mArea[1].trim();
+  }
+  // 3) Fallback generic "機房"
+  if (!area && compact.includes('機房')) {
+    area = '機房';
+  }
+
+  const mDate = txt.match(/(202\d)\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/);
+  const date = mDate ? `${mDate[1]}/${mDate[2].padStart(2, '0')}/${mDate[3].padStart(2, '0')}` : '';
+
+  return {
+    floor,
+    area,
+    date,
+    rawText: txt.replace(/\n+/g, ' ').trim().slice(0, 140),
+    confidence: (floor && area) ? 'medium' : 'low'
+  };
+}
+
+export async function recognizeWatermarkLocallyFree(crop, { floors = [], areas = [] } = {}) {
+  const worker = await getFreeOcrWorker();
+  const ret = await worker.recognize(crop.dataUrl);
+  const rawText = ret?.data?.text || '';
+  const parsed = parseWatermarkTextLocal(rawText, { floors, areas });
+  return {
+    parsed,
+    modelId: 'tesseract-local-free',
+    inputTokens: 0,
+    outputTokens: 0,
+    usd: 0,
+    twd: 0
+  };
+}
+
+export function buildGeminiWebTaskPrompt(remainingItems = [], floors = [], areas = []) {
+  const names = remainingItems.map((r, i) => `${i + 1}. ${r.fileName}（初判失敗原因：${r.match?.reason || '未辨識'}）`).join('\n');
+  return [
+    '你是洋基工程 Y2225701（台北富邦產險總部大樓）照片歸檔助理。',
+    '以下是免費本機 OCR 未能自動配對的現場照片，我已將這些原圖放到我的 Google Drive「待歸檔照片」資料夾。',
+    '請讀取每張照片底部（左下角或右下角）的浮水印文字，並依以下合法清單回傳整理好的表格：',
+    '',
+    '【合法樓層】' + floors.join('、'),
+    '【合法區域】' + areas.join('、'),
+    '',
+    '【本次待辨識照片清單】',
+    names || '（無）',
+    '',
+    '請輸出 Markdown 表格，欄位：檔名 | 辨識樓層 | 辨識區域 | 拍攝日期 | 備註（若模糊請寫「需人工確認」，切勿亂猜）'
+  ].join('\n');
+}
+

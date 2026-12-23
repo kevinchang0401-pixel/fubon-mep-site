@@ -188,6 +188,21 @@ export async function renderSettings(container, state) {
             })()}
           </div>
           <div class="card-body" style="display:grid;gap:12px;">
+            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <div>
+                <div style="font-weight:800;font-size:0.84rem;color:var(--brand-navy);">批次辨識模式切換（可隨時切換）：</div>
+                <div style="font-size:0.74rem;color:var(--text-secondary);">預設「方案 1 免費本機 OCR → 未辨識轉方案 2 Gemini 訂閱任務（NT$ 0）」；方案 3 API 保留於此供您隨時開啟。</div>
+              </div>
+              <div class="chips-row">
+                ${(() => {
+                  const curMode = state.settings.batchPhotoMode === 'gemini_api' ? 'gemini_api' : 'free_ocr';
+                  return `
+                    <button type="button" class="btn btn-sm ${curMode === 'free_ocr' ? 'btn-success' : ''}" data-batch-mode="free_ocr">🆓 方案 1 免費 OCR（預設）</button>
+                    <button type="button" class="btn btn-sm ${curMode === 'gemini_api' ? 'btn-primary' : ''}" data-batch-mode="gemini_api">⚡ 方案 3 Gemini API</button>
+                  `;
+                })()}
+              </div>
+            </div>
             <div>
               <div style="font-weight:700;font-size:0.84rem;margin-bottom:6px;">允許使用 AI 批次上傳之洋基同仁名單：</div>
               <div class="chips-row" style="margin-bottom:8px;flex-wrap:wrap;">
@@ -681,6 +696,17 @@ export async function renderSettings(container, state) {
     } catch (err) {
       toast('匯入失敗：' + err.message, 'error');
     }
+  });
+
+  container.querySelectorAll('[data-batch-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!getState().settings.isAdminUnlocked) { openUnlockModal(); return; }
+      const nextMode = btn.dataset.batchMode === 'gemini_api' ? 'gemini_api' : 'free_ocr';
+      const prev = getState();
+      saveState({ ...prev, settings: { ...prev.settings, batchPhotoMode: nextMode } });
+      toast(nextMode === 'free_ocr' ? '已切回「🆓 方案 1 免費本機 OCR（NT$ 0）」' : '已開啟「⚡ 方案 3 雲端 Gemini API」', 'success');
+      renderSettings(container, getState());
+    });
   });
 
   document.getElementById('btn-ai-staff-add')?.addEventListener('click', () => {
