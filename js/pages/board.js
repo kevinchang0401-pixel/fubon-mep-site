@@ -1683,7 +1683,7 @@ function openBatchPhotoAiModal(container, state) {
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
             <span style="font-weight:800;font-size:0.86rem;color:var(--brand-navy);">1️⃣ 同仁身分驗證（請自行輸入您的姓名）</span>
             <span class="pill ${batchMode === 'free_ocr' ? 'pill-green' : 'pill-blue'}" style="font-size:0.72rem;">
-              ${batchMode === 'free_ocr' ? '🆓 方案 1：免費本機 OCR（NT$ 0）' : '⚡ 方案 3：雲端 Gemini API（管理者已開啟）'}
+              ${batchMode === 'free_ocr' ? '🆓→⚡ 免費 OCR 優先，失敗自動轉 Gemini' : '⚡ 方案 3：全走雲端 Gemini API'}
             </span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -1695,8 +1695,8 @@ function openBatchPhotoAiModal(container, state) {
           </div>
           <div style="font-size:0.73rem;color:var(--text-muted);margin-top:5px;">
             ${batchMode === 'free_ocr'
-              ? '🆓 預設不呼叫付費 API；自動辨識成功者直接準備匯入，<strong>辨識不出來的才留在清單轉「方案 2：Gemini 訂閱任務」或手動補選</strong>。'
-              : '🔐 金鑰已保護於後端安全通道（同仁免填 API Key、金鑰永不顯示或外洩）；可於「主系統設置」切回免費模式。'}
+              ? '🆓 優先用<strong>免費本機 OCR（NT$ 0）</strong>辨識；<strong>失敗或區域模糊時自動呼叫後端 Gemini 補辨識</strong>（金鑰隱藏於後端，同仁免填 Key）。'
+              : '🔐 金鑰已保護於後端安全通道（同仁免填 API Key、金鑰永不顯示或外洩）；可於「主系統設置」切回智慧混合模式。'}
           </div>
         </div>
 
@@ -1727,7 +1727,7 @@ function openBatchPhotoAiModal(container, state) {
               <span class="pill pill-green">🟢 已配對 ${matched.length}（準備匯入）</span>
               <span class="pill pill-amber">🟡 需確認 ${ambiguous.length}</span>
               <span class="pill pill-red">🔴 失敗 ${failed.length}</span>
-              <span class="mono" style="font-weight:700;color:#92400e;">${batchMode === 'free_ocr' ? '費用：NT$ 0（免費本機 OCR）' : `Token：入 ${sumIn.toLocaleString()} / 出 ${sumOut.toLocaleString()} ｜ 費用：NT$ ${sumTwd.toFixed(4)}`}</span>
+              <span class="mono" style="font-weight:700;color:#92400e;">${sumTwd > 0 ? `Token：入 ${sumIn.toLocaleString()} / 出 ${sumOut.toLocaleString()} ｜ 費用：NT$ ${sumTwd.toFixed(4)}` : '費用：NT$ 0（全數免費 OCR 完成）'}</span>
             </div>
             <div class="chips-row" style="flex-wrap:wrap;">
               ${matched.length > 0 ? `
@@ -1786,7 +1786,7 @@ function openBatchPhotoAiModal(container, state) {
                         </select>
                       </td>
                       <td class="mono" style="font-size:0.7rem;white-space:nowrap;">
-                        ${batchMode === 'free_ocr' ? '免費 OCR<br>NT$ 0' : `${r.inputTokens || 0}/${r.outputTokens || 0}<br>NT$ ${(r.twd || 0).toFixed(4)}`}
+                        ${r.ocrSource === 'free_ocr' ? '免費 OCR<br>NT$ 0' : `${r.ocrSource === 'gemini_fallback' ? '補辨識<br>' : ''}${r.inputTokens || 0}/${r.outputTokens || 0}<br>NT$ ${(r.twd || 0).toFixed(4)}`}
                       </td>
                     </tr>
                   `;
@@ -1854,56 +1854,97 @@ function openBatchPhotoAiModal(container, state) {
           });
           continue;
         }
-        try {
-          const ocr = batchMode === 'free_ocr'
-            ? await recognizeWatermarkLocallyFree(crop, { floors: floorList, areas: areaList })
-            : await recognizeWatermarkViaGasProxy(crop, {
+        let ocr = null;
+        let ocrSource = batchMode === 'free_ocr' ? 'free_ocr' : 'gemini_api';
+        let match = null;
+        let lastErr = '';
+        if (batchMode === 'free_ocr') {
+          try {
+            ocr = await recognizeWatermarkLocallyFree(crop, { floors: floorList, areas: areaList });
+            match = matchBoardRow(ocr.parsed, allRows);
+          } catch (freeErr) {
+            lastErr = freeErr?.message || '免費 OCR 失敗';
+            match = { status: 'failed', reason: lastErr, candidates: [] };
+          }
+          // 若免費本機 OCR 失敗或未能精準配對 → 自動啟動後端 Gemini 補辨識
+          if (!match || match.status !== 'matched') {
+            if (prog) {
+              prog.textContent = `⚡ [自動轉 Gemini 補辨識] 第 ${i + 1} / ${files.length} 張：${f.name}...`;
+            }
+            try {
+              const gOcr = await recognizeWatermarkViaGasProxy(crop, {
                 operator,
                 modelId,
                 floors: floorList,
                 areas: areaList
               });
-          const match = matchBoardRow(ocr.parsed, allRows);
+              ocr = gOcr;
+              ocrSource = 'gemini_fallback';
+              match = matchBoardRow(gOcr.parsed, allRows);
+              lastErr = '';
+            } catch (gErr) {
+              lastErr = gErr?.message || lastErr || '自動轉 Gemini 補辨識失敗';
+            }
+          }
+        } else {
+          try {
+            ocr = await recognizeWatermarkViaGasProxy(crop, {
+              operator,
+              modelId,
+              floors: floorList,
+              areas: areaList
+            });
+            match = matchBoardRow(ocr.parsed, allRows);
+          } catch (gErr) {
+            lastErr = gErr?.message || 'Gemini 辨識失敗';
+            match = { status: 'failed', reason: lastErr, candidates: [] };
+          }
+        }
+
+        if (ocr && match) {
           results.push({
             fileName: f.name,
             fullBase64,
             cropDataUrl: crop.dataUrl,
             parsed: ocr.parsed,
             match,
+            ocrSource,
             selectedKey: match.status === 'matched' ? match.rowKey : '',
             checked: match.status === 'matched',
-            inputTokens: ocr.inputTokens,
-            outputTokens: ocr.outputTokens,
-            twd: ocr.twd,
-            error: ''
+            inputTokens: ocr.inputTokens || 0,
+            outputTokens: ocr.outputTokens || 0,
+            twd: ocr.twd || 0,
+            error: match.status === 'matched' ? '' : (lastErr || match.reason || '')
           });
-        } catch (err) {
+        } else {
           results.push({
             fileName: f.name,
             fullBase64,
             cropDataUrl: crop.dataUrl,
             parsed: null,
-            match: { status: 'failed', reason: err.message || '辨識失敗（可轉方案 2 Gemini 任務或下拉手動選）', candidates: [] },
+            ocrSource,
+            match: { status: 'failed', reason: lastErr || '辨識失敗（可轉方案 2 Gemini 任務或下拉手動選）', candidates: [] },
             selectedKey: '',
             checked: false,
             inputTokens: 0,
             outputTokens: 0,
             twd: 0,
-            error: err.message || '辨識失敗'
+            error: lastErr || '辨識失敗'
           });
         }
       }
       running = false;
       renderModalBody();
       const okCnt = results.filter((r) => r.match.status === 'matched').length;
+      const gFallbackCnt = results.filter((r) => r.ocrSource === 'gemini_fallback').length;
       const failCnt = results.length - okCnt;
       const totCost = results.reduce((a, r) => a + (r.twd || 0), 0);
       toast(
         batchMode === 'free_ocr'
-          ? `✅ 免費 OCR 完成：已配對 ${okCnt} 張（已收合準備匯入）｜剩餘待確認 ${failCnt} 張｜費用 NT$ 0`
+          ? `✅ 辨識完成：配對 ${okCnt} 張（免費 OCR＋Gemini 補辨識 ${gFallbackCnt} 張）｜剩餘待確認 ${failCnt} 張｜費用 NT$ ${totCost.toFixed(4)}`
           : `辨識完成：成功配對 ${okCnt} 張｜需確認／失敗 ${failCnt} 張｜費用 NT$ ${totCost.toFixed(4)}`,
         okCnt ? 'success' : 'warning',
-        4800
+        5200
       );
     });
 

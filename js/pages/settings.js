@@ -191,14 +191,14 @@ export async function renderSettings(container, state) {
             <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
               <div>
                 <div style="font-weight:800;font-size:0.84rem;color:var(--brand-navy);">批次辨識模式切換（可隨時切換）：</div>
-                <div style="font-size:0.74rem;color:var(--text-secondary);">預設「方案 1 免費本機 OCR → 未辨識轉方案 2 Gemini 訂閱任務（NT$ 0）」；方案 3 API 保留於此供您隨時開啟。</div>
+                <div style="font-size:0.74rem;color:var(--text-secondary);">預設「🆓→⚡ 免費 OCR 優先，辨識失敗自動轉後端 Gemini 補辨識（最省錢全自動）」；亦可切換為全走 Gemini API。</div>
               </div>
               <div class="chips-row">
                 ${(() => {
                   const curMode = state.settings.batchPhotoMode === 'gemini_api' ? 'gemini_api' : 'free_ocr';
                   return `
-                    <button type="button" class="btn btn-sm ${curMode === 'free_ocr' ? 'btn-success' : ''}" data-batch-mode="free_ocr">🆓 方案 1 免費 OCR（預設）</button>
-                    <button type="button" class="btn btn-sm ${curMode === 'gemini_api' ? 'btn-primary' : ''}" data-batch-mode="gemini_api">⚡ 方案 3 Gemini API</button>
+                    <button type="button" class="btn btn-sm ${curMode === 'free_ocr' ? 'btn-success' : ''}" data-batch-mode="free_ocr">🆓→⚡ 智慧混合（預設）</button>
+                    <button type="button" class="btn btn-sm ${curMode === 'gemini_api' ? 'btn-primary' : ''}" data-batch-mode="gemini_api">⚡ 全走 Gemini API</button>
                   `;
                 })()}
               </div>
