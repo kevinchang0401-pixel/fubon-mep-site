@@ -412,8 +412,10 @@ export function renderSpecs(container, state) {
         }
         if (ui.kbDeliveryFilter !== 'ALL') {
           const dl = getDeliveryRecord(eq);
-          if (ui.kbDeliveryFilter === 'DELIVERED' && !dl.isDelivered) return false;
-          if (ui.kbDeliveryFilter === 'UNDELIVERED' && dl.isDelivered) return false;
+          if (ui.kbDeliveryFilter === 'DELIVERED' && !dl.isDelivered && !/部分到貨|已到貨待裝|施工安裝中|已安裝完成/.test(dl.status || '')) return false;
+          if (ui.kbDeliveryFilter === 'UNDELIVERED' && (dl.isDelivered || /部分到貨|已到貨待裝|施工安裝中|已安裝完成|異常卡關/.test(dl.status || ''))) return false;
+          if (ui.kbDeliveryFilter === 'ISSUE' && dl.status !== '異常卡關' && getEquipLight(dl.status, dl.progressPct) !== 'red') return false;
+          if (ui.kbDeliveryFilter.startsWith('STATUS:') && dl.status !== ui.kbDeliveryFilter.slice(7)) return false;
         }
         if (tokens.length) {
           const hay = `${eq.system} ${eq.subSystem} ${eq.category} ${eq.name} ${eq.spec} ${eq.acceptanceRule}`.toLowerCase();
@@ -430,7 +432,7 @@ export function renderSpecs(container, state) {
 
     const latestState = getState();
     const deliveryStats = computeSystemDeliveryStats(floorItems, latestState.deliveryLogs);
-    const billingSum = computeBillingSummary(latestState);
+    const billingSum = computeBillingSummary(latestState.billing);
     const sysDeliveredContractPct = {};
     let totalDeliveredContractPct = 0;
     SYSTEM_ORDER.forEach((sys) => {
@@ -440,9 +442,26 @@ export function renderSpecs(container, state) {
       sysDeliveredContractPct[sys] = val;
       totalDeliveredContractPct += val;
     });
-    const billingCumPct = Number(billingSum?.cumTotalPct || 0);
+    const billingCumPct = Number((Number(billingSum?.prevPct || 0) + Number(billingSum?.currentPct || 0)).toFixed(2));
     const gapPct = Number((totalDeliveredContractPct - billingCumPct).toFixed(2));
     const canLogDelivery = isAdmin || canEditFeature(latestState, 'diaryEdit') || canEditFeature(latestState, 'specsEdit');
+
+    const statusCounts = {};
+    EQUIP_STATUS_OPTIONS.forEach((s) => { statusCounts[s] = 0; });
+    let issueCount = 0;
+    let deliveredChipCount = 0;
+    let undeliveredChipCount = 0;
+    floorItems.forEach((eq) => {
+      const dl = getDeliveryRecord(eq);
+      statusCounts[dl.status] = (statusCounts[dl.status] || 0) + 1;
+      const isIssue = dl.status === '異常卡關' || getEquipLight(dl.status, dl.progressPct) === 'red';
+      if (isIssue) issueCount += 1;
+      if (dl.isDelivered || /部分到貨|已到貨待裝|施工安裝中|已安裝完成/.test(dl.status || '')) {
+        deliveredChipCount += 1;
+      } else if (!isIssue) {
+        undeliveredChipCount += 1;
+      }
+    });
 
     const currentFloorItems = floorItems.filter((eq) =>
       ui.kbFloor === 'ALL' ? true : (eq.floors && Number(eq.floors[ui.kbFloor] || 0) > 0)
@@ -467,10 +486,17 @@ export function renderSpecs(container, state) {
               現場工程師可直接勾選已進貨、輸入實際進貨數量與進貨日期，系統自動彙算各系統進貨比例並連動「計價比例」進行差異比智能診斷。
             </div>
           </div>
-          <div class="chips-row no-print">
-            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'ALL' ? 'active' : ''}" data-dl-filter="ALL">全部項目</button>
-            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'DELIVERED' ? 'active' : ''}" data-dl-filter="DELIVERED">✅ 已進貨 (${deliveryStats.deliveredItemCount})</button>
-            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'UNDELIVERED' ? 'active' : ''}" data-dl-filter="UNDELIVERED">⏳ 未進貨 (${Math.max(0, deliveryStats.totalItemCount - deliveryStats.deliveredItemCount)})</button>
+          <div class="chips-row no-print" style="flex-wrap:wrap;gap:6px;align-items:center;">
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'ALL' ? 'active' : ''}" data-dl-filter="ALL">全部項目 (${deliveryStats.totalItemCount})</button>
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'DELIVERED' ? 'active' : ''}" data-dl-filter="DELIVERED">✅ 已進貨 (${deliveredChipCount})</button>
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'UNDELIVERED' ? 'active' : ''}" data-dl-filter="UNDELIVERED">⏳ 未進貨 (${undeliveredChipCount})</button>
+            <button type="button" class="chip-btn ${ui.kbDeliveryFilter === 'ISSUE' ? 'active' : ''}" data-dl-filter="ISSUE" style="${ui.kbDeliveryFilter === 'ISSUE' ? 'background:#dc2626;color:#fff;border-color:#dc2626;' : 'color:#b91c1c;border-color:#fca5a5;'}">🔴 有問題/異常 (${issueCount})</button>
+            <select id="kb-flt-status" class="select" aria-label="篩選細項狀態" style="min-width:155px;min-height:30px;padding:2px 8px;font-size:0.78rem;">
+              <option value="ALL" ${ui.kbDeliveryFilter === 'ALL' ? 'selected' : ''}>細項狀態：不限</option>
+              ${EQUIP_STATUS_OPTIONS.map((opt) => `
+                <option value="STATUS:${escapeHtml(opt)}" ${ui.kbDeliveryFilter === `STATUS:${opt}` ? 'selected' : ''}>${opt === '異常卡關' ? '🔴 ' : ''}${escapeHtml(opt)} (${statusCounts[opt] || 0})</option>
+              `).join('')}
+            </select>
           </div>
         </div>
         <div class="chips-row scroll-strip" style="margin-top:8px;">
@@ -659,6 +685,12 @@ export function renderSpecs(container, state) {
         ui.kbShowAll = false;
         renderKbResults();
       });
+    });
+
+    pane.querySelector('#kb-flt-status')?.addEventListener('change', (e) => {
+      ui.kbDeliveryFilter = e.target.value || 'ALL';
+      ui.kbShowAll = false;
+      renderKbResults();
     });
 
     pane.querySelectorAll('[data-dl-chk]').forEach((chk) => {
