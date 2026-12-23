@@ -1111,22 +1111,26 @@ export function renderDiary(container, state) {
   document.getElementById('btn-fetch-weather')?.addEventListener('click', () => applyLiveWeather(draft.date));
 
   document.getElementById('btn-diary-sync')?.addEventListener('click', async () => {
-    toast('正在從 Gmail（正式出工人數＆比對）與試算表同步...', 'info', 2400);
-    await postToGas({ action: 'syncLaborFromGmail' }, { queueOnFailure: false }).catch(() => null);
+    toast('正在從 Gmail（正式出工人數＆比對）與試算表同步...', 'info', 2600);
+    const laborRes = await postToGas({ action: 'syncLaborFromGmail' }, { queueOnFailure: false }).catch((err) => ({ ok: false, error: err?.message || '網路或後端錯誤' }));
     const res = await syncFromCloud({ nocache: true });
-    if (res.ok) {
+    if (laborRes && laborRes.ok && res.ok) {
       draft = null;
       renderDiary(container, getState());
       const latestD = [...(getState().diaries || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
       const latestMen = latestD ? getDiaryTotalMen(latestD) : 0;
       const latestMgmt = latestD ? getDiaryMgmtBreakdown(latestD) : { total: null };
       const latestRatio = formatRatioValue(latestMen, latestMgmt.total);
-      toast(`已同步最新出工！${latestD?.date || ''} 工班 ${latestMen} 人${latestRatio !== '—' ? ` · 比值 ${latestRatio}` : ''}`, 'success', 3600);
+      toast(
+        `✅ 出工同步完成！最新 ${laborRes.latestDate || latestD?.date || ''}（工班 ${latestMen} 人${latestRatio !== '—' ? ` · 比值 ${latestRatio}` : ''} ｜ 正式信 ${laborRes.officialMsgsCount ?? '-'} 封 / 比對信 ${laborRes.botMsgsCount ?? '-'} 封 / 更新 ${laborRes.laborUpdated || 0} 筆）`,
+        'success',
+        4800
+      );
+    } else if (!laborRes || !laborRes.ok) {
+      renderDiary(container, getState());
+      toast(`⚠️ Gmail 出工同步失敗：${laborRes?.error || '後端尚未更新最新版 Code.gs 或未授權 Gmail 權限'}（請檢查 Apps Script）`, 'warn', 5500);
     } else {
-      const latestD = [...(getState().diaries || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
-      const dLabel = latestD?.date ? latestD.date.slice(5).replace('-', '/') : '12/15';
-      const dMen = latestD ? getDiaryTotalMen(latestD) : 50;
-      toast(`已使用內建 ${dLabel} 實出 ${dMen} 人（${(getState().diaries || []).length} 日完整出工）最新快照`, 'info');
+      toast(`⚠️ 試算表讀取失敗：${res.error || res.reason}`, 'error', 4500);
     }
   });
 

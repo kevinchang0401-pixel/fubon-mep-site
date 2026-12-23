@@ -542,7 +542,7 @@ export function renderTracker(container, state) {
         <div class="chips-row no-print">
           ${cloudStatus !== 'connected' ? `<button type="button" class="btn btn-sm btn-primary" id="btn-tk-open-guide">🛠️ 開通即時同步</button>` : ''}
           <button type="button" class="btn btn-sm" id="btn-tk-sync">↻ 同步試算表</button>
-          ${isAdmin ? `<button type="button" class="btn btn-sm btn-navy" id="btn-tk-gmail-sync">📥 偵測近2日新寄信</button>` : ''}
+          ${isAdmin ? `<button type="button" class="btn btn-sm btn-navy" id="btn-tk-gmail-sync">📥 同步近14日週報＆機電會議</button>` : ''}
         </div>
       </div>
     </div>
@@ -565,7 +565,7 @@ export function renderTracker(container, state) {
       toast(`已同步試算表 (${res.syncedAt})`, 'success');
       renderTracker(container, getState());
     } else if (res.reason === 'pending_upgrade') {
-      toast('試算表 Apps Script 尚未更新新版 Code.gs，目前顯示內建 12/15 最新實料快照。', 'warn', 4200);
+      toast('試算表 Apps Script 尚未更新新版 Code.gs，目前顯示內建最新實料快照。', 'warn', 4200);
       renderTracker(container, getState());
     } else {
       toast(`同步失敗：${res.error || res.reason}`, 'error');
@@ -573,14 +573,14 @@ export function renderTracker(container, state) {
   });
 
   document.getElementById('btn-tk-gmail-sync')?.addEventListener('click', async () => {
-    toast('正在偵測近 2 日最新寄信報告並更新試算表...', 'info', 2400);
-    const res = await postToGas({ action: 'adminSyncGmailReports' }, { queueOnFailure: false });
+    toast('正在偵測近 14 日（2 週內）工程週報、每週機電會議紀錄與待辦...', 'info', 2800);
+    const res = await postToGas({ action: 'adminSyncGmailReports', days: 14 }, { queueOnFailure: false });
     if (res.ok) {
       await syncFromCloud({ nocache: true });
-      toast(`已完成寄信同步（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、出工 ${res.laborUpdated || 0} 筆）`, 'success', 4200);
+      toast(`✅ 寄信同步完成（會議 ${res.meetingsUpdated || 0} 場、待辦 ${res.todosMerged || 0} 筆、出工 ${res.laborUpdated || 0} 筆、送審 ${res.submittalsUpdated || 0} 筆）`, 'success', 4800);
       renderTracker(container, getState());
     } else {
-      toast(res.error || '請先於試算表 Apps Script 原地更新新版 v4.4 Code.gs', 'warn', 4200);
+      toast(res.error || '請先於試算表 Apps Script 更新新版 Code.gs', 'warn', 4500);
     }
   });
 

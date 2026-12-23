@@ -491,7 +491,7 @@ function doPost(e) {
         return jsonOut_(res);
       }
       if (action === 'adminSyncGmailReports') {
-        const res = syncDailyGeminiReportsFromGmail(actor, { onlyIfNew: false });
+        const res = syncDailyGeminiReportsFromGmail(actor, { onlyIfNew: false, days: Number(body.days || 14) });
         return jsonOut_(res);
       }
       if (action === 'adminSetupDailyTrigger') {
@@ -1928,8 +1928,8 @@ function parseLaborFromMessages_(msgs) {
 
 function syncLaborAndWeatherOnly_(ss, who, preFetched) {
   const nowFullStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
-  const officialMsgs = (preFetched && preFetched.officialMsgs) || getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數") newer_than:45d', 40);
-  const botMsgs = (preFetched && preFetched.botMsgs) || getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 40);
+  const officialMsgs = (preFetched && preFetched.officialMsgs) || getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數" OR subject:"出工統計" OR subject:"出工回報") newer_than:45d', 60);
+  const botMsgs = (preFetched && preFetched.botMsgs) || getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 60);
 
   const botRes = parseLaborFromMessages_(botMsgs);
   const officialByDate = parseOfficialLaborMessages_(officialMsgs, botRes.plannedMap, botRes.ownerMap);
@@ -1937,7 +1937,17 @@ function syncLaborAndWeatherOnly_(ss, who, preFetched) {
   for (let dt in botRes.byDate) allDatesMap[dt] = true;
   for (let dt in officialByDate) allDatesMap[dt] = true;
   const allDates = Object.keys(allDatesMap).sort(function (a, b) { return b.localeCompare(a); });
-  if (!allDates.length) return { ok: true, laborUpdated: 0, diariesUpdated: 0, officialCount: 0, latestDate: '' };
+  if (!allDates.length) {
+    return {
+      ok: true,
+      laborUpdated: 0,
+      diariesUpdated: 0,
+      officialCount: 0,
+      officialMsgsCount: officialMsgs.length,
+      botMsgsCount: botMsgs.length,
+      latestDate: ''
+    };
+  }
 
   const oldestIso = allDates[allDates.length - 1];
   const weatherMap = fetchTaipeiWeatherMap_(oldestIso);
@@ -2023,6 +2033,8 @@ function syncLaborAndWeatherOnly_(ss, who, preFetched) {
     laborUpdated: laborRows.length,
     diariesUpdated: diariesUpdated,
     officialCount: officialCount,
+    officialMsgsCount: officialMsgs.length,
+    botMsgsCount: botMsgs.length,
     latestDate: allDates[0]
   };
 }
@@ -2287,22 +2299,26 @@ function syncDailyGeminiReportsFromGmail(actor, opts) {
   const who = String(actor || '每日排程自動同步').trim();
   const nowDateStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd');
   const nowFullStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm');
+  const mtgDays = Math.max(3, Math.min(30, Number(options.days || 14)));
   const baseQuery = 'in:anywhere ' + REPORT_EXCLUDE_QUERY + ' newer_than:3d ';
+  const mtgBaseQuery = 'in:anywhere ' + REPORT_EXCLUDE_QUERY + ' newer_than:' + mtgDays + 'd ';
 
-  const mtgMsg = getLatestGmailBySubject_(baseQuery + '(subject:"富邦會議與送審彙整" OR subject:"富邦會議")');
-  const weeklyMsg = getLatestGmailBySubject_(baseQuery + '(subject:"工程週報" subject:"富邦")');
+  const mtgMsgs = getRecentMessagesBySubject_(mtgBaseQuery + '(subject:"富邦會議與送審彙整" OR subject:"富邦會議" OR subject:"每週會議" OR subject:"週會" OR subject:"機電例行" OR subject:"機電會議" OR subject:"協調會" OR subject:"例會")', 16);
+  const weeklyMsgs = getRecentMessagesBySubject_(mtgBaseQuery + '(subject:"工程週報" subject:"富邦")', 6);
+  const mtgMsg = mtgMsgs.length ? mtgMsgs[0] : null;
+  const weeklyMsg = weeklyMsgs.length ? weeklyMsgs[0] : null;
   const todo2AMsg = getLatestGmailBySubject_(baseQuery + 'subject:"每日彙報(2A"');
   const todo2BMsg = getLatestGmailBySubject_(baseQuery + 'subject:"每日彙報(2B"');
   const todoCoreMsg = getLatestGmailBySubject_(baseQuery + 'subject:"富邦待辦事項"');
   const daily1Msg = getLatestGmailBySubject_(baseQuery + 'subject:"每日彙報(1"');
   const qaCalMsg = getLatestGmailBySubject_(baseQuery + 'subject:"富邦品管與時程月曆"');
   const blk14Msg = getLatestGmailBySubject_(baseQuery + 'subject:"富邦14天機電時程與樓層障礙提醒"');
-  const officialLaborMsgs = getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數") newer_than:45d', 40);
-  const laborMsgs = getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 40);
+  const officialLaborMsgs = getRecentMessagesBySubject_('in:anywhere (subject:"出工人數" OR subject:"出工數" OR subject:"出工統計" OR subject:"出工回報") newer_than:45d', 60);
+  const laborMsgs = getRecentMessagesBySubject_('in:anywhere subject:"YKE出工比對" newer_than:45d', 60);
 
   const curSig = [
-    mtgMsg ? mtgMsg.getId() : '',
-    weeklyMsg ? weeklyMsg.getId() : '',
+    mtgMsgs.slice(0, 5).map(function (m) { return m.getId(); }).join(','),
+    weeklyMsgs.slice(0, 3).map(function (m) { return m.getId(); }).join(','),
     todo2AMsg ? todo2AMsg.getId() : '',
     todo2BMsg ? todo2BMsg.getId() : '',
     qaCalMsg ? qaCalMsg.getId() : '',
@@ -2317,31 +2333,81 @@ function syncDailyGeminiReportsFromGmail(actor, opts) {
 
   let meetingsUpdated = 0, todosMerged = 0, submittalsUpdated = 0, laborUpdated = 0, calendarUpdated = 0, qaUpdated = 0, blockersUpdated = 0;
 
-  // 1. Meetings + Weekly Report + Procore Submittals
+  // 1. Meetings + Weekly Reports (past 14 days, MEP filtered) + Merge with existing meetings + Procore Submittals
+  const isMepText_ = function (t) {
+    return /機電|電力|電盤|分電盤|高壓|變壓器|電纜|BUSWAY|發電機|接地|空調|冰水|主機|風管|排煙|保溫|消防|灑水|撒水|防火填塞|感知器|廣播|給排水|給水|排水|虹吸|滿水|試壓|水壓|弱電|監控|BA|門禁|洋基|森築|樺憶|台信|旭恩|海達|西門子|送審|NCR|查驗|WIR/i.test(String(t || ''));
+  };
   const meetingRows = [];
-  if (weeklyMsg) {
-    const wDateStr = Utilities.formatDate(weeklyMsg.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
-    const wRow = parseWeeklyTrackingMeeting_(getMessagePlainText_(weeklyMsg), wDateStr);
-    if (wRow) meetingRows.push(wRow);
-  }
-  if (mtgMsg) {
-    const mBody = getMessagePlainText_(mtgMsg);
-    const mDateStr = Utilities.formatDate(mtgMsg.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
-    const parsedMtgs = parseMeetingsFromText_(mBody, mDateStr);
-    for (let i = 0; i < parsedMtgs.length; i++) meetingRows.push(parsedMtgs[i]);
+  const seenMtgKeys = {};
+  const addMtgRow_ = function (row) {
+    if (!row || !row.length) return;
+    const key = (String(row[1] || '') + '|' + String(row[2] || '')).replace(/\s+/g, '').slice(0, 60);
+    if (!key || seenMtgKeys[key]) return;
+    seenMtgKeys[key] = true;
+    meetingRows.push(row);
+  };
 
-    const subRows = parseSubmittalsFromText_(mBody);
-    if (subRows.length > 0) {
-      const subSheet = ensureExtSheet_(ss, '送審追蹤紀錄');
-      const outS = [EXT_SCHEMAS['送審追蹤紀錄']].concat(subRows);
-      subSheet.clearContents();
-      subSheet.getRange(1, 1, outS.length, outS[0].length).setValues(outS);
-      submittalsUpdated = subRows.length;
+  for (let wi = 0; wi < weeklyMsgs.length; wi++) {
+    const wm = weeklyMsgs[wi];
+    const wDateStr = Utilities.formatDate(wm.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
+    const wRow = parseWeeklyTrackingMeeting_(getMessagePlainText_(wm), wDateStr);
+    if (wRow) addMtgRow_(wRow);
+  }
+
+  for (let mi = 0; mi < mtgMsgs.length; mi++) {
+    const mm = mtgMsgs[mi];
+    const mSubj = String(mm.getSubject() || '').trim();
+    const mBody = getMessagePlainText_(mm);
+    const mDateStr = Utilities.formatDate(mm.getDate(), 'Asia/Taipei', 'yyyy-MM-dd');
+    const parsedMtgs = parseMeetingsFromText_(mBody, mDateStr);
+    if (parsedMtgs.length > 0) {
+      for (let pi = 0; pi < parsedMtgs.length; pi++) addMtgRow_(parsedMtgs[pi]);
+    } else if (isMepText_(mSubj + ' ' + mBody)) {
+      const mepLines = mBody.split(/\r?\n/).map(function (ln) { return ln.trim(); }).filter(function (ln) {
+        return ln.length >= 6 && ln.length <= 240 && isMepText_(ln);
+      }).slice(0, 12);
+      if (mepLines.length > 0) {
+        const itemsJson = JSON.stringify(mepLines.map(function (ln, idx) {
+          return { no: idx + 1, topic: ln.slice(0, 120), detail: ln, owner: '待確認', system: inferSystemFromText_(ln), status: '追蹤中' };
+        }));
+        addMtgRow_([
+          'MTG-WK-' + mDateStr + '-' + (mi + 1),
+          mDateStr,
+          mSubj || (mDateStr + ' 每週會議紀錄（機電摘要）'),
+          mDateStr,
+          '機電每週會議（信箱14日內）',
+          '彙整近14日信箱會議紀錄之機電相關討論共 ' + mepLines.length + ' 項。',
+          itemsJson,
+          '[]',
+          'Gmail 14日內自動彙整'
+        ]);
+      }
+    }
+
+    if (mi === 0) {
+      const subRows = parseSubmittalsFromText_(mBody);
+      if (subRows.length > 0) {
+        const subSheet = ensureExtSheet_(ss, '送審追蹤紀錄');
+        const outS = [EXT_SCHEMAS['送審追蹤紀錄']].concat(subRows);
+        subSheet.clearContents();
+        subSheet.getRange(1, 1, outS.length, outS[0].length).setValues(outS);
+        submittalsUpdated = subRows.length;
+      }
     }
   }
+
+  // Merge existing meetings so current records are never wiped out
+  const ms = ensureExtSheet_(ss, '會議記錄彙整');
+  const existingMtgs = readSheetObjects_(ms, []);
+  const mtgSchema = EXT_SCHEMAS['會議記錄彙整'];
+  for (let ei = 0; ei < existingMtgs.length; ei++) {
+    const em = existingMtgs[ei];
+    const rowArr = mtgSchema.map(function (col) { return em[col] === undefined || em[col] === null ? '' : String(em[col]); });
+    addMtgRow_(rowArr);
+  }
+  meetingRows.sort(function (a, b) { return String(b[1] || '').localeCompare(String(a[1] || '')); });
   if (meetingRows.length > 0) {
-    const ms = ensureExtSheet_(ss, '會議記錄彙整');
-    const mOut = [EXT_SCHEMAS['會議記錄彙整']].concat(meetingRows);
+    const mOut = [mtgSchema].concat(meetingRows);
     ms.clearContents();
     ms.getRange(1, 1, mOut.length, mOut[0].length).setValues(mOut);
     meetingsUpdated = meetingRows.length;
