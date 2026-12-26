@@ -2021,39 +2021,78 @@ function openBatchPhotoAiModal(container, state) {
         importing = true;
         renderModalBody();
 
+        const progEl = document.getElementById('batch-progress-bar');
         const nowStr = nowTimestamp();
-        let uploaded = 0;
-        for (const t of targets) {
+        let uploadedOk = 0;
+        const failedUploads = [];
+        const queuedOffline = [];
+
+        for (let idx = 0; idx < targets.length; idx += 1) {
+          const t = targets[idx];
           const key = t.selectedKey || t.match.rowKey;
           const [fl, ar] = key.split('|');
           const curState = getState();
           const bRow = (curState.boardRows || []).find((r) => r['樓層'] === fl && r['區域'] === ar);
           const mRow = !bRow ? (curState.basementRows || []).find((b) => b['樓層'] === fl && b['區域'] === ar) : null;
           const row = bRow || mRow;
-          if (!row) continue;
+          if (!row) {
+            failedUploads.push({ fileName: t.fileName, target: `${fl} ${ar}`, reason: '看板查無此樓層與區域列' });
+            continue;
+          }
+
+          if (progEl) {
+            progEl.textContent = `☁️ 正在上傳雲端第 ${idx + 1} / ${targets.length} 張：${fl} ${ar}（${t.fileName}）...`;
+          }
 
           const isBasement = Boolean(!bRow && mRow);
-          const payload = {
+          // 必須使用扁平頂層欄位以符合 Code.gs 的 handleUpdateBoardCell_ / handleUpdateBasementCell_
+          const reqBody = {
+            action: isBasement ? 'updateBasementCell' : 'updateBoardCell',
+            actorName: operator || 'YKE同仁',
             樓層: fl,
+            分區: row['分區'] || '',
             區域: ar,
             目前現況: row['目前現況'] || '',
-            最新備註: row['最新備註'] || `AI批次上傳(${operator})`,
-            更新人: operator || 'YKE同仁',
+            備註: row['備註'] || row['最新備註'] || `批次上傳(${operator || 'YKE同仁'})`,
+            更新者: operator || 'YKE同仁',
+            照片連結: row['照片連結'] || '',
             photoBase64: t.fullBase64
           };
 
-          const updatedState = {
-            ...curState,
-            boardRows: !isBasement
-              ? curState.boardRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': t.fullBase64, '更新時間': nowStr } : b)
-              : curState.boardRows,
-            basementRows: isBasement
-              ? curState.basementRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': t.fullBase64, '更新時間': nowStr } : b)
-              : curState.basementRows
-          };
-          saveState(updatedState);
-          await postToGas({ action: 'updateBoardCell', isBasement, payload }, { queueOnFailure: true });
-          uploaded += 1;
+          // 最多嘗試 2 次（網路瞬斷自動重試 1 次），嚴格確認 res.ok === true
+          let res = null;
+          for (let attempt = 1; attempt <= 2; attempt += 1) {
+            try {
+              res = await postToGas(reqBody, { queueOnFailure: false });
+              if (res && res.ok) break;
+            } catch (err) {
+              res = { ok: false, error: err?.message || '網路請求失敗' };
+            }
+            if (attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 450));
+            }
+          }
+
+          if (res && res.ok) {
+            uploadedOk += 1;
+            const savedPhotoUrl = res.photoUrl || row['照片連結'] || '';
+            const latestSt = getState();
+            // 僅將輕量的 Drive URL 寫入 localStorage，避免 30 張 base64 塞爆 5MB 上限吃掉照片
+            saveState({
+              ...latestSt,
+              boardRows: !isBasement
+                ? latestSt.boardRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': savedPhotoUrl, '更新時間': res.updatedAt || nowStr } : b)
+                : latestSt.boardRows,
+              basementRows: isBasement
+                ? latestSt.basementRows.map((b) => (b['樓層'] === fl && b['區域'] === ar) ? { ...b, '照片連結': savedPhotoUrl, '更新時間': res.updatedAt || nowStr } : b)
+                : latestSt.basementRows
+            });
+          } else {
+            const errMsg = res?.error || '雲端未確認寫入成功';
+            failedUploads.push({ fileName: t.fileName, target: `${fl} ${ar}`, reason: errMsg });
+            // 不再直接灌入 huge base64 導致 localStorage 爆掉，僅記錄失敗供使用者重傳
+            queuedOffline.push(`${fl} ${ar} (${t.fileName})`);
+          }
         }
 
         // Record AI usage cost (NO API KEY included!)
@@ -2064,8 +2103,8 @@ function openBatchPhotoAiModal(container, state) {
           operator,
           modelId,
           totalPhotos: results.length,
-          matchedCount: uploaded,
-          failedCount: results.length - uploaded,
+          matchedCount: uploadedOk,
+          failedCount: results.length - uploadedOk,
           inputTokens: sumIn,
           outputTokens: sumOut,
           twd: sumTwd
@@ -2078,9 +2117,40 @@ function openBatchPhotoAiModal(container, state) {
         postToGas({ action: 'saveRecord', sheetName: 'AI辨識費用紀錄', record: usageRec }, { queueOnFailure: true });
 
         importing = false;
-        closeModal();
-        renderBoard(container, getState());
-        toast(`✅ 已匯入 ${uploaded} 張照片並記錄費用 NT$ ${sumTwd.toFixed(4)}（管理者可在「主系統設置」查看明細）`, 'success', 5000);
+        if (failedUploads.length === 0) {
+          closeModal();
+          renderBoard(container, getState());
+          toast(`✅ 已確認成功上傳雲端 ${uploadedOk} / ${targets.length} 張照片！${sumTwd > 0 ? `（費用 NT$ ${sumTwd.toFixed(4)}）` : '（免費 OCR NT$ 0）'}`, 'success', 5500);
+        } else {
+          // 保留視窗並明確列出失敗照片，絕不虛報「全部成功」
+          renderBoard(container, getState());
+          const host = document.getElementById('batch-ai-body');
+          const failLines = failedUploads.map((f, i) => `${i + 1}. ${escapeHtml(f.target)} — ${escapeHtml(f.fileName)}：${escapeHtml(f.reason)}`).join('<br>');
+          if (host) {
+            host.innerHTML = `
+              <div style="padding:12px 14px;border-radius:10px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;font-size:0.84rem;line-height:1.6;">
+                <div style="font-weight:800;font-size:0.95rem;margin-bottom:6px;">
+                  ⚠️ 部分照片未上傳成功：雲端確認成功 <strong>${uploadedOk}</strong> 張 ／ 失敗 <strong>${failedUploads.length}</strong> 張（共 ${targets.length} 張）
+                </div>
+                <div style="margin-bottom:8px;">以下照片尚未寫入雲端 Drive／試算表，請確認網路後單獨重傳：</div>
+                <div style="max-height:240px;overflow-y:auto;background:#fff;padding:8px 10px;border-radius:6px;border:1px solid #fecaca;font-size:0.78rem;">
+                  ${failLines}
+                </div>
+                <button type="button" class="btn btn-sm btn-danger" id="btn-copy-upload-fails" style="margin-top:10px;">📋 複製失敗清單</button>
+              </div>
+            `;
+            document.getElementById('btn-copy-upload-fails')?.addEventListener('click', () => {
+              const txt = `【YKE 照片批次上傳失敗清單】成功 ${uploadedOk}/${targets.length}\n` + failedUploads.map((f, i) => `${i + 1}. ${f.target} - ${f.fileName}: ${f.reason}`).join('\n');
+              navigator.clipboard?.writeText(txt).then(() => toast('已複製失敗清單', 'success')).catch(() => {});
+            });
+          }
+          const btnImp = document.getElementById('btn-batch-import-go');
+          if (btnImp) {
+            btnImp.textContent = `已上傳 ${uploadedOk}/${targets.length} 張`;
+            btnImp.disabled = true;
+          }
+          toast(`⚠️ 實際成功 ${uploadedOk} 張，失敗 ${failedUploads.length} 張（已列出清單，不會漏報）`, 'warning', 6000);
+        }
       });
     }
   });
